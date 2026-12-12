@@ -46,7 +46,7 @@ for (const width of [1440, 400]) for (const theme of ['light', 'dark'] as const)
     recovery = {...recovery, state: 'stopped', step: null, due_at: null, detail: 'repeat_limit', count: 4, window_secs: 300};
     await emit(ACME.mainThread, {thread: {display: display('failed', {blocked_reason: 'error', recovery: recoveryDisplay({step: null,
       attempts: null, due_at: null, stop_reason: 'repeat_limit', count: 4, window_secs: 300})})}});
-    await expect(header.getByRole('img', {name: 'Provider busy · 4 times in 5 min', exact: true})).toBeVisible();
+    await expect(header.getByRole('img', {name: 'Stopped · Provider busy · 4 times in 5 min', exact: true})).toBeVisible();
     await expect(header.locator('svg.lucide-octagon-alert')).toBeVisible();
     await expect(page.getByRole('tab').filter({hasText: 'Main thread'}).locator('svg.lucide-octagon-alert')).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
@@ -59,7 +59,7 @@ for (const width of [1440, 400]) for (const theme of ['light', 'dark'] as const)
     } else await page.getByRole('tab', {name: 'Everything', exact: true}).click();
     await page.getByRole('button', {name: 'Refresh', exact: true}).click();
     await expect(row.locator('[data-work-state="failed"]')).toBeVisible();
-    await expect(row.getByRole('img', {name: 'Provider busy · 4 times in 5 min', exact: true})).toBeVisible();
+    await expect(row.getByRole('img', {name: 'Stopped · Provider busy · 4 times in 5 min', exact: true})).toBeVisible();
     await page.waitForLoadState('networkidle');
     listIconReads.stopped = [...reads];
     expect(listIconReads.stopped).toEqual([]);

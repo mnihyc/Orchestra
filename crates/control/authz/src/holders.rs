@@ -452,6 +452,70 @@ pub async fn people_of(
     }
 }
 
+/// The people behind several holders of rows of the site, each person once: for each holder what
+/// [`people_of`] finds, with the groups and the roles asked of the database together. Where only
+/// the union is wanted (a count, a set to test membership in), the statements no longer grow with
+/// the number of holders a row names, and a person behind several of them is looked at once.
+pub async fn people_of_all(
+    conn: &mut Conn,
+    frame: &Frame<'_>,
+    site: &Site,
+    holders: &[Holder],
+) -> Result<Vec<Id>, Error> {
+    let mut people: Vec<Id> = Vec::new();
+    let mut asked: Vec<access::HolderPeopleQuery> = Vec::new();
+    for holder in holders {
+        match *holder {
+            Holder::User { id } => people.push(id),
+            Holder::Group { id } => asked.push(access::HolderPeopleQuery {
+                kind: "group",
+                id: Some(id),
+                role: "",
+            }),
+            Holder::Members { id } => {
+                people.extend(access::org_member_people(conn, id, SCAN_MOST).await?);
+            }
+            Holder::Role { role, at } => {
+                let Some(place) = at.or(site.role_place) else {
+                    continue;
+                };
+                let Some(node) = frame.graph().get(place) else {
+                    continue;
+                };
+                if node.deleted
+                    || node
+                        .path
+                        .iter()
+                        .any(|id| frame.graph().get(*id).is_some_and(|node| node.deleted))
+                {
+                    continue;
+                }
+                asked.push(access::HolderPeopleQuery {
+                    kind: if role == Role::Viewer && at.is_some() {
+                        "visible"
+                    } else {
+                        "role"
+                    },
+                    id: Some(place),
+                    role: role.as_str(),
+                });
+            }
+            Holder::Everyone | Holder::Node { .. } | Holder::Agents { .. } => {}
+        }
+    }
+    if !asked.is_empty() {
+        people.extend(
+            audience_people(conn, &asked, frame.now())
+                .await?
+                .into_iter()
+                .map(|(_, user)| user),
+        );
+    }
+    people.sort_unstable();
+    people.dedup();
+    Ok(people)
+}
+
 /// Current ordinary human viewers of one explicitly named thread. The inverse walk is
 /// seeded at that thread; source candidates are checked through the same current Frame.
 /// This names a whole audience (including its head count), so it must not use a preview cap.
@@ -741,20 +805,21 @@ pub async fn who_holds(
         people.extend(access::system_admin_people(conn, SCAN_MOST).await?);
     }
     if permission != Permission::AccessOwn {
+        // Whom the row names and whom the rows of the levels above it name are asked together.
+        let mut named: Vec<Holder> = Vec::new();
         for row in std::iter::once(permission)
             .chain(permission.held_through())
             .filter(|row| *row != Permission::AccessOwn)
         {
-            let named: Vec<Holder> = frame
-                .chain(site, row)
-                .holders(frame.now())
-                .into_iter()
-                .map(|named| named.entry.holder)
-                .collect();
-            for holder in named {
-                people.extend(people_of(conn, frame, site, &holder).await?);
-            }
+            named.extend(
+                frame
+                    .chain(site, row)
+                    .holders(frame.now())
+                    .into_iter()
+                    .map(|named| named.entry.holder),
+            );
         }
+        people.extend(people_of_all(conn, frame, site, &named).await?);
     }
     people.sort_unstable();
     people.dedup();

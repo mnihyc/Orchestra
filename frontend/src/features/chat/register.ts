@@ -20,5 +20,5 @@ registerView({
   area: 'right',
   singleton: true,
   targeted: () => allTabs(useWorkbench.getState().layout).some((tab) => tab.view === 'chat' && tab.of?.node !== undefined),
-  body: lazyPart<ViewProps>(() => import('./ChatPanel').then(({ ChatPanel }) => ({ default: ChatPanel }))),
+  body: lazyPart<ViewProps>(() => import(/* first-screen */ './ChatPanel').then(({ ChatPanel }) => ({ default: ChatPanel }))),
 });

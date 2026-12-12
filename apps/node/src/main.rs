@@ -7,6 +7,12 @@
 
 #![forbid(unsafe_code)]
 
+/// The static Linux build replaces musl's allocator, which is slow under many threads and large heaps (the first record
+/// of a large directory took 36.5 s with it and 14.8 s with this one).
+#[cfg(target_env = "musl")]
+#[global_allocator]
+static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 use std::process::ExitCode;
 
 use anyhow::Context;
@@ -91,6 +97,7 @@ async fn run(args: Args) -> anyhow::Result<()> {
         }
         Command::HarnessConformance(args) => orch_node::conformance::run(&args).await,
         Command::Run(enrollment) => {
+            let _heap = orch_heap::keep_giving_back(orch_heap::DEFAULT_PERIOD);
             composition::run(
                 &args.config,
                 args.data_dir,

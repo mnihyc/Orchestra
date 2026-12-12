@@ -172,7 +172,9 @@ use orch_engine::jobs::provider_provision::Mode;
 
 use orch_engine::provider_setup::Refreshed;
 
-use orch_engine::provider_setup::SIGNED_OUT;
+use orch_api_base::sign_in_provider::derived_status;
+
+use orch_api_base::sign_in_provider::has_credential;
 
 use orch_settings::Place;
 
@@ -776,6 +778,7 @@ fn normalized(facts: &Json) -> Json {
 pub(super) fn facts_shown(
     facts: &Json,
     overrides: &Json,
+    listed: Option<i32>,
 ) -> ApiResult<(ProviderFacts, Vec<String>)> {
     let mut shown = normalized(facts).as_object().cloned().unwrap_or_default();
     // Kept overrides from older readers remain internal inputs, and keep their precedence by item.
@@ -883,44 +886,15 @@ pub(super) fn facts_shown(
         shown.entry(name).or_insert(Json::Null);
     }
     // The upstream's list of models is no part of a provider's view: the view says how many it holds, and the
-    // list is read apart (`GET /providers/{id}/facts/models`).
-    let listed = facts.get("models");
+    // list is read apart (`GET /providers/{id}/facts/models`), from its own row.
     shown.insert(
         "models_count".to_owned(),
-        listed
-            .and_then(Json::as_array)
-            .map_or(Json::Null, |models| {
-                json!(i64::try_from(models.len()).unwrap_or(i64::MAX))
-            }),
+        listed.map_or(Json::Null, |count| json!(i64::from(count))),
     );
     let parsed = serde_json::from_value(Json::Object(shown)).map_err(|error| {
         ApiError::internal(format!("the facts of a provider do not read: {error}"))
     })?;
     Ok((parsed, overridden.into_iter().collect()))
-}
-
-/// Whether a provider has what it needs to be asked for a model: a key that is held somewhere, or
-/// no need of one.
-fn has_credential(row: &ProviderRow, key_set: bool, keyless: bool) -> bool {
-    // A subscription has the sign-in its harness holds, unless the machine looked and found none.
-    if row.kind == "subscription" && row.status_detail.as_deref() == Some(SIGNED_OUT) {
-        return false;
-    }
-    key_set || row.key_machine_id.is_some() || keyless
-}
-
-/// Where a provider stands once what it has is known: ready with a credential and a model that
-/// is enabled, otherwise it has to be set up. A provider that is switched off, exhausted, in
-/// error or out of reach stays as it is: its machine or its owner says when that ends.
-fn derived_status(current: &str, credential: bool, enabled_models: usize) -> Option<&'static str> {
-    match current {
-        "ready" | "needs_setup" => Some(if credential && enabled_models > 0 {
-            "ready"
-        } else {
-            "needs_setup"
-        }),
-        _ => None,
-    }
 }
 
 /// Brings the status of an API provider in step with what it has: a key (or a machine that keeps
@@ -1184,7 +1158,7 @@ pub(crate) async fn show_thread_prepared(
             .await
             .map_err(DbError::from)?;
     let addresses = addresses(conn, &ids).await?;
-    let (mut facts, overridden) = facts_shown(&row.facts, &row.facts_overrides)?;
+    let (mut facts, overridden) = facts_shown(&row.facts, &row.facts_overrides, row.listed_models)?;
     let sources =
         super::provider_sources::SourceViews::read(conn, std::slice::from_ref(row)).await?;
     let (_, facts_state) = super::provider_sources::view(
@@ -1451,7 +1425,8 @@ async fn provider_rows_with(
             continue;
         }
         let manages = standing.get(&row.id).is_some_and(Standing::manages);
-        let (mut facts, overridden) = facts_shown(&row.facts, &row.facts_overrides)?;
+        let (mut facts, overridden) =
+            facts_shown(&row.facts, &row.facts_overrides, row.listed_models)?;
         let (source, facts_state) = super::provider_sources::view(
             row,
             &facts,
@@ -1921,7 +1896,7 @@ async fn provider_views_with(
             None
         };
         let (facts, facts_overridden) = if can_view {
-            facts_shown(&row.facts, &row.facts_overrides)?
+            facts_shown(&row.facts, &row.facts_overrides, row.listed_models)?
         } else {
             (
                 ProviderFacts {
@@ -3120,6 +3095,13 @@ async fn update_reply(
     revision: i64,
     warning: Option<String>,
 ) -> ApiResult<api::ProviderUpdateResponse> {
+    // The write is accepted: a reader whose session ends before the reply is delivered is still told so.
+    let receipt = api::ProviderUpdateReceipt {
+        projection: orch_api_contract::common::ReceiptProjection::Receipt,
+        provider_id: id,
+        revision,
+    };
+    crate::key_operations::publication::receipt(ctx, &receipt)?;
     let projection = ctx.clone();
     let provider = crate::key_operations::completed_projection::run(ctx, async {
         let mut reading = ctx.app.db.begin_snapshot().await?;
@@ -3151,11 +3133,7 @@ async fn update_reply(
         Some(provider) => {
             api::ProviderUpdateResponse::full(ProviderWriteReply { provider, warning })
         }
-        None => api::ProviderUpdateResponse::Receipt(api::ProviderUpdateReceipt {
-            projection: orch_api_contract::common::ReceiptProjection::Receipt,
-            provider_id: id,
-            revision,
-        }),
+        None => api::ProviderUpdateResponse::Receipt(receipt),
     })
 }
 
@@ -3877,7 +3855,21 @@ async fn machine_provider_create(
         .operation_data::<super::provider_creation::Operands>()?
         .request
         .clone();
-    Ok(match create(ctx, (), request).await? {
+    let subscription = matches!(request, api::CreateProvider::Subscription { .. });
+    let engine = ctx.app.engine.clone();
+    let response = create(ctx, (), request).await?;
+    // The sign-in a person registers becomes what the machine's own report makes of it: asked once, with the
+    // models the program lists switched on, after the provider is committed.
+    if subscription {
+        let provider = match &response {
+            api::ProviderCreateResponse::Full(reply) => reply.provider.base.id,
+            api::ProviderCreateResponse::Receipt(receipt) => receipt.provider_id,
+        };
+        tokio::spawn(async move {
+            orch_api_base::sign_in_provider::finish(&engine, provider).await;
+        });
+    }
+    Ok(match response {
         api::ProviderCreateResponse::Full(reply) => {
             api::MachineProviderCreateResponse::full(reply.provider)
         }
@@ -3981,6 +3973,13 @@ async fn provider_refresh(
     {
         return Err(refusal);
     }
+    let told_of_credential = matches!(
+        &refreshed,
+        Refreshed::Answered {
+            credential_told: Some(_),
+            ..
+        }
+    );
     let (ctx, mut tx, principal) = begin_mutation(&ctx).await?;
     provider_for(&mut tx, &principal, id, Permission::ProviderView).await?;
     let mut trial = None;
@@ -3996,13 +3995,22 @@ async fn provider_refresh(
         if !orch_db::queries::provider_facts::lock_provider(&mut tx, id).await? {
             return Err(ApiError::not_found());
         }
-        if !ctx
-            .app
-            .engine
-            .provider_has_credential_read(&mut tx, id)
-            .await
-            .map_err(ApiError::internal)?
-        {
+        // The read just made settles the credential only when it is no longer refused, or when a program that can
+        // verify told in THIS read whether the credential is good (true or false). A program that can verify but
+        // told nothing leaves the refusal where it was, and the one trial is the way through; a word an earlier read
+        // left in the stored facts is not this read's.
+        let told = told_of_credential
+            || orch_db::queries::resources::thread_engine::provider(&mut tx, id)
+                .await?
+                .is_none_or(|current| current.status != "error");
+        let settled = told
+            && ctx
+                .app
+                .engine
+                .provider_has_credential_read(&mut tx, id)
+                .await
+                .map_err(ApiError::internal)?;
+        if !settled {
             trial = orch_db::queries::provider_facts::claim_trial(&mut tx, id, ctx.now).await?;
             if trial.is_none()
                 && orch_db::queries::resources::thread_engine::provider(&mut tx, id)
@@ -4085,7 +4093,7 @@ async fn facts_overrides_set(
     }
     validate_fact_overrides(&body)?;
     // What is written in must still read as the facts of a provider.
-    if let Err(error) = facts_shown(&row.facts, &overrides) {
+    if let Err(error) = facts_shown(&row.facts, &overrides, row.listed_models) {
         return Err(invalid("facts", &error.to_string()));
     }
     let change = ProviderChange {
@@ -4860,6 +4868,7 @@ pub mod tests {
         let (facts, overridden) = facts_shown(
             &known,
             &json!({"plan_credits":{"balance":"24.75","unit":"credits","unlimited":false}}),
+            None,
         )
         .unwrap();
         assert_eq!(

@@ -236,8 +236,11 @@ impl Files {
             .map(|(_, session)| *session)
             .collect();
         for session in due {
-            let Some(held) = self.inner.relay.try_lease(session) else {
-                continue;
+            // Whoever holds the session (an expiry task beside this one, say) is cleaning it as this pass would: the
+            // pass returns when that is done, and finds the stage gone.
+            let held = match self.inner.relay.try_lease(session) {
+                Some(held) => held,
+                None => self.inner.relay.lease(session).await,
             };
             let this = self.clone();
             blocking(move || {
@@ -829,7 +832,7 @@ impl Files {
             }
             to.set_len(at)
                 .map_err(|e| HostError::io("resuming a locally prepared upload", e))?;
-            let mut buffer = vec![0; COPY_CHUNK_BYTES];
+            let mut buffer = crate::blobs::scratch(size - at, COPY_CHUNK_BYTES);
             while at < size {
                 crate::error::check_cancelled()?;
                 let wanted = usize::try_from(size - at)

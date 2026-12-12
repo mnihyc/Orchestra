@@ -74,7 +74,9 @@ export function CachedTabNames({ layout }: { layout: Layout }) {
       }
       const path = found === undefined ? before.get(tab.id)?.path : pathTo(found.tree, found.node.id).map((node) => node.name).join(' / ');
       const display = found?.node.thread?.display??before.get(tab.id)?.thread?.display;
-      const rootId=found?.rootId??before.get(tab.id)?.thread?.rootId;
+      const said=before.get(tab.id)?.thread?.rootId;
+      // A thread that said its own organization is hidden keeps saying so, whichever tree it later turns up in.
+      const rootId=said===null?null:found?.rootId??said;
       const icon = target.kind === 'thread' && display !== undefined ? THREAD_GLYPHS[display.state] : target.kind === 'environment' ? Box : NODE_GLYPHS[target.kind];
       if (before.get(tab.id)?.title !== title || before.get(tab.id)?.path !== path || before.get(tab.id)?.icon !== icon) next.set(tab.id, { title, icon, path, source: 'cache', ...(target.kind === 'thread' && display !== undefined ? { thread: { id: target.id, display,...(rootId===undefined?{}:{rootId}) } } : {}) });
     }

@@ -242,14 +242,7 @@ async fn ordinary_org_kind_and_system_inclusion_keep_equal_authority_browser_and
         "provider",
     )
     .await;
-    resources::name_person(
-        &s.world,
-        "template",
-        system,
-        "template.use",
-        s.company.boss.id(),
-    )
-    .await;
+    // Making the template already names its owner for `template.use`.
     let runtime = s.ids[0];
     sqlx::query("UPDATE env_templates SET kind='provider' WHERE id=$1")
         .bind(runtime)

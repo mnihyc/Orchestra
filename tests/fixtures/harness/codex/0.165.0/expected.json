@@ -790,6 +790,48 @@
           "subset": true
         },
         {
+          "name": "session.opened",
+          "body": {
+            "native_session_ref": "fixture-thread",
+            "resumed": true
+          },
+          "subset": true
+        },
+        {
+          "name": "session.instructions",
+          "body": {
+            "sources": []
+          },
+          "subset": true
+        },
+        {
+          "name": "item.started",
+          "body": {
+            "stream": "main",
+            "kind": "marker",
+            "payload": {
+              "marker": "session_reopened",
+              "data": {
+                "reason": "program_reloads"
+              }
+            }
+          },
+          "subset": true
+        },
+        {
+          "name": "item.completed",
+          "body": {
+            "status": "completed",
+            "payload": {
+              "marker": "session_reopened",
+              "data": {
+                "reason": "program_reloads"
+              }
+            }
+          },
+          "subset": true
+        },
+        {
           "name": "turn.started",
           "body": {
             "native_turn_ref": "fixture-wake-turn"

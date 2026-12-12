@@ -27,6 +27,14 @@ for (const mode of SCREEN_PRESENTATIONS) test(`document folder native Move out (
     await route.fulfill({ response, json: data });
   });
   await page.route(/\/api\/v1\/orgs$/u, (route) => route.fulfill({ json: [other] }));
+  // The destination chooser lists places through the name search, since places are chosen through the shared hierarchy.
+  await page.route(/\/api\/v1\/search\/names\?/u, async (route) => {
+    const query = new URL(route.request().url()).searchParams;
+    if (query.get('picker') !== 'true' || !(query.get('kinds') ?? '').split(',').includes('org')) { await route.fallback(); return; }
+    const hit = { id: DESTINATION, kind: 'org', name: 'Other org', home_path: [], path: [{ id: DESTINATION, kind: 'org', name: 'Other org', redacted: false }], href: '/org/other', address: null,
+      archived: false, avatar: null, color: null, custom_color: null, owner: null, recent: false, tag: null, thread_attention: null, username: null };
+    await route.fulfill({ json: { items: (query.get('q') ?? '') === '' || 'other org'.includes((query.get('q') ?? '').toLowerCase()) ? [hit] : [], partial: false } });
+  });
   await page.route(new RegExp(`/api/v1/orgs/${DESTINATION}/tree(?:\\?|$)`), (route) => route.fulfill({ json: { seq: 1, since: null, complete: true, hidden: [], nodes: [treeNode({ id: DESTINATION, kind: 'org', parent_id: null, name: 'Other org' })] } }));
   const target: DocumentTreePage = { directory: { at: { kind: 'node_docs', id: DESTINATION }, node: { kind: 'org', id: DESTINATION, name: 'Other org', redacted: false }, path: [{ kind: 'org', id: DESTINATION, name: 'Other org', redacted: false }], folder: null, ancestors: [], can_create: true, inspection: null, membership_seq: 1 }, items: [], ancestors: [], next_cursor: null, feed: 'native-target-docs' };
   await page.route(new RegExp(`/api/v1/nodes/${DESTINATION}/document-tree(?:\\?|$)`), (route) => route.fulfill({ json: target }));
@@ -48,7 +56,9 @@ for (const mode of SCREEN_PRESENTATIONS) test(`document folder native Move out (
     const oldPath = [words('ui.nameUnknown'), words('ui.nameUnknown')].join(WAY_SEPARATOR);
     await dialog.getByRole('button', { name: words('settings.place.clear', { path: oldPath }), exact: true }).click();
     await dialog.getByRole('combobox', { name: words('duplicate.destination'), exact: true }).click();
-    const option = page.getByRole('option', { name: 'Other org', exact: true }); await expect(option).not.toHaveAttribute('aria-disabled', 'true'); await option.click();
+    const option = page.getByRole('treeitem', { name: 'Other org', exact: true }); await expect(option).not.toHaveAttribute('aria-disabled', 'true');
+    // Press the row's name: a row that offers its requirement beside the name keeps that small button in its middle, which a press at the row's centre would hit.
+    await option.getByText('Other org', { exact: true }).first().click();
     await expect(dialog.getByRole('table', { name: words('duplicate.deletePlan'), exact: true })).toBeVisible(); return dialog;
   };
   let dialog = await open(); await dialog.getByRole('button', { name: words('common.cancel'), exact: true }).click(); expect(writes).toEqual([]);

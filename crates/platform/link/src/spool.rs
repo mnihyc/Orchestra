@@ -35,7 +35,7 @@ use std::collections::{BTreeMap, VecDeque};
 use std::fs::{File, OpenOptions};
 use std::io::{BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// What begins every segment file, so that a file that is not one is not
 /// read as one.
@@ -193,6 +193,8 @@ struct Log {
     /// A failed record must be cut back before another record can follow it.
     rollback: Option<u64>,
     segment_bytes: u64,
+    /// When a record was last written: a file nobody writes to is not kept open.
+    touched: Instant,
 }
 
 fn segment_name(id: u64) -> String {
@@ -369,7 +371,23 @@ impl Log {
             revision: new_id(),
             rollback: None,
             segment_bytes,
+            touched: Instant::now(),
         }
+    }
+
+    /// Lets go of the file being written when nothing has been written to it for `idle` and all that was
+    /// written is on disk. The next record opens a new segment, as a full one is followed by one.
+    fn release_idle(&mut self, idle: Duration) -> bool {
+        if self.writer.is_none()
+            || self.dirty
+            || self.rollback.is_some()
+            || self.touched.elapsed() < idle
+            || self.flush().is_err()
+        {
+            return false;
+        }
+        self.writer = None;
+        true
     }
 
     fn bytes(&self) -> u64 {
@@ -453,6 +471,7 @@ impl Log {
             source: std::io::Error::other("the segment being written is not known"),
         })?;
         let offset = segment.bytes;
+        self.touched = Instant::now();
         // Flush each whole record to the file, but batch durability separately. That
         // makes a failed write's exact rollback boundary independent of other records.
         let written = writer.write_all(record).and_then(|()| writer.flush());
@@ -605,7 +624,13 @@ impl Log {
             .front()
             .map_or(self.next_seq(), |entry| entry.seq);
         let first_kept = self.entries.front().map(|entry| entry.segment);
-        let active = self.writer.as_ref().map(|(id, _)| *id);
+        // The segment being written holds the marks of how far numbering got; with no file open, the newest
+        // one does.
+        let active = self
+            .writer
+            .as_ref()
+            .map(|(id, _)| *id)
+            .or_else(|| self.segments.keys().next_back().copied());
         let deletable: Vec<u64> = self
             .segments
             .keys()
@@ -832,6 +857,11 @@ pub struct Spool {
     raw_cursors: BTreeMap<String, Seq>,
     raw_dirty: bool,
 }
+
+/// How long a stream's file stays open after the last record written to it: far longer than the gap between two
+/// records of a stream at work (a fifth of a second at most), so a busy stream keeps its file, and short enough that
+/// a session that ended holds no descriptor a housekeeping period later.
+pub const IDLE_BEFORE_RELEASE: Duration = Duration::from_secs(5);
 
 /// File handles and the exact append revisions whose durability they prove.
 #[derive(Debug)]
@@ -1776,6 +1806,18 @@ impl Spool {
         Ok(())
     }
 
+    /// Lets go of the file of every log that nothing has been written to for `idle` and whose records are all on
+    /// disk, so that a session that ended holds no descriptor; a write to the stream opens one again. Returns how
+    /// many files were let go.
+    pub fn release_idle(&mut self, idle: Duration) -> usize {
+        let mut released = 0;
+        for log in self.streams.values_mut() {
+            released += usize::from(log.main.release_idle(idle));
+            released += usize::from(log.diagnostics.release_idle(idle));
+        }
+        released
+    }
+
     /// Whether anything has been appended since the last sync.
     #[must_use]
     pub fn is_dirty(&self) -> bool {
@@ -1886,5 +1928,78 @@ mod raw_restarts {
                 "stage {stage}"
             );
         }
+    }
+
+    #[test]
+    fn a_stream_nothing_is_written_to_holds_no_file_and_numbering_goes_on_when_it_writes_again() {
+        let directory = tempfile::tempdir().unwrap();
+        let options = SpoolOptions {
+            max_bytes: 64 * 1024 * 1024,
+            max_age: Duration::from_secs(7 * 86_400),
+            segment_bytes: 64 * 1024,
+        };
+        let at: Time = "2026-10-13T08:00:00.000Z".parse().unwrap();
+        let event = |text: &str| SpoolEvent {
+            native_opening_id: None,
+            at,
+            kind: "item.completed".into(),
+            body: json!({ "text": text }),
+        };
+        #[cfg(target_os = "linux")]
+        let held = || {
+            std::fs::read_dir("/proc/self/fd")
+                .map(|entries| {
+                    entries
+                        .flatten()
+                        .filter(|entry| {
+                            std::fs::read_link(entry.path())
+                                .is_ok_and(|target| target.starts_with(directory.path()))
+                        })
+                        .count()
+                })
+                .unwrap_or(0)
+        };
+        let mut spool = Spool::open(directory.path(), options).unwrap().0;
+        spool.append("session", &event("one")).unwrap();
+        spool.append("session", &event("two")).unwrap();
+        spool.sync().unwrap();
+        assert_eq!(
+            spool.release_idle(Duration::from_secs(3600)),
+            0,
+            "a file written to a moment ago stays open"
+        );
+        let numbered = spool.number("session", 10).unwrap();
+        assert_eq!(numbered.len(), 2);
+        spool.acknowledge("session", 2).unwrap();
+        spool.sync().unwrap();
+        #[cfg(target_os = "linux")]
+        assert_eq!(held(), 1);
+        assert_eq!(spool.release_idle(Duration::ZERO), 1);
+        #[cfg(target_os = "linux")]
+        assert_eq!(held(), 0, "the ended stream holds no descriptor");
+        assert_eq!(spool.release_idle(Duration::ZERO), 0);
+        // It writes again: a new segment, the next number.
+        spool.append("session", &event("three")).unwrap();
+        spool.sync().unwrap();
+        let numbered = spool.number("session", 10).unwrap();
+        assert_eq!(
+            numbered.iter().map(|event| event.seq).collect::<Vec<_>>(),
+            [3]
+        );
+        drop(spool);
+        // And a restart finds the numbering where it was left, with no file left open.
+        let (mut spool, recovery) = Spool::open(directory.path(), options).unwrap();
+        assert!(recovery.damaged.is_empty());
+        assert_eq!(spool.read("session", 3, 10).unwrap().len(), 1);
+        spool.acknowledge("session", 3).unwrap();
+        spool.release_idle(Duration::ZERO);
+        drop(spool);
+        let (mut spool, _) = Spool::open(directory.path(), options).unwrap();
+        spool.append("session", &event("four")).unwrap();
+        let numbered = spool.number("session", 10).unwrap();
+        assert_eq!(
+            numbered.iter().map(|event| event.seq).collect::<Vec<_>>(),
+            [4]
+        );
     }
 }

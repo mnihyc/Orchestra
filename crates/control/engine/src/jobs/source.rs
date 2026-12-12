@@ -257,6 +257,14 @@ pub fn preparation_pending(
     worktree || (prepare.unwrap_or(true) && (repository || !running || prepare == Some(true)))
 }
 
+/// Whether the directory a thread works in is there already, so that nothing has to make it: the environment is up,
+/// or it is a folder of a machine that was registered as it is (a connected environment, which is never "made")
+/// and the thread works in that folder itself. A subfolder of it may be a new one, which a preparation makes.
+#[must_use]
+pub fn directory_there(status: &str, placement: &str, directory: &str) -> bool {
+    status == "running" || (placement == "connected" && directory.trim_matches('/').is_empty())
+}
+
 /// The source and one-shot file choices saved together by thread creation.
 pub struct CreationChoice<'a> {
     /// Whether the selected repository is prepared.
@@ -294,7 +302,7 @@ pub async fn freeze(
         prepare,
         worktree.is_some(),
         frozen.repository_url.is_some(),
-        env.status == "running",
+        directory_there(&env.status, &env.placement, directory),
     );
     let info = SourceInfo {
         kind: if worktree.is_some() {
@@ -350,6 +358,10 @@ pub async fn freeze(
         value["workspace_edits"] = json!(workspace_edits);
     }
     source::set_source(&mut *unit.conn, thread, &value, seq).await?;
+    if info.state == SourceState::Pending {
+        // The preparation starts with the thread, not with its first message.
+        unit.wake(thread);
+    }
     Ok(())
 }
 
@@ -1219,13 +1231,13 @@ pub(crate) async fn check_native_at(
     pending: Option<Id>,
     principal: Option<&Principal>,
 ) -> Result<(), Stop> {
-    let permission = if matches!(
-        plan.action,
-        Action::Prepare { .. } | Action::Worktree { .. }
-    ) {
-        Permission::EnvironmentManage
-    } else {
-        Permission::FilesManage
+    let permission = match plan.action {
+        // A preparation that writes nothing (the directory is only looked at, and kept where it is there) asks what
+        // binding a thread to the environment asks: to use it. Making a directory, cloning, staging a file and a
+        // worktree change the environment, and ask to manage it.
+        Action::Prepare { .. } if !write => Permission::EnvironmentUse,
+        Action::Prepare { .. } | Action::Worktree { .. } => Permission::EnvironmentManage,
+        _ => Permission::FilesManage,
     };
     if let Some(principal) = &principal {
         let allowed = orch_authz::resources::check(
@@ -3091,6 +3103,84 @@ mod tests {
             assert_eq!(world.commands.issued_of("git.prepare"), 0);
             assert_eq!(world.commands.issued_of("git.worktree"), 0);
         }
+    }
+
+    #[test]
+    fn a_registered_folder_is_there_and_a_new_subfolder_is_not() {
+        // A connected environment is never made; its own folder was there when it was registered.
+        assert!(directory_there("none", "connected", ""));
+        assert!(directory_there("none", "connected", "/"));
+        // A subfolder of it may be new, and a managed environment that was never made has no folder yet.
+        assert!(!directory_there("none", "connected", "web"));
+        assert!(!directory_there("none", "managed", ""));
+        assert!(directory_there("running", "managed", "web"));
+        // So an existing folder has nothing to prepare, and a clone or a new folder does.
+        assert!(!preparation_pending(
+            None,
+            false,
+            false,
+            directory_there("none", "connected", "")
+        ));
+        assert!(preparation_pending(
+            None,
+            false,
+            false,
+            directory_there("none", "connected", "web")
+        ));
+        assert!(preparation_pending(
+            None,
+            false,
+            true,
+            directory_there("none", "connected", "")
+        ));
+    }
+
+    #[tokio::test]
+    #[allow(clippy::unwrap_used, reason = "a control fails by panicking")]
+    async fn a_thread_in_an_existing_folder_is_ready_when_created_and_sends_no_command() {
+        use orch_access_contract::key_scope::{KeyAction, KeyFacet, KeyTargetKind};
+        let world = crate::test_common::World::observed().await;
+        let thread = world.thread("Existing folder").await;
+        sqlx::query("UPDATE environments SET placement='connected', status='none' WHERE id=$1")
+            .bind(world.environment)
+            .execute(world.pool.pool())
+            .await
+            .unwrap();
+        let mut tx = world.pool.begin().await.unwrap();
+        let parent = crate::operation_scope::targets::node(&mut tx, world.topic)
+            .await
+            .unwrap();
+        let caller = Caller::session(world.ada)
+            .admit_facets(&[KeyFacet {
+                operation: "ThreadCreate".into(),
+                action: KeyAction::Write,
+                resource_kind: KeyTargetKind::Object(ObjectKind::Thread),
+                target: parent,
+            }])
+            .unwrap()
+            .into_caller();
+        let mut unit = Unit::new(&mut tx, world.clock.now());
+        freeze(
+            &mut unit,
+            &caller,
+            thread,
+            world.environment,
+            "",
+            CreationChoice {
+                prepare: None,
+                worktree: None,
+                workspace_edits: &[],
+            },
+        )
+        .await
+        .unwrap();
+        unit.finish().await.unwrap();
+        tx.commit().await.unwrap();
+        let mut conn = world.pool.acquire().await.unwrap();
+        let created = threads::thread(&mut conn, thread).await.unwrap().unwrap();
+        assert!(crate::source::ready(&created).unwrap());
+        assert_eq!(world.commands.issued_of("fs.stat"), 0);
+        assert_eq!(world.commands.issued_of("git.prepare"), 0);
     }
 
     #[test]

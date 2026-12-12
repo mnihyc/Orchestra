@@ -92,7 +92,12 @@ for (const kind of KINDS) test(`${kind.kind}: a followed holder is removed here 
     await page.locator('[data-thread-header] [data-thread-more]').click();
     await page.getByRole('menuitem', { name: 'Share thread', exact: true }).click();
   } else if (kind.kind === 'document') await page.getByRole('button', { name: 'Share', exact: true }).click();
-  else {
+  else if (kind.kind === 'environment') {
+    // A resource page keeps its primary acts above its tabs and the rest of them beside the parts (c6b932180c): an environment is shared from
+    // the Permissions of its Access tab.
+    await page.getByRole('tab', { name: 'Access', exact: true }).click();
+    await page.getByRole('button', { name: 'Permissions', exact: true }).click();
+  } else {
     await page.getByRole('button', { name: `Actions for ${kind.name}` }).first().click();
     await page.getByRole('menuitem', { name: 'Share…' }).click();
   }

@@ -16,7 +16,7 @@ import { RelativeTime } from '@/ui/RelativeTime';
 
 const LIMITS: Record<ServerUpdateAvailability, string> = {
   ready: 'serverUpdate.unavailable.ready', no_bundled_node: 'serverUpdate.unavailable.no_bundled_node',
-  node_offline: 'serverUpdate.unavailable.node_offline', docker_unavailable: 'serverUpdate.unavailable.docker_unavailable',
+  node_offline: 'serverUpdate.unavailable.node_offline', updater_unavailable: 'serverUpdate.unavailable.updater_unavailable',
   ambiguous_bundled_nodes: 'serverUpdate.unavailable.ambiguous_bundled_nodes',
 };
 const REASONS: Record<ServerUpdateFailure, string> = {
@@ -50,7 +50,7 @@ export function ServerUpdateRow({ view, onStart, restarting = false }: Props) {
     <Facts rows={[{ name: t('installationRecords.installed'), value: view.installed_version },
       ...(view.offered_version === null ? [] : [{ name: t('componentUpdates.latestRelease'), value: view.offered_version }])]} />
     <StateLine compact title={offer} message={view.availability === 'ready' ? undefined : t(LIMITS[view.availability])} action={<span className="flex items-center gap-2">{view.availability === 'ready' && (view.update_available || active) &&
-      <Button size="sm" variant="primary" pending={pending} disabled={active} onClick={() => void start()}>{t(pending || active ? 'serverUpdate.updating' : 'serverUpdate.update')}</Button>}<HelpHint term={t('serverUpdate.title')} what={t('installationRecords.releaseAbout')} guide={{ article: 'updates', heading: 'the-server' }} /></span>} />
+      <Button size="sm" variant="primary" pending={pending} disabled={active} onClick={() => void start()}>{t(pending || active ? 'serverUpdate.updating' : 'serverUpdate.update')}</Button>}<HelpHint className="self-start mt-[calc((1.5em-1.5rem)/2)]" term={t('serverUpdate.title')} what={t('installationRecords.releaseAbout')} guide={{ article: 'updates', heading: 'the-server' }} /></span>} />
     {restartingServer && <StateLine compact role="status" message={t('serverUpdate.restarting')} />}
     {job !== null && <><div className="flex flex-wrap items-center gap-2 text-sm text-text-muted">{job.created_by !== null && <UserChip user={job.created_by} />}<RelativeTime at={job.created_at} /></div><JobProgress job={job} heading={t('serverUpdate.title')} reconnecting={false} phaseLabel={(phase) => t(phase === 'commit' ? 'serverUpdate.phaseRequested' : 'serverUpdate.phaseUpdate')} /></>}
     {outcome !== null && <StateLine compact role="status" title={outcome} tone={observation?.stage === 'updated' ? 'neutral' : 'warning'} message={observation?.reason === null || observation?.reason === undefined ? undefined : t(REASONS[observation.reason])} />}

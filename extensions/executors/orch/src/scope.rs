@@ -64,6 +64,10 @@ pub struct SessionScope {
     /// Where the agent starts inside it, as an absolute path; the directory when it is left out.
     #[serde(default)]
     pub cwd: Option<String>,
+    /// The agent program's own working directory where it runs apart from the tools, as an absolute path: a
+    /// path under it is taken as the same path under the thread's directory.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub program_directory: Option<String>,
     /// The mode the turn runs in.
     pub sandbox_mode: SandboxMode,
     /// The mounts that are attached, further places to reach.
@@ -154,6 +158,9 @@ impl SessionScope {
         if let Some(cwd) = &self.cwd {
             absolute("cwd", cwd)?;
         }
+        if let Some(program) = &self.program_directory {
+            absolute("the program's directory", program)?;
+        }
         for mount in &self.mounts {
             absolute("a mount's path", &mount.path)?;
         }
@@ -171,6 +178,7 @@ mod tests {
             tool_set: ToolSet::ClaudeCode,
             directory: "/workspace/web".to_owned(),
             cwd: Some("/workspace/web/api".to_owned()),
+            program_directory: Some("/home/.orch/sessions/k1/work".to_owned()),
             sandbox_mode: SandboxMode::Workspace,
             mounts: vec![Mount {
                 name: "src".to_owned(),

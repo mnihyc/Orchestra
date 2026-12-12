@@ -14,8 +14,13 @@ async fn owned_work(rig: &Rig) -> (Id, BackgroundTask, Id) {
     let thread = rig.thread("Named background work").await;
     let turn = rig.send(thread, "Begin").await;
     rig.begin_message(thread, &turn, "foreground").await;
+    // The thread is judged by what its machine's harness reported of itself, over the profile's own declaration.
     sqlx::query("UPDATE agents SET descriptor=jsonb_set(descriptor,'{capabilities,background_commands}','true'::jsonb) WHERE id=$1")
         .bind(rig.agent).execute(rig.pool.pool()).await.unwrap();
+    realtime_support::eventually("the machine's harness has reported", || async {
+        sqlx::query("UPDATE harnesses SET descriptor=jsonb_set(descriptor,'{capabilities,background_commands}','true'::jsonb) WHERE agent_id=$1 AND descriptor <> '{}'::jsonb")
+            .bind(rig.agent).execute(rig.pool.pool()).await.unwrap().rows_affected() > 0
+    }).await;
     rig.say(thread,Event::decode("item.started",json!({
         "turn_id":turn.turn_id,"native_ref":"owned-task","stream":"main","parent_native_ref":null,"kind":"tool_call",
         "payload":{"tool":{"kind":"command","command":"sleep 30","cwd":"/workspace/web","exit_code":null,"background":true,"process_id":"task","actions":[],
