@@ -36,7 +36,7 @@ export async function prepareLayoutRoute(page: Page, row: LayoutRoute): Promise<
   }
   if (row.fixture === 'document-tree') { await documentTreeFixture(page); return; }
   if (row.fixture === undefined) return;
-  const response = await page.request.post(`http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '41871'}/__double/screen-gate`, { data: { name: row.fixture } });
+  const response = await page.request.post(`http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '31871'}/__double/screen-gate`, { data: { name: row.fixture } });
   expect(response.ok(), `Install ${row.fixture}`).toBe(true);
 }
 
@@ -93,6 +93,14 @@ export async function openLayoutRoute(page: Page, row: LayoutRoute): Promise<voi
       await expect(form.getByRole('checkbox', { name: words('access.agents.fork'), exact: true })).toBeChecked();
       await expect(form.getByRole('checkbox', { name: words('access.agents.archive'), exact: true })).toBeChecked();
     }
+    // The dialog's rows read their holders and names late; the walk marks controls by node, so it starts once nothing is being replaced.
+    await page.evaluate(() => new Promise<void>((done) => {
+      let timer = window.setTimeout(finish, 600);
+      const watch = new MutationObserver(() => { window.clearTimeout(timer); timer = window.setTimeout(finish, 600); });
+      function finish() { watch.disconnect(); done(); }
+      watch.observe(document.body, { subtree: true, childList: true });
+      window.setTimeout(finish, 8_000);
+    }));
   } else if (row.fixture?.startsWith('gateways-')) {
     const catalogue = page.getByRole('region', { name: words('regionalGateways.title'), exact: true });
     await expect(catalogue).toContainText('Europe gateway');
@@ -115,13 +123,16 @@ export async function openLayoutRoute(page: Page, row: LayoutRoute): Promise<voi
   if (row.fixture?.startsWith('background-')) {
     const header = page.locator('[data-thread-header]'), notes = page.locator('[data-thread-notes]');
     await expect(header).toBeVisible();
-    if (row.fixture === 'background-finished') await expect(page.locator('[data-background-wake="admitted"]')).toContainText('Build web');
+    // Background work reads as one run: the wake that ended it stands inside the run's folded work line, and the
+    // settled screen is the continuation's answer under that line.
+    if (row.fixture === 'background-finished') await expect(page.getByRole('log', { name: words('timeline.label'), exact: true })).toContainText('The background work is ready to review.');
     else if (row.fixture === 'background-held') await expect(page.locator('[data-background-wake="held"]')).toContainText('Build web');
     else {
       await expect(notes.locator('[data-background-task]')).toHaveCount(1);
       await expect(header.locator('[data-fold="agents"]')).toHaveCount(1);
       await expect(notes.locator('[data-background-wake-notice]')).toBeVisible();
-      await expect(notes.locator('[data-background-wake-notice]')).toContainText(words(row.fixture === 'background-off' ? 'backgroundWake.nextInput' : row.fixture === 'background-lost' ? 'backgroundWake.lost' : 'backgroundWake.willWake'));
+      // While work runs and will wake the thread the notice is one quiet line; what it will do is its tooltip.
+      await expect(notes.locator('[data-background-wake-notice]')).toContainText(words(row.fixture === 'background-off' ? 'backgroundWake.nextInput' : row.fixture === 'background-lost' ? 'backgroundWake.lost' : 'thread.header.continuesInBackground'));
       if (row.fixture === 'background-lost') await expect(notes.locator('[data-background-task]')).toHaveAttribute('data-background-state', 'lost');
     }
   }
@@ -143,6 +154,6 @@ export async function personalReportFixtures(page: Page): Promise<void> {
 export async function resourceFixtures(page: Page): Promise<void> {
   await personalReportFixtures(page);
   // HTTP, aggregate and live reads share the native records and current-reader checks.
-  const native = await page.request.post('http://127.0.0.1:' + (process.env.ORCH_DOUBLE_PORT ?? '41871') + '/__double/request-feeds/fixtures');
+  const native = await page.request.post('http://127.0.0.1:' + (process.env.ORCH_DOUBLE_PORT ?? '31871') + '/__double/request-feeds/fixtures');
   if (!native.ok()) throw new Error('The native resource fixtures were not installed.');
 }

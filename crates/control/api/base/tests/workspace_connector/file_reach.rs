@@ -60,7 +60,13 @@ async fn an_explicit_machine_file_grant_reaches_the_native_target_and_narrowing_
         .send()
         .await
         .ok();
-    assert_eq!(card.file.as_ref().and_then(|file| file.blob), Some(hash));
+    // With transfers relayed the card holds no copy of the file: its excerpt is read through the relay.
+    assert!(card.file.as_ref().is_some_and(|file| file.blob.is_none()));
+    assert_eq!(
+        card.file.as_ref().and_then(|file| file.size),
+        Some(13),
+        "the card describes the file it reached"
+    );
     assert!(
         card.part
             .as_ref()

@@ -225,8 +225,12 @@ async fn pending_followup_recovery(decision: RecoveryDecision) -> Proof {
             .await?
             .0;
             assert_eq!(
-                stopped["state"], "completed",
+                stopped["turn"]["state"], "completed",
                 "Stop must not resurrect the old turn"
+            );
+            assert!(
+                matches!(stopped["state"].as_str(), Some("stopping" | "stopped")),
+                "a Stop is recorded at once and answered stopping or stopped: {stopped}"
             );
             socket_until(
                 &mut socket,
@@ -515,7 +519,14 @@ async fn typed_overrides_refuse_invalid_shapes_without_changing_the_profile_revi
         PAGE_BYTES,
     )
     .await?;
-    let before = get(&rig, &http, &format!("/agents/{}", rig.agent), PAGE_BYTES).await?;
+    // The profile's automatic-approval facts follow its machine's report of the harness, which arrives in the
+    // background: the descriptor is taken once they stand, so that only the refused writes are compared.
+    let mut before = get(&rig, &http, &format!("/agents/{}", rig.agent), PAGE_BYTES).await?;
+    let settled = tokio::time::Instant::now() + PATIENCE;
+    while before["descriptor"]["approval_auto"].is_null() && tokio::time::Instant::now() < settled {
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        before = get(&rig, &http, &format!("/agents/{}", rig.agent), PAGE_BYTES).await?;
+    }
     for invalid in [
         json!({"harness":0}),
         json!({"capabilities":"invalid"}),

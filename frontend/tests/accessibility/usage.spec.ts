@@ -36,7 +36,7 @@ test('one\'s own usage with a table narrowing it, the chart as a table, and the 
   await expect(page.getByRole('group', { name: 'What the screen is narrowed to' })).toContainText('Model: GPT-5.4');
   await expectAccessibleInBothThemes(page);
   await page.getByRole('button', { name: 'Show as table', exact: true }).click();
-  await expect(page.getByRole('table', { name: /Use over time/ })).toBeVisible();
+  await expect(page.getByRole('table', { name: /Usage over time/ })).toBeVisible();
   await expectAccessibleInBothThemes(page);
   await page.getByRole('button', { name: 'Custom…' }).click();
   await expect(page.getByRole('dialog', { name: 'Choose two days' })).toBeVisible();
@@ -192,8 +192,9 @@ for (const width of [400, 1440]) for (const language of ['en', 'zh-CN'] as const
     await signIn(page);
     await auditLanguage(page, language);
     await page.goto(`/usage?scope=node:${PLACES.web}`);
-    await expect(page.locator('p[data-forecast-state="reached"]')).toHaveCount(1);
-    await expect(page.locator('p[data-forecast-state="reached"]')).toBeVisible();
+    // A reached cap says when it starts again once, in its own row, and gives no second line for its forecast.
+    await expect(page.locator('p[data-forecast-state="reached"]')).toHaveCount(0);
+    await expect(page.getByText(language === 'en' ? /starts again/ : /重新开始/).first()).toBeVisible();
     await expectAccessibleInBothThemes(page);
   });
 }

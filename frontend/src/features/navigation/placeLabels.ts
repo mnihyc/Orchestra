@@ -13,48 +13,12 @@ import { useStoreWithEqualityFn } from 'zustand/traditional';
 import { orgsQuery } from '@/api/nodes';
 import type { NodeKind, TreeNode } from '@/generated/api-types';
 import { type KnownPlaces, knownPlaces, type Placed, placeLabel, placeLabels } from '@/lib/placeLabel';
-import { type OrgTree, pathTo, useTreeStore } from '@/realtime/stores/tree';
+import { type OrgTree, pathTo, sameNameTrees, useTreeStore } from '@/realtime/stores/tree';
 
 /** The kinds of node that are places: what a person names, finds and is given access to by where it lies. */
 const PLACE_KINDS: ReadonlySet<NodeKind> = new Set<NodeKind>(['org', 'project', 'topic']);
 
 const NO_NAME_TREES: ReadonlyMap<string, OrgTree> = new Map();
-
-/** Immutable snapshots are compared once, however many captions subscribe to them. Weak keys retain neither snapshot. */
-const nameComparisons = new WeakMap<ReadonlyMap<string, OrgTree>, WeakMap<ReadonlyMap<string, OrgTree>, boolean>>();
-
-function sameNameTrees(before: ReadonlyMap<string, OrgTree>, after: ReadonlyMap<string, OrgTree>): boolean {
-  if (before === after) return true;
-  let compared = nameComparisons.get(after);
-  const held = compared?.get(before);
-  if (held !== undefined) return held;
-  const same = namesEqual(before, after);
-  if (compared === undefined) {
-    compared = new WeakMap();
-    nameComparisons.set(after, compared);
-  }
-  compared.set(before, same);
-  return same;
-}
-
-/** Labels depend on visible membership, names and ancestry, never a thread's activity. */
-function namesEqual(before: ReadonlyMap<string, OrgTree>, after: ReadonlyMap<string, OrgTree>): boolean {
-  if (before.size !== after.size) return false;
-  for (const [id, tree] of after) {
-    const held = before.get(id);
-    if (held === undefined) return false;
-    if (held.nodes === tree.nodes) continue;
-    if (held.nodes.size !== tree.nodes.size) return false;
-    for (const [id, node] of tree.nodes) {
-      const old = held.nodes.get(id);
-      if (old === node) continue;
-      if (old === undefined) return false;
-      if (old.id !== node.id || old.kind !== node.kind || old.name !== node.name
-        || old.parent_id !== node.parent_id || old.address !== node.address || old.deleted !== node.deleted || old.archived !== node.archived) return false;
-    }
-  }
-  return true;
-}
 
 /** Caption readers alone use this snapshot; activity and permission readers use the native store. */
 export function useNameTrees(trees = true): ReadonlyMap<string, OrgTree> {

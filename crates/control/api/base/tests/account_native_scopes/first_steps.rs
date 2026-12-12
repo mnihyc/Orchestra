@@ -493,8 +493,12 @@ async fn first_steps_publication_rechecks_the_native_enabled_model_after_the_act
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(reply.status, StatusCode::FORBIDDEN);
+    // The reply is made before its sources are checked, once, before its headers; a source that has moved gives the
+    // whole current body in place of the one that was made, so the person gets today's answer, not a refusal.
+    assert_eq!(reply.status, StatusCode::OK);
     assert!(!String::from_utf8_lossy(&reply.raw).contains("models_enabled"));
+    let rebuilt: serde_json::Value = serde_json::from_slice(&reply.raw).unwrap();
+    assert_eq!(step(&rebuilt, "models")["fact"], "not_done");
 }
 
 #[tokio::test]

@@ -7,7 +7,7 @@ import type { Item, ThreadGoal, ThreadOpening } from '../../src/generated/api-ty
 import { agentMessage, ALLOW_DENY, approvalItem, harnessApproval, marker, plan, threadInput, turn, userMessage } from '../doubles/thread-rows';
 import { ADA } from '../doubles/thread-scenes';
 import { begin, MAIN } from './inspector-support';
-import { addApproval, emit, PEOPLE, replySent, signIn } from './support';
+import { addApproval, emit, PEOPLE, readsOneByOne, replySent, signIn } from './support';
 
 const AT = '2026-10-28T10:00:00.000Z';
 const GOAL = '00000000-0000-4000-8000-000000000091';
@@ -70,6 +70,7 @@ for (const width of [1440, 400]) {
       await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
       await begin('');
       await signIn(page, PEOPLE.ada);
+      await readsOneByOne(page); // the page then asks the opening by itself, which is the request this case waits for
       await page.goto('about:blank');
       const initialOpening = nextOpening(page);
       await page.goto(`/thread/${MAIN}`);

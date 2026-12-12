@@ -79,6 +79,7 @@ export function ArticleView({ article, heading, onArticle, onScreen, onBack, vis
     else root.scrollTop = 0;
   }, [article.id, article.headings, article.translations, text, heading, visit]);
 
+  // The reader decides a link's destination before the link's own router act, so that an article opens in the view that is reading (the overlay stays).
   const follow = (event: MouseEvent<HTMLDivElement>) => {
     const link = (event.target as HTMLElement).closest('a[href]');
     if (link === null || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || event.button !== 0) return;
@@ -115,7 +116,7 @@ export function ArticleView({ article, heading, onArticle, onScreen, onBack, vis
       )}
       {/* An article is read in its authored language; Help names an English body when needed. */}
       {/* An article scrolls by itself, so that it takes the keyboard: its arrow keys and Page keys then read it. */}
-      <div ref={body} role="region" aria-label={article.title} tabIndex={0} className="min-h-0 flex-1 overflow-y-auto p-4" onClick={follow}>
+      <div ref={body} role="region" aria-label={article.title} tabIndex={0} className="min-h-0 flex-1 overflow-y-auto p-4" onClickCapture={follow}>
         <Markdown text={text} afterTitle={summary} />
         {children}
       </div>

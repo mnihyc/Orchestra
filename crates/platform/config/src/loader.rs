@@ -286,6 +286,45 @@ mod tests {
     }
 
     #[test]
+    fn the_connectors_worker_stack_defaults_to_the_services_and_is_set_by_file_or_environment() {
+        use crate::ConnectorConfig;
+
+        let default: ConnectorConfig = load_text("", "connector", none).unwrap();
+        assert_eq!(default.connector.worker_stack_mib, 64);
+        assert_eq!(
+            default.connector.worker_stack_bytes().unwrap(),
+            crate::server::WORKER_STACK_BYTES
+        );
+        let file: ConnectorConfig =
+            load_text("[connector]\nworker_stack_mib = 8\n", "connector", none).unwrap();
+        assert_eq!(
+            file.connector.worker_stack_bytes().unwrap(),
+            8 * 1024 * 1024
+        );
+        let environment: ConnectorConfig = load_text("", "connector", |name| {
+            (name == "ORCH_CONNECTOR_WORKER_STACK_MIB").then(|| "96".to_owned())
+        })
+        .unwrap();
+        assert_eq!(
+            environment.connector.worker_stack_bytes().unwrap(),
+            96 * 1024 * 1024
+        );
+        let overflow_mib = usize::MAX / (1024 * 1024) + 1;
+        for mib in [0, overflow_mib] {
+            let error = load_text::<ConnectorConfig>(
+                &format!("[connector]\nworker_stack_mib = {mib}\n"),
+                "connector",
+                none,
+            )
+            .unwrap_err();
+            assert!(
+                matches!(&error, ConfigError::Invalid { key, .. } if key == "connector.worker_stack_mib"),
+                "{error}"
+            );
+        }
+    }
+
+    #[test]
     fn runtime_worker_stack_zero_and_byte_overflow_are_named_before_start() {
         let overflow_mib = usize::MAX / (1024 * 1024) + 1;
         for section in ["api", "gateway", "worker", "node"] {

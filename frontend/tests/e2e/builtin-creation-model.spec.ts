@@ -5,7 +5,7 @@ import { askModels } from '../unit/ask-fixtures';
 import { id } from '../doubles/fixtures';
 import { World } from '../doubles/world';
 import { language } from './ask-support';
-import { ACME, DOUBLE, scenario } from './support';
+import { ACME, DOUBLE, readsOneByOne, scenario } from './support';
 
 const program: BuiltinThreadProgram = { id: 'orch', root_org_id: ACME.org, read_only: true, requires_environment: false, requires_native_harness: false };
 async function models(page: Page) {
@@ -46,12 +46,14 @@ for (const locale of ['en', 'zh-CN'] as const) test(`native New thread starts a 
   const native = page.getByRole('dialog');
   await native.getByRole('button', { name: t('ask.startProgram'), exact: true }).click();
   const form = page.locator('[data-program-thread]');
+  // What the built-in program needs is said inside its own disclosure, which is opened to read it.
+  await form.getByText(t('ask.threadProgram'), { exact: true }).click();
   await expect(form.getByText(t('ask.noEnvironment'), { exact: true })).toBeVisible();
   await expect(form.getByRole('textbox', { name: t('start.message.title') })).toHaveValue('Explain the current topic');
   await expect(form.getByRole('combobox', { name: t('start.where.title') })).toHaveCount(0);
   await form.getByRole('button', { name: t('ask.model'), exact: true }).click();
+  // Choosing a model closes the picker; a further Escape would close the dialog.
   await page.getByRole('menuitemradio', { name: 'Readable API model', exact: true }).click();
-  await page.keyboard.press('Escape');
   await form.getByRole('combobox', { name: t('ask.programAudience'), exact: true }).click();
   await page.getByRole('option', { name: t('ask.programPrivate'), exact: true }).click();
   const create = page.getByRole('dialog').getByRole('button', { name: t('start.create'), exact: true });
@@ -76,6 +78,7 @@ for (const locale of ['en', 'zh-CN'] as const) test(`permanent thread keeps the 
   // 打开选择器之前就显示默认模型的名称，刷新后也如此。
   await scenario(); await models(page); await publish(request, { program_model: null });
   const t = await language(page, request, locale, 'light');
+  await readsOneByOne(page); // the models are answered by this case's route, which a page's opening request would carry its reads past
   const sends: AskMessageBody[] = [];
   await page.route(`**/api/v1/ask/conversations/${ACME.mainThread}/messages`, async (route) => {
     const body = route.request().postDataJSON() as AskMessageBody;

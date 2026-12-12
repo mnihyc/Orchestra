@@ -110,6 +110,25 @@ section! {
         /// The roles it plays: `agent`, `environment`, `provider`, and `node` for the one machine of a
         /// host that makes managed runtimes.
         roles: Vec<String> = vec![s("agent"), s("environment")],
+        /// The stack reserved for each runtime thread of the connector, in MiB, as the services' `worker_stack_mib`;
+        /// read before the runtime is built.
+        worker_stack_mib: usize = crate::server::WORKER_STACK_BYTES / (1024 * 1024),
+    }
+}
+
+impl Machine {
+    /// The stack reservation of each runtime thread, in bytes.
+    ///
+    /// # Errors
+    /// Returns an error naming the setting when it is zero or its byte count overflows.
+    pub fn worker_stack_bytes(&self) -> Result<usize, ConfigError> {
+        self.worker_stack_mib
+            .checked_mul(1024 * 1024)
+            .filter(|bytes| *bytes > 0)
+            .ok_or_else(|| ConfigError::Invalid {
+                key: "connector.worker_stack_mib".to_owned(),
+                message: "must be positive and fit in this platform's address space".to_owned(),
+            })
     }
 }
 
@@ -335,6 +354,7 @@ impl Validate for ConnectorConfig {
             key: key.to_owned(),
             message: message.to_owned(),
         };
+        self.connector.worker_stack_bytes()?;
         let mut storage_names = std::collections::BTreeSet::new();
         for storage in &self.storage {
             if storage.name.trim().is_empty()

@@ -1,4 +1,5 @@
 /** A lazily read tree grid: safe paths, aligned optional columns, a sticky header and the tree's keyboard. */
+import { AsAdminMark } from '@/ui/AsAdminMark';
 import { PathLink } from '@/shell/TrailLink';
 import { linkTo } from '@/lib/links';
 import { ContainedThreadStateIcon, ThreadStateIcon } from '@/ui/ThreadState';
@@ -214,6 +215,7 @@ const Row = memo(function Row({ row, parentKey, parentPosition, position, depth,
               ? <span title={name} tabIndex={0} className={`${flat ? 'truncate ' : ''}font-medium leading-(--control-sm) text-text`}>{name}</span>
               : <PathLink data-open title={name} aria-label={label} href={row.href} className={`${flat ? 'truncate ' : ''}rounded-md font-medium leading-(--control-sm) text-text underline-offset-2 hover:underline`}>{name}</PathLink>}</Tooltip>
             {row.place_label !== null && !tree.columns.includes('where') && <RowPlace value={place} />}
+            <AsAdminMark of={row.admin_access?.place} responsive />
           </span>
           {!pathOnly && (row.kind === 'org' || row.kind === 'project' || row.kind === 'topic') && <ContainedThreadStateIcon id={row.id} />}
           {pathOnly && !tree.columns.includes('my_access') && <span className="flex shrink-0 items-center gap-1 text-xs text-text-subtle"><LockKeyhole className="size-4" aria-hidden />{t('everything.access.path_only')}</span>}

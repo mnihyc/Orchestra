@@ -17,8 +17,8 @@ for (const locale of ['en', 'zh-CN'] as const) for (const theme of ['light', 'da
     });
     expect(appearance.ok).toBe(true);
     const words = locale === 'en' ? english : chinese;
-    const unknown = locale === 'en' ? 'Unrecognized Codex event future/update' : '无法识别的 Codex 事件 future/update';
-    const counted = `${unknown} · 2`;
+    const unknown = locale === 'en' ? 'Codex sent an update that Orch cannot show yet (future/update)' : 'Codex 发来了 Orch 暂时无法显示的更新（future/update）';
+    const counted = locale === 'en' ? `${unknown} × 2` : `${unknown}× 2`;
     const approval = 'codex-unknown-approval';
     await addApproval(harnessApproval(approval, { threadId: ACME.mainThread, itemId: 'codex-unknown-request', title, requester: ADA,
       request: { request_kind: 'other', options: [{ id: 'cancel_unrecognized_approval', label: 'Cancel request', style: 'deny', scope: null, rule: null }],
@@ -37,6 +37,11 @@ for (const locale of ['en', 'zh-CN'] as const) for (const theme of ['light', 'da
     await page.goto('/org/acme');
     await page.getByRole('tab', { name: /Main thread/ }).first().click();
     await expect(page).toHaveURL(new RegExp(`/thread/${ACME.mainThread}$`));
+    // An update the program sent that Orch cannot show is one of the program's status lines, read under Diagnostics.
+    // The reading control stays in the head at full width only (it folds into the head's menu where the head is narrower).
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.locator('[data-thread-header] [data-thread-detail]').getByRole('combobox').click();
+    await page.getByRole('option', { name: locale === 'en' ? 'Diagnostics' : '诊断', exact: true }).click();
     for (const width of [1440, 400]) {
       await page.setViewportSize({ width, height: 900 });
       await expect(page.getByText(unknown, { exact: true })).toBeVisible();

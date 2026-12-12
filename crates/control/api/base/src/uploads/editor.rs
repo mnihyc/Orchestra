@@ -57,6 +57,7 @@ pub async fn save(
             "the editor destination changed before its save",
         ));
     }
+    let access = fresh.access;
     let hours = orch_settings::get::<i64>(
         &mut tx,
         Place::System,
@@ -131,6 +132,7 @@ pub async fn save(
             machine,
             SerialKey::None,
             &FsRelayPrepare {
+                access,
                 environment_id: door.env.id,
                 receive_path: path.clone(),
                 path: path.clone(),
@@ -146,6 +148,7 @@ pub async fn save(
             machine,
             SerialKey::Environment(door.env.id),
             &FsRelayCommit {
+                access,
                 environment_id: door.env.id,
                 receive_path: path.clone(),
                 path: path.clone(),

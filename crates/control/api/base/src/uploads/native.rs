@@ -125,7 +125,8 @@ pub(super) async fn put_reserved(
         .ok_or_else(ApiError::not_found)?;
     session_operation::check_lifetime(ctx, &mut tx, &state.session, guard.user().id(), guard.now())
         .await?;
-    creation::check_destination(ctx, &mut tx, guard.principal(), &target.destination).await?;
+    let access =
+        creation::check_destination(ctx, &mut tx, guard.principal(), &target.destination).await?;
     if !target.destination.relayed || target.verified_hash.is_some() || target.written_job.is_some()
     {
         return Err(ApiError::new(
@@ -153,6 +154,7 @@ pub(super) async fn put_reserved(
             .ok_or_else(ApiError::not_found)?,
         SerialKey::None,
         &FsRelayReceive {
+            access,
             environment_id: target.destination.environment_id,
             path: target.destination.path.clone(),
             session_id: id,
@@ -366,7 +368,8 @@ async fn probe(ctx: &Ctx, id: Id, options: crate::relay::Options) -> ApiResult<(
         .ok_or_else(ApiError::not_found)?;
     session_operation::check_lifetime(ctx, &mut tx, &state.session, guard.user().id(), guard.now())
         .await?;
-    creation::check_destination(ctx, &mut tx, guard.principal(), &target.destination).await?;
+    let access =
+        creation::check_destination(ctx, &mut tx, guard.principal(), &target.destination).await?;
     if let Some(previous) = target.receiving_command
         && !stopped(&mut tx, previous).await?
     {
@@ -387,6 +390,7 @@ async fn probe(ctx: &Ctx, id: Id, options: crate::relay::Options) -> ApiResult<(
             .ok_or_else(ApiError::not_found)?,
         SerialKey::None,
         &FsRelayReceive {
+            access,
             environment_id: target.destination.environment_id,
             path: target.destination.path.clone(),
             session_id: id,

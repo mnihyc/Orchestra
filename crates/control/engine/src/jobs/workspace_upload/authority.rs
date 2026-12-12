@@ -282,7 +282,8 @@ pub(crate) async fn decorate(job: &Job, command: &mut Outgoing) -> Result<(), St
             let body: FsRelayPrepare =
                 serde_json::from_value(command.body.clone()).map_err(EngineError::from)?;
             admission.relay.as_ref().is_some_and(|relay| {
-                body.environment_id == admission.write.environment_id
+                body.access == admission.write.access
+                    && body.environment_id == admission.write.environment_id
                     && body.path == admission.write.path
                     && body.receive_path == relay.receive_path
                     && body.session_id == relay.session_id
@@ -292,7 +293,8 @@ pub(crate) async fn decorate(job: &Job, command: &mut Outgoing) -> Result<(), St
             let body: FsRelayCommit =
                 serde_json::from_value(command.body.clone()).map_err(EngineError::from)?;
             admission.relay.as_ref().is_some_and(|relay| {
-                body.environment_id == admission.write.environment_id
+                body.access == admission.write.access
+                    && body.environment_id == admission.write.environment_id
                     && body.path == admission.write.path
                     && body.receive_path == relay.receive_path
                     && body.session_id == relay.session_id

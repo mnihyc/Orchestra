@@ -298,6 +298,7 @@ impl Phased for Upload {
                 admitted.machine,
                 SerialKey::None,
                 &FsRelayPrepare {
+                    access: admitted.write.access,
                     environment_id: admitted.write.environment_id,
                     receive_path: relay.receive_path.clone(),
                     path: admitted.write.path.clone(),
@@ -312,6 +313,7 @@ impl Phased for Upload {
                 admitted.machine,
                 SerialKey::Environment(admitted.write.environment_id),
                 &FsRelayCommit {
+                    access: admitted.write.access,
                     environment_id: admitted.write.environment_id,
                     receive_path: relay.receive_path.clone(),
                     path: admitted.write.path.clone(),

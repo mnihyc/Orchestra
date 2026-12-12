@@ -21,10 +21,18 @@ mod programs;
 mod uninstall;
 mod update;
 
+/// The static Linux build replaces musl's allocator, which is slow under many threads and large heaps (the first record
+/// of a large directory took 36.5 s with it and 14.8 s with this one).
+#[cfg(target_env = "musl")]
+#[global_allocator]
+static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 use std::process::ExitCode;
 
 use anyhow::Context;
-use arguments::{Args, Command, ForwardTransport, Port, PortForward, Provider};
+use arguments::{
+    Args, Command, ForwardTransport, Port, PortForward, Programs, Provider, ToolAccessMode,
+};
 use clap::Parser;
 use orch_build_info::BuildInfo;
 use std::sync::Arc;
@@ -36,9 +44,25 @@ const BUILD: BuildInfo = BuildInfo::new(
     env!("ORCH_CONNECTOR_BUILD_NUMBER"),
 );
 
-#[tokio::main]
-async fn main() -> ExitCode {
-    match run(Args::parse()).await {
+/// The connector's workers get the stack the services' workers get, `[connector] worker_stack_mib` with the same
+/// default: the futures of the role's commands are large in an unoptimised build and overflowed the 2 MiB that
+/// Tokio's workers have by default.
+fn main() -> ExitCode {
+    let args = Args::parse();
+    let runtime = match composition::worker_stack_bytes(&args).and_then(|bytes| {
+        tokio::runtime::Builder::new_multi_thread()
+            .thread_stack_size(bytes)
+            .enable_all()
+            .build()
+            .map_err(Into::into)
+    }) {
+        Ok(runtime) => runtime,
+        Err(error) => {
+            eprintln!("error: {error:#}");
+            return ExitCode::FAILURE;
+        }
+    };
+    match runtime.block_on(run(args)) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("error: {error:#}");
@@ -66,6 +90,7 @@ async fn run(args: Args) -> anyhow::Result<()> {
                     "connector",
                     &BUILD,
                 )?;
+            let _heap = orch_heap::keep_giving_back(orch_heap::DEFAULT_PERIOD);
             let result = composition::run(args.data_dir, options.managed, BUILD).await;
             #[cfg(feature = "test-observers")]
             if result.is_ok()
@@ -145,6 +170,32 @@ async fn run(args: Args) -> anyhow::Result<()> {
         Command::Env(command) => {
             let dir = composition::data_dir_of(args.data_dir);
             println!("{}", local::env_roots(&dir, &command)?);
+            Ok(())
+        }
+        Command::Programs(options) => {
+            let dir = composition::data_dir_of(args.data_dir);
+            let found = orch_connector_core::find_local_programs(std::sync::Arc::new(
+                composition::adapters()?,
+            ))
+            .await;
+            let shipped = orch_agent_programs::Programs::builtin();
+            let title = |kind: &str| {
+                shipped
+                    .program(kind)
+                    .map_or_else(|| kind.to_owned(), |program| program.names.en().to_owned())
+            };
+            let use_found = matches!(options.command, Some(Programs::UseFound));
+            println!("{}", local::programs(&dir, use_found, &found, title)?);
+            Ok(())
+        }
+        Command::ToolAccess(options) => {
+            let dir = composition::data_dir_of(args.data_dir);
+            let cannot_keep = if options.mode == Some(ToolAccessMode::Keep) {
+                local::programs_that_cannot_keep_workspace(&dir).await?
+            } else {
+                Vec::new()
+            };
+            println!("{}", local::tool_access(&dir, options.mode, &cannot_keep)?);
             Ok(())
         }
         Command::Service(command) => {

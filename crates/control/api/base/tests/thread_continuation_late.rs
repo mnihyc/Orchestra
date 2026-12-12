@@ -84,6 +84,32 @@ async fn selected_start(
     }
 }
 
+/// The old segment's own harness reports late: what it says carries the opening that served the report's turn,
+/// as a harness's reports do, and the system keeps or refuses it by what the segment is now.
+async fn say_old(scene: &rig::Scene, thread: Id, segment: Id, event: &Event) {
+    let opening = orch_testkit::doubles::sessions::report_opening(
+        scene.rig.db.pool(),
+        thread,
+        segment,
+        event,
+        &[],
+    )
+    .await
+    .unwrap_or_else(|error| panic!("the late report keeps its own source: {error:?}"));
+    scene
+        .rig
+        .machine
+        .publish_from(
+            opening,
+            &Stream::Session {
+                thread_id: thread,
+                segment_id: segment,
+            },
+            event,
+        )
+        .await;
+}
+
 #[tokio::test]
 async fn an_old_stream_cannot_rename_replace_context_reopen_running_or_attribute_items_to_the_selected_turn()
 -> Proof {
@@ -378,68 +404,55 @@ async fn an_old_stream_cannot_rename_replace_context_reopen_running_or_attribute
             .await?;
     let starts = scene.rig.turn_starts(thread).len();
     scene.rig.world.advance(chrono::Duration::seconds(1));
-    let stream = Stream::Session {
-        thread_id: thread,
-        segment_id: old_segment,
-    };
-    scene
-        .rig
-        .machine
-        .publish(
-            &stream,
-            &Event::SessionTitle(SessionTitle {
-                title: "Rejected old lane title".into(),
-            }),
-        )
-        .await;
-    scene
-        .rig
-        .machine
-        .publish(&stream, &usage(old_turn, 999))
-        .await;
-    scene
-        .rig
-        .machine
-        .publish(&stream, &rig::turn_began(old_turn))
-        .await;
-    scene
-        .rig
-        .machine
-        .publish(&stream, &rig::turn_ended(old_turn, TurnOutcome::Completed))
-        .await;
-    scene
-        .rig
-        .machine
-        .publish(
-            &stream,
-            &Event::ItemStarted(ItemStarted {
-                turn_id: old_turn,
-                native_ref: "late-old-error".into(),
-                stream: "main".into(),
-                parent_native_ref: None,
-                kind: EmittedItemKind::Error,
-                payload: orch_link_contract::foreign::ItemPayload::Error(
-                    orch_api_contract::threads::ErrorPayload {
-                        details: None,
-                        window: None,
-                        resets_at: None,
-                        code: "synthetic.old_observation".into(),
-                        message: "Retained old error observation".into(),
-                        retryable: false,
-                    },
-                ),
-            }),
-        )
-        .await;
+    say_old(
+        &scene,
+        thread,
+        old_segment,
+        &Event::SessionTitle(SessionTitle {
+            title: "Rejected old lane title".into(),
+        }),
+    )
+    .await;
+    say_old(&scene, thread, old_segment, &usage(old_turn, 999)).await;
+    say_old(&scene, thread, old_segment, &rig::turn_began(old_turn)).await;
+    say_old(
+        &scene,
+        thread,
+        old_segment,
+        &rig::turn_ended(old_turn, TurnOutcome::Completed),
+    )
+    .await;
+    say_old(
+        &scene,
+        thread,
+        old_segment,
+        &Event::ItemStarted(ItemStarted {
+            turn_id: old_turn,
+            native_ref: "late-old-error".into(),
+            stream: "main".into(),
+            parent_native_ref: None,
+            kind: EmittedItemKind::Error,
+            payload: orch_link_contract::foreign::ItemPayload::Error(
+                orch_api_contract::threads::ErrorPayload {
+                    details: None,
+                    window: None,
+                    resets_at: None,
+                    code: "synthetic.old_observation".into(),
+                    message: "Retained old error observation".into(),
+                    retryable: false,
+                },
+            ),
+        }),
+    )
+    .await;
     // No start exists for this late item. Its stream must not borrow the new lane's running turn.
-    scene
-        .rig
-        .machine
-        .publish(
-            &stream,
-            &rig::message_done("late-old-complete", "Retained late original answer"),
-        )
-        .await;
+    say_old(
+        &scene,
+        thread,
+        old_segment,
+        &rig::message_done("late-old-complete", "Retained late original answer"),
+    )
+    .await;
     rig::eventually("the actual old-stream report batch reaches its final retained item",||async {
         sqlx::query_scalar::<_,bool>("SELECT EXISTS(SELECT 1 FROM items WHERE segment_id=$1 AND native_ref='late-old-complete')
           AND EXISTS(SELECT 1 FROM turns WHERE id=$2 AND usage->>'total_tokens'='999')")

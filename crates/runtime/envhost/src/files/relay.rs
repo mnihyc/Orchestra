@@ -2,12 +2,14 @@
 
 use super::*;
 use crate::blobs::{BlobReader, BlobWriter, RelaySink, RelaySource};
+use crate::environment::Gates;
 use async_trait::async_trait;
 use bytes::Bytes;
 use orch_link_contract::commands::{FsRelayCommit, FsRelayReceive, FsRelaySend};
 use orch_types::Id;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, HashMap};
+use std::path::Path;
 use std::sync::{Mutex, PoisonError, Weak};
 use tokio::sync::{Mutex as AsyncMutex, OwnedMutexGuard};
 
@@ -236,8 +238,11 @@ impl Files {
             .map(|(_, session)| *session)
             .collect();
         for session in due {
-            let Some(held) = self.inner.relay.try_lease(session) else {
-                continue;
+            // Whoever holds the session (an expiry task beside this one, say) is cleaning it as this pass would: the
+            // pass returns when that is done, and finds the stage gone.
+            let held = match self.inner.relay.try_lease(session) {
+                Some(held) => held,
+                None => self.inner.relay.lease(session).await,
             };
             let this = self.clone();
             blocking(move || {
@@ -384,8 +389,54 @@ impl Files {
         Ok(self.ws().locate(&dummy, Locate::ENTRY)?.parent)
     }
 
+    /// The directory a stage keeps a file in: a relative name is of this root; an absolute one is a directory of the
+    /// machine's own namespace beside which a destination that a machine grant reached is kept, never inside the
+    /// workspace.
+    fn directory_at(&self, parent: &str) -> Result<Dir> {
+        let native = Path::new(parent);
+        if !native.is_absolute() {
+            return self.parent_at(parent);
+        }
+        let root = native
+            .ancestors()
+            .last()
+            .ok_or(HostError::FileReachDenied)?;
+        let workspace = Workspace::open(root, &[], self.ws().style(), self.ws().case_sensitive())?;
+        let relative = workspace
+            .relative_to_root(native)
+            .ok_or(HostError::FileReachDenied)?;
+        let case_sensitive = workspace.case_sensitive();
+        Files::workspace(
+            workspace,
+            Arc::new(IgnoreRules::new(&[], case_sensitive)),
+            Arc::new(HashCache::new()),
+            self.inner.limits.clone(),
+            Arc::new(GateState::new(Gates::OPEN)),
+        )
+        .parent_at(&relative.to_string_lossy())
+    }
+
     fn stage_parent(&self, stage: &Stage) -> Result<Dir> {
-        self.parent_at(&stage.parent)
+        self.directory_at(&stage.parent)
+    }
+
+    /// How a stage names the directory of a destination that `destination` holds: relative to this root where it is
+    /// this very root, otherwise the directory's native path.
+    fn parent_of_destination(&self, destination: &Files, real: &RelPath) -> Result<String> {
+        let parent = real
+            .parent()
+            .ok_or_else(|| HostError::Unsupported("the workspace root is not a file".into()))?
+            .to_string();
+        if destination.same_native_source(self) {
+            return Ok(parent);
+        }
+        destination
+            .root()
+            .root_path()
+            .join(&parent)
+            .to_str()
+            .map(str::to_owned)
+            .ok_or_else(|| HostError::Unsupported("the destination's path is not text".into()))
     }
 
     fn checked_stage(&self, session: Id, receive_path: &str, now: Time) -> Result<Stage> {
@@ -466,6 +517,7 @@ impl Files {
         body: &FsRelayReceive,
         source: &dyn RelaySource,
         clock: Arc<dyn orch_types::Clock>,
+        within: Option<RelPath>,
     ) -> Result<orch_link_contract::commands::FsRelayProgress> {
         self.require_write()?;
         self.start_relay_cleanup(Arc::clone(&clock));
@@ -494,10 +546,17 @@ impl Files {
                     "the upload session expired while it waited".into(),
                 ));
             }
-            let path = this.parse(&body.path)?;
-            let located = this.ws().locate(&path, Locate::FOR_WRITE)?;
-            this.check_visible(&path, &located, false)?;
-            let _ = located.name()?;
+            // A destination of this workspace is received beside itself. One that a machine grant reached elsewhere is
+            // received with the upload's own record, and placed beside its destination when it is prepared.
+            let located = match &within {
+                Some(path) => {
+                    let located = this.ws().locate(path, Locate::FOR_WRITE)?;
+                    this.check_visible(path, &located, false)?;
+                    let _ = located.name()?;
+                    Some(located)
+                }
+                None => None,
+            };
             let mut stage = match this.read_stage(body.session_id) {
                 Ok(stage)
                     if stage.receive_path == body.path
@@ -512,13 +571,16 @@ impl Files {
                     ));
                 }
                 Err(HostError::NotFound(_)) => {
-                    let parent = located
-                        .real
-                        .parent()
-                        .ok_or_else(|| {
-                            HostError::Unsupported("the workspace root is not a file".into())
-                        })?
-                        .to_string();
+                    let parent = match &located {
+                        Some(located) => located
+                            .real
+                            .parent()
+                            .ok_or_else(|| {
+                                HostError::Unsupported("the workspace root is not a file".into())
+                            })?
+                            .to_string(),
+                        None => RECORDS.to_owned(),
+                    };
                     let stage = Stage {
                         receive_path: body.path.clone(),
                         parent: parent.clone(),
@@ -729,14 +791,20 @@ impl Files {
         &self,
         session: Id,
         receive_path: &str,
-        path: &str,
+        destination: &Files,
+        path: &RelPath,
         clock: Arc<dyn orch_types::Clock>,
         work: Option<&orch_link_contract::commands::WorkReport>,
     ) -> Result<()> {
         self.require_write()?;
         let allowance = work.map(|work| work.timeout_secs);
         let held = self.inner.relay.lease(session).await;
-        let (this, receive_path, path) = (self.clone(), receive_path.to_owned(), self.parse(path)?);
+        let (this, receive_path, path, destination) = (
+            self.clone(),
+            receive_path.to_owned(),
+            path.clone(),
+            destination.clone(),
+        );
         blocking(move || {
             let _held = held;
             crate::error::check_cancelled()?;
@@ -752,14 +820,10 @@ impl Files {
             {
                 return Ok(());
             }
-            let target = this.ws().locate(&path, Locate::FOR_WRITE)?;
-            this.check_visible(&path, &target, false)?;
+            let target = destination.ws().locate(&path, Locate::FOR_WRITE)?;
+            destination.check_visible(&path, &target, false)?;
             let _ = target.name()?;
-            let parent = target
-                .real
-                .parent()
-                .ok_or_else(|| HostError::Unsupported("the workspace root is not a file".into()))?
-                .to_string();
+            let parent = this.parent_of_destination(&destination, &target.real)?;
             let source = this.stage_parent(&stage)?;
             let name = temporary(session);
             let from_file = source
@@ -829,7 +893,7 @@ impl Files {
             }
             to.set_len(at)
                 .map_err(|e| HostError::io("resuming a locally prepared upload", e))?;
-            let mut buffer = vec![0; COPY_CHUNK_BYTES];
+            let mut buffer = crate::blobs::scratch(size - at, COPY_CHUNK_BYTES);
             while at < size {
                 crate::error::check_cancelled()?;
                 let wanted = usize::try_from(size - at)
@@ -890,11 +954,18 @@ impl Files {
     pub async fn relay_commit(
         &self,
         body: &FsRelayCommit,
+        destination: &Files,
+        path: &RelPath,
         clock: Arc<dyn orch_types::Clock>,
     ) -> Result<FileStat> {
         self.require_write()?;
         let held = self.inner.relay.lease(body.session_id).await;
-        let (this, body) = (self.clone(), body.clone());
+        let (this, body, destination, asked) = (
+            self.clone(),
+            body.clone(),
+            destination.clone(),
+            path.clone(),
+        );
         blocking(move || {
             let _held = held;
             crate::error::check_cancelled()?;
@@ -907,11 +978,10 @@ impl Files {
             let verified = stage.verified.as_ref().ok_or_else(|| {
                 HostError::Busy("the upload has not finished verification".into())
             })?;
-            let asked = this.parse(&body.path)?;
-            let target = this.ws().locate(&asked, Locate::FOR_WRITE)?;
-            this.check_visible(&asked, &target, false)?;
+            let target = destination.ws().locate(&asked, Locate::FOR_WRITE)?;
+            destination.check_visible(&asked, &target, false)?;
             let target_name = target.name()?.to_owned();
-            if target.real.parent().is_none_or(|parent| parent.to_string() != stage.parent) {
+            if this.parent_of_destination(&destination, &target.real).ok().as_deref() != Some(stage.parent.as_str()) {
                 return Err(HostError::Busy("the upload must first be prepared beside its chosen destination".into()));
             }
             let source = this.stage_parent(&stage)?;
@@ -929,7 +999,7 @@ impl Files {
                     if !identity_matches || i64::try_from(meta.size).ok() != Some(body.size) || hash_file(&file).map_err(|e| HostError::io("checking an interrupted publication's content", e))? != body.hash {
                         return Err(HostError::Changed("the interrupted upload publication cannot be proved from its destination".into()));
                     }
-                    let mut stat = this.stat(&asked)?;
+                    let mut stat = destination.stat(&asked)?;
                     stat.hash = Some(body.hash);
                     if let Some(commit) = &mut stage.commit { commit.receipt = Some(stat.clone()); }
                     this.save_stage(body.session_id, &stage)?;
@@ -942,8 +1012,8 @@ impl Files {
             if i64::try_from(meta.size).ok() != Some(body.size) || stage.size != body.size || verified.hash != body.hash || verified.meta.identity() != meta.identity() {
                 return Err(HostError::Changed("the received upload is no longer the complete content that was checked".into()));
             }
-            if !this.matches_expected(&target.parent, &target_name, &target.real, body.expected_hash)? {
-                return Err(this.stale(&asked));
+            if !destination.matches_expected(&target.parent, &target_name, &target.real, body.expected_hash)? {
+                return Err(destination.stale(&asked));
             }
             let bits = body.mode.or(target.meta.map(|meta| meta.mode)).unwrap_or(NEW_FILE_MODE) & WRITABLE_MODE_BITS;
             set_file_mode(&file, bits).map_err(|e| HostError::io("setting the uploaded file's permissions", e))?;
@@ -952,14 +1022,15 @@ impl Files {
             this.save_stage(body.session_id, &stage)?;
             crate::error::check_cancelled()?;
             this.require_write()?;
-            if !this.matches_expected(&target.parent, &target_name, &target.real, body.expected_hash)? { return Err(this.stale(&asked)); }
+            destination.require_write()?;
+            if !destination.matches_expected(&target.parent, &target_name, &target.real, body.expected_hash)? { return Err(destination.stale(&asked)); }
             source.rename_to(&name, &target.parent, &target_name, !matches!(body.expected_hash, Some(ExpectedHash::Absent)))
-                .map_err(|e| if e.kind() == std::io::ErrorKind::AlreadyExists { this.stale(&asked) } else { HostError::io("putting the uploaded file in place", e) })?;
+                .map_err(|e| if e.kind() == std::io::ErrorKind::AlreadyExists { destination.stale(&asked) } else { HostError::io("putting the uploaded file in place", e) })?;
             target.parent.sync().map_err(|e| HostError::io("flushing the uploaded file's directory", e))?;
-            this.note_orch_write(&target.real);
+            destination.note_orch_write(&target.real);
             let after = file_meta(&file).map_err(|e| HostError::io("checking the uploaded file in place", e))?;
-            this.inner.cache.put(&target.real, after.identity(), body.hash);
-            let mut stat = this.stat(&asked)?;
+            destination.inner.cache.put(&target.real, after.identity(), body.hash);
+            let mut stat = destination.stat(&asked)?;
             stat.hash = Some(body.hash);
             if let Some(commit) = &mut stage.commit { commit.receipt = Some(stat.clone()); }
             this.save_stage(body.session_id, &stage)?;
@@ -986,7 +1057,7 @@ impl Files {
 
     fn forget_stage_files(&self, session: Id, stage: &Stage) -> Result<()> {
         for parent in &stage.parents {
-            let directory = match self.parent_at(parent) {
+            let directory = match self.directory_at(parent) {
                 Ok(parent) => parent,
                 Err(HostError::NotFound(_)) => continue,
                 Err(error) => return Err(error),

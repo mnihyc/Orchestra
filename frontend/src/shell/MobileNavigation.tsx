@@ -25,6 +25,13 @@ import { meQuery } from '@/api/auth';
 import { openFinder } from '@/features/finder/store';
 import { CountBadge, useCounterWords, useInboxCounters } from '@/features/inbox/Counters';
 import { useNarrowWorkbench } from '@/features/workbench/NarrowViews';
+import { cx } from '@/ui/cx';
+
+/**
+ * On a phone the pane icons stand at the start of the tabs' row while they leave the tab its name: four 44 px icons take
+ * 176 of a 400 px row, and the tab keeps about 160 px beside the list and layout icons. More icons have a row of their own.
+ */
+const BESIDE_TABS = 4;
 import { NarrowChoices } from '@/features/workbench/NarrowChoices';
 import { AddViewButton } from '@/features/workbench/OpenViews';
 import { Banners } from '@/shell/Banners';
@@ -58,6 +65,7 @@ export function MobileNavigation({ onShortcuts, pending = false, focusMode = fal
   const ready = useFrameReady();
   const { t } = useTranslation();
   const workbench = useNarrowWorkbench(pending, focusMode);
+  const beside = workbench.choices.length <= BESIDE_TABS;
   const frame = useWorkbench();
   const primary = workbench.primary;
   const captions = useTabCaptions(workbench.mainTabs);
@@ -75,18 +83,9 @@ export function MobileNavigation({ onShortcuts, pending = false, focusMode = fal
   const words = useCounterWords();
   const inThread = useRouterState({ select: (state) => state.location.pathname.startsWith('/thread/') });
 
-  return (
-    <div className="flex h-dvh min-h-0 flex-col bg-bg text-text">
-      {!focusMode && <div data-workbench-chrome className="shrink-0">
-      <Banners />
-      <ScreenTitleBar>
-        <IconButton size="sm" label={t('finder.open')} icon={<Search aria-hidden />} onClick={() => openFinder()} />
-        <IconButton size="sm" label={t('ask.open')} icon={<ACTIONS.ask.Icon aria-hidden />} onClick={toggleAsk} data-ask-opener />
-      </ScreenTitleBar>
-      <NarrowChoices choices={workbench.choices} presentation="icons" facts={workbench.deviceFacts} />
-      </div>}
+  const tabsRow = (
       <div inert={!pending && workbench.main === null} aria-hidden={!pending && workbench.main === null ? true : undefined}
-        className={`flex shrink-0 items-stretch border-b border-border bg-bg-subtle${!pending && workbench.main === null ? ' invisible' : ''}`} data-mobile-main-tabs>
+        className={`flex min-w-0 flex-1 basis-full items-stretch ${beside ? 'max-sm:basis-0 ' : ''}border-b border-border bg-bg-subtle${!pending && workbench.main === null ? ' invisible' : ''}`} data-mobile-main-tabs>
         <div role="tablist" aria-label={t('workbench.areas.main')} className="flex min-w-0 flex-1">
           {primary !== null && <ViewTab id={`mobile-tab-${primary.id}`} panelId="mobile-main-panel" title={title} about={named?.path} active tabbable closable={primary.pinned !== true} pinned={primary.pinned === true}
             icon={named?.thread === undefined ? Icon === undefined ? undefined : <Icon aria-hidden /> : <LiveThreadStateIcon display={named.thread.display} threadId={named.thread.id} rootId={named.thread.rootId} />} unsaved={frame.unsaved.has(primary.id)}
@@ -103,6 +102,22 @@ export function MobileNavigation({ onShortcuts, pending = false, focusMode = fal
         <ArrangementMenu screen={frame.screen} current={frame.arrangement} onChoose={frame.choose} onReset={frame.reset} />
         </div>
       </div>
+  );
+  return (
+    <div className="flex h-dvh min-h-0 flex-col bg-bg text-text">
+      {!focusMode && <div data-workbench-chrome className="shrink-0">
+      <Banners />
+      <ScreenTitleBar>
+        <IconButton size="sm" label={t('finder.open')} icon={<Search aria-hidden />} onClick={() => openFinder()} />
+        <IconButton size="sm" label={t('ask.open')} icon={<ACTIONS.ask.Icon aria-hidden />} onClick={toggleAsk} data-ask-opener />
+      </ScreenTitleBar>
+      {/* The pane icons and the tabs stand in the bar that stays above a sheet: on a phone, while few, in one row. */}
+      <div className={cx('flex flex-wrap', beside && 'max-sm:flex-nowrap')}>
+      <NarrowChoices choices={workbench.choices} presentation="icons" facts={workbench.deviceFacts} beside={beside} />
+      {tabsRow}
+      </div>
+      </div>}
+      {focusMode && tabsRow}
       <main id="main-content" data-mobile-main data-main-area data-area-stop tabIndex={-1} inert={!pending && workbench.main === null} aria-hidden={!pending && workbench.main === null ? true : undefined} aria-label={t('workbench.areas.main')} className="relative min-h-0 flex-1 overflow-hidden outline-none">{pending ? <ScreenLoading /> : <div id="mobile-main-panel" role={primary === null ? undefined : 'tabpanel'} aria-labelledby={primary === null ? undefined : `mobile-tab-${primary.id}`} className="h-full min-h-0">{workbench.main}</div>}</main>
       {!focusMode && !inThread && <nav data-navigation-rail data-area-stop inert={workbench.main === null} aria-hidden={workbench.main === null ? true : undefined}
         aria-label={t('shell.rail.label')}
