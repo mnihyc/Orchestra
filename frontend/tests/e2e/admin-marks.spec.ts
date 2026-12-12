@@ -1,9 +1,9 @@
 /** Browser proof of the shared presentation contract; native scope/mark equality is checked by the API tests. */
 import { expect, test } from '@playwright/test';
 import type { Environment } from '../../src/generated/api-types.ts';
-import { inventoryRow } from '../doubles/everything-row.ts';
+import { resourceInventoryRow } from '../doubles/everything-row.ts';
 import { asAdmin } from './admin-mode-support.ts';
-import { scenario, signIn } from './support.ts';
+import { readsOneByOne, scenario, signIn } from './support.ts';
 
 test('only the top bar holds the switch; native-only rows carry one mark and every owner fits a phone', async ({ page }) => {
   await scenario();
@@ -39,13 +39,16 @@ test('only the top bar holds the switch; native-only rows carry one mark and eve
       .filter((row) => row.name.toLowerCase().includes((query.get('q') ?? '').toLowerCase()))
       .filter((row) => query.get('participating') !== 'true' || row.access.participating)
       .filter((row) => query.get('admin_access') !== 'false' || row.access.admin_access === null)
-      .map((row) => inventoryRow({ id: row.id, kind: 'environment', name: row.name,
+      // A table answer carries the row's table facts (resource_row), not the resource's full page, since a01d886be3.
+      .map((row) => resourceInventoryRow({ id: row.id, kind: 'environment', name: row.name,
         href: `/resources/environments/${row.id}`, owner: row.owner, place_label: row.id === otherId ? 'Beta' : null,
         admin_access: row.access.admin_access, participating: row.access.participating,
         resource: { kind: 'environment', value: row } }));
     await route.fulfill({ json: { items, next_cursor: null } });
   });
   await signIn(page);
+  // The list is answered by the route above, which a page's opening request would carry its reads past.
+  await readsOneByOne(page);
   await page.goto('/resources/environments');
   const table = page.getByRole('table', { name: 'Environments' });
   await expect(table.getByRole('link', { name: 'My environment', exact: true })).toBeVisible();

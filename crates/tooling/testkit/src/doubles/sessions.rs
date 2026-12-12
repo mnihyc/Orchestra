@@ -118,6 +118,17 @@ pub async fn report_opening(
         .map_err(|error| sqlx::Error::Decode(Box::new(error)))?;
     let parse = |value: &Json| value.as_str().and_then(|value| value.parse::<Id>().ok());
     let mut turn = body.get("turn_id").and_then(parse);
+    if turn.is_none() {
+        // A roster of background work belongs to the turns that started its tasks.
+        turn = body
+            .get("tasks")
+            .and_then(Json::as_array)
+            .and_then(|tasks| {
+                tasks
+                    .iter()
+                    .find_map(|task| task.get("origin_turn").and_then(parse))
+            });
+    }
     if turn.is_none()
         && let Some(reference) = body.get("native_ref").and_then(Json::as_str)
     {

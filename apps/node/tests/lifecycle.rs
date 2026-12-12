@@ -43,7 +43,9 @@ async fn a_runtime_is_stopped_and_started_recreated_on_its_volumes_with_its_file
     world.wait_online(machine, true).await;
 
     // A recreate: the old unit is stopped and kept; the successor is a runtime of its own on the same volumes,
-    // with a token of its own that is never spent, because the identity is there.
+    // with a token of its own. The machine on the volume is the old unit's, which the system revoked with it: the
+    // successor puts it aside and enrolls as a machine of its own, and the old unit finds its own again if the
+    // volume is given back.
     fleet
         .stop(&first)
         .await
@@ -58,10 +60,16 @@ async fn a_runtime_is_stopped_and_started_recreated_on_its_volumes_with_its_file
         .start(&second)
         .await
         .expect("the successor could not be started");
-    world.wait_online(machine, true).await;
-    assert!(
-        world.machine_of_token(&second.hint).await.is_none(),
-        "the successor's token was not used: its connector found its identity"
+    let successor = world.wait_enrolled(&second.hint).await;
+    assert_ne!(
+        successor, machine,
+        "the successor enrolled as a machine of its own"
+    );
+    world.wait_online(successor, true).await;
+    assert_eq!(
+        world.machine_of_token(&second.hint).await,
+        Some(successor),
+        "the successor's token was used: its connector found another unit's identity on the volume"
     );
     assert_eq!(
         lab.read_file(&second.name, "/workspace/kept.txt")
@@ -88,7 +96,7 @@ async fn a_runtime_is_stopped_and_started_recreated_on_its_volumes_with_its_file
     for (_, volume) in &first.volumes {
         assert!(lab.has_volume(volume).await, "{volume} stays");
     }
-    world.wait_online(machine, true).await;
+    world.wait_online(successor, true).await;
 
     // A volume a running unit stands on is not removed.
     let state = &first.volumes[2].1;

@@ -12,8 +12,9 @@ import { useThreadOpeningPaint } from '@/shell/useThreadOpeningPaint';
 import { useThreadPart } from '@/realtime/stores/thread';
 import { useTreeNode } from '@/realtime/stores/tree';
 import { ThreadStateIcon,useThreadStateLabel } from '@/ui/ThreadState';
+import { WorkingThreadStateIcon } from '@/features/thread/WorkingThreadStateIcon';
 
-type Props=ComponentProps<typeof ThreadStateIcon>&{threadId?:string|undefined;rootId?:string|undefined};
+type Props=ComponentProps<typeof ThreadStateIcon>&{threadId?:string|undefined;rootId?:string|null|undefined};
 
 export function LiveThreadStateIcon({display,threadId,rootId,className,glyphRef}:Props) {
   const {t}=useTranslation();
@@ -21,7 +22,7 @@ export function LiveThreadStateIcon({display,threadId,rootId,className,glyphRef}
   const painted = useThreadOpeningPaint();
   const phase=useStore(socket.status,(state)=>state.phase);
   const bootstrap=useQuery({...nodeQuery(threadId??''),enabled:painted&&signedIn&&threadId!==undefined&&rootId===undefined,retry:false,gcTime:0});
-  const root=bootstrap.isFetchedAfterMount?bootstrap.data?.org_id??rootId:rootId??bootstrap.data?.org_id;
+  const root=rootId===null?undefined:bootstrap.isFetchedAfterMount?bootstrap.data?.org_id??rootId:rootId??bootstrap.data?.org_id;
   const roots=useMemo(()=>root===undefined?[]:[{id:root,name:''}],[root]);
   const selection=useMemo(()=>({path_to:threadId??''}),[threadId]);
   const metadata=usePlacePages(roots,selection,painted&&signedIn&&root!==undefined&&threadId!==undefined);
@@ -37,5 +38,7 @@ export function LiveThreadStateIcon({display,threadId,rootId,className,glyphRef}
   const observed=native===undefined||refused?null:currentThreadDisplay(held??undefined,currentThreadDisplay(native,currentThreadDisplay(row?.thread?.display,display??undefined)))??null;
   const label=useThreadStateLabel(observed);
   const snapshot=observed!==null&&(page?.live!=='current'||phase!=='ready'||metadata.error!==null);
-  return <ThreadStateIcon display={observed} label={snapshot?t('threadStates.lastReported',{state:label}):undefined} className={className} glyphRef={glyphRef}/>;
+  const said=snapshot?t('threadStates.lastReported',{state:label}):undefined;
+  return threadId===undefined?<ThreadStateIcon display={observed} label={said} className={className} glyphRef={glyphRef}/>
+    :<WorkingThreadStateIcon threadId={threadId} display={observed} label={said} className={className} glyphRef={glyphRef}/>;
 }

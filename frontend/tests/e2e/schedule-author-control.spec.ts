@@ -2,10 +2,10 @@
 import { expect, test } from '@playwright/test';
 import en from '../../src/i18n/en.json' with { type: 'json' };
 import zh from '../../src/i18n/zh-CN.json' with { type: 'json' };
-import type { ThreadOpening, TopicSync } from '../../src/generated/api-types';
+import type { InputSchedulePage, ThreadOpening } from '../../src/generated/api-types';
 import { me, userRef } from '../doubles/fixtures';
 import { inputSchedule } from '../doubles/input-schedules';
-import { ACME, scenario, signIn } from './support';
+import { ACME, readsOneByOne, scenario, signIn } from './support';
 import { showWorkbenchView } from './workbench-support';
 
 // EN: Thread > Add a view > Schedules > Cancel; authorship survives lost interaction.
@@ -30,15 +30,17 @@ for (const width of [400, 1440]) test(`a read-only thread member cancels their a
     opening.sync.thread.access.permissions = ['thread.view'];
     await route.fulfill({ response, json: opening });
   });
-  await page.route('**/api/v1/topics/*/sync**', async (route) => {
-    const response = await route.fetch(); const sync = await response.json() as TopicSync;
-    sync.input_schedules = [{ ...schedule, state: cancelled ? 'deleted' : 'active', next_run_at: cancelled ? null : schedule.next_run_at }];
-    await route.fulfill({ response, json: sync });
+  // The Schedules view reads the topic's schedules by themselves, a page at a time.
+  await page.route('**/api/v1/topics/*/input-schedules**', async (route) => {
+    if (route.request().method() !== 'GET') { await route.continue(); return; }
+    const page: InputSchedulePage = { items: [{ ...schedule, state: cancelled ? 'deleted' : 'active', next_run_at: cancelled ? null : schedule.next_run_at }], next_cursor: null };
+    await route.fulfill({ json: page });
   });
   await page.route(`**/api/v1/input-schedules/${schedule.id}`, async (route) => {
     if (route.request().method() !== 'DELETE') { await route.continue(); return; }
     writes += 1; cancelled = true; await route.fulfill({ status: 204 });
   });
+  await readsOneByOne(page); // the case's routes answer reads that a page's opening request would carry past them
   await page.goto(`/thread/${ACME.mainThread}`);
   await showWorkbenchView(page, 'Schedules');
   const table = page.getByRole('table', { name: words.agentSchedules.title, exact: true });

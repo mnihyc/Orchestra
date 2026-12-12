@@ -65,12 +65,29 @@ for (const [width, theme] of [[1440, 'light'], [400, 'dark']] as const) {
       }
       await route.fulfill({ response, body: text });
     });
+    // A document that opens at a conversation takes its opening as a line of its one opening request (POST /auth/session/open,
+    // a line of JSON for the session and for each read, named by its place among the request's reads), which no route above sees.
+    page.on('response', async (response) => {
+      const url = new URL(response.url());
+      if (response.request().method() !== 'POST' || url.pathname !== '/api/v1/auth/session/open') return;
+      const asked = url.searchParams.getAll('read').findIndex((read) => read.split('?')[0]?.endsWith(`/threads/${ACME.mainThread}/opening`) === true);
+      if (asked < 0) return;
+      for (const line of (await response.text().catch(() => '')).split('\n')) {
+        if (line.trim() === '') continue;
+        const part = JSON.parse(line) as { read?: number; status?: string; data?: ThreadOpening };
+        if (part.read !== asked || part.status !== 'ready' || part.data === undefined) continue;
+        const body = part.data.sync;
+        snapshots.push({ path: `/api/v1/threads/${ACME.mainThread}/opening`, bytes: new TextEncoder().encode(line).length, items: body.items.length,
+          turns: body.turns.length, inputs: body.inputs.length, tokens: body.thread.usage?.total_tokens });
+      }
+    });
     await signIn(page);
     const started = Date.now();
     await page.goto(`/thread/${ACME.mainThread}`);
     const conversation = page.getByRole('log', { name: 'Conversation', exact: true });
     await expect(conversation.getByText(`Synthetic result ${ROUNDS} is complete.`, { exact: true })).toBeVisible();
     const openMs = Date.now() - started;
+    await expect.poll(() => snapshots.length).toBe(1);
     expect(snapshots).toHaveLength(1);
     expect(snapshots[0]?.tokens).toBe(TOKENS);
     expect(snapshots[0]?.items).toBeLessThanOrEqual(INITIAL_ITEMS);

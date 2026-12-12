@@ -205,8 +205,16 @@ pub async fn list(
         actual_oldest_retained: oldest.map(Time::new),
         measured_at: Time::new(ctx.now),
     };
-    drop(conn);
-    let page = filtered_page(ctx, query).await?;
+    let searched = !orch_db::queries::search::Query::parse(query.q.as_deref().unwrap_or(""))
+        .terms()
+        .is_empty();
+    let page = if searched || query.group_by == Some(NotificationGrouping::Place) {
+        drop(conn);
+        filtered_page(ctx, query).await?
+    } else {
+        // The caller is known already: a plain page is read for it, not for a second load of the same caller.
+        list_page_for(&ctx, query, &mut conn, principal).await?
+    };
     Ok(orch_api_contract::notifications::NotificationPage {
         items: page.items,
         next_cursor: page.next_cursor,
@@ -279,6 +287,17 @@ async fn filtered_page(ctx: Ctx, query: NotificationListQuery) -> ApiResult<Page
 }
 
 async fn list_page(ctx: Ctx, query: NotificationListQuery) -> ApiResult<Page<Notification>> {
+    let mut conn = ctx.app.db.acquire().await?;
+    let principal = authorization::principal(&ctx, &mut conn).await?;
+    list_page_for(&ctx, query, &mut conn, principal).await
+}
+
+async fn list_page_for(
+    ctx: &Ctx,
+    query: NotificationListQuery,
+    conn: &mut Conn,
+    principal: Principal,
+) -> ApiResult<Page<Notification>> {
     let kinds = kinds_asked(query.kind.as_deref())?;
     let since = query.since.map(Time::get);
     let limit = i64::try_from(list_limit(query.limit)?).map_err(ApiError::internal)?;
@@ -290,10 +309,8 @@ async fn list_page(ctx: Ctx, query: NotificationListQuery) -> ApiResult<Page<Not
                 .ok_or_else(|| ApiError::invalid("cursor", "is not a cursor of this list"))
         })
         .transpose()?;
-    let mut conn = ctx.app.db.acquire().await?;
-    let principal = authorization::principal(&ctx, &mut conn).await?;
     let mut rows = inbox::list(
-        &mut conn,
+        conn,
         principal.user(),
         &inbox::ListFilter {
             unread_only: query.unread.unwrap_or(false),
@@ -313,14 +330,12 @@ async fn list_page(ctx: Ctx, query: NotificationListQuery) -> ApiResult<Page<Not
         .collect();
     places.sort_unstable();
     places.dedup();
-    let nodes = view::ways(&mut conn, &principal, &places, Policy::default()).await?;
-    let actors = crate::realtime::user::notification_context(
-        &mut conn,
-        &mut rows.iter_mut().collect::<Vec<_>>(),
-    )
-    .await?;
+    let nodes = view::ways(conn, &principal, &places, Policy::default()).await?;
+    let actors =
+        crate::realtime::user::notification_context(conn, &mut rows.iter_mut().collect::<Vec<_>>())
+            .await?;
     crate::realtime::user::notification_files(
-        &mut conn,
+        conn,
         &principal,
         &mut rows.iter_mut().collect::<Vec<_>>(),
     )
@@ -336,12 +351,11 @@ async fn list_page(ctx: Ctx, query: NotificationListQuery) -> ApiResult<Page<Not
             })
         })
         .flatten();
-    let waiting =
-        super::grouping::waiting_for(&ctx.app.engine, &mut conn, &principal, &rows).await?;
+    let waiting = super::grouping::waiting_for(&ctx.app.engine, conn, &principal, &rows).await?;
     let mut items = Vec::new();
     for row in &rows {
         if orch_authz::documents::notice_readable(
-            &mut conn,
+            conn,
             &principal,
             &row.kind,
             &row.data,

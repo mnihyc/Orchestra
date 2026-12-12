@@ -2,7 +2,8 @@ import { selectContentTab } from '@/features/workbench/contentNavigation';
 import { EmptyMain } from '@/features/workbench/EmptyMain';
 import { useFrameReady } from '@/shell/FrameReadiness';
 /** Phone navigation chooses the same containers in the same order, with single-view sheets for main and bottom tabs. */
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useState } from 'react';
+import { pageHtmlReads } from '@/api/htmlReads';
 import { useTranslation } from 'react-i18next';
 
 import { LeaveDrawer } from '@/features/navigation/OrgSwitcher';
@@ -13,6 +14,7 @@ import { containerOf, FALLBACK_CONTAINER_ICON } from '@/features/workbench/conta
 import { allTabs, findTab, spatialMainGroups, selectContainer, type SideBarId, type Tab } from '@/features/workbench/layout';
 import { ContainerSheet } from '@/features/workbench/Narrow';
 import { useWorkbench } from '@/features/workbench/store';
+import { sheetsStartAfterWide, sheetsStartApplied, sheetsStartClosed } from '@/features/workbench/phoneSheets';
 import { onViewRevealed, revealView } from '@/features/workbench/openView';
 import { containerChoice, viewChoice } from '@/features/workbench/choiceWords';
 import { viewOf } from '@/features/workbench/views';
@@ -21,8 +23,7 @@ import { Drawer } from '@/ui/Drawer';
 import { Button } from '@/ui/Button';
 import type { NarrowChoice } from '@/features/workbench/NarrowChoices';
 import { useChromeBottom } from '@/features/workbench/chrome';
-import { useDeviceChoiceGroups } from '@/ui/DeviceChoiceFacts';
-import { FactDisclosure } from '@/ui/FactDisclosure';
+import { DeviceChoiceNotice, useDeviceChoiceGroups } from '@/ui/DeviceChoiceFacts';
 
 export function useNarrowWorkbench(pending = false, focusMode = false) {
   const ready = useFrameReady();
@@ -53,6 +54,17 @@ export function useNarrowWorkbench(pending = false, focusMode = false) {
   const group = groups.find((entry) => entry.id === focusedMainGroup) ?? groups[0];
   const primary = tabs.find((tab) => tab.id === focusedMainTab) ?? group?.tabs.find((tab) => tab.id === group.active) ?? null;
   const close = () => { setSelectedView(''); setSelectedContainer(''); };
+  // Decided once, before the first paint of this narrow layout: only a reloaded document finds its sheet open again. Ask,
+  // where a question is being written, stays in front through a live resize from a wide layout.
+  const [startClosed] = useState(sheetsStartClosed);
+  const [afterWide] = useState(sheetsStartAfterWide);
+  const keepsAsk = afterWide && (container?.name === 'ask' || selectedContainer === 'ask' || selected?.view === 'ask');
+  useLayoutEffect(() => {
+    if (startClosed && !keepsAsk) { setSelectedView(''); setSelectedContainer(''); }
+    sheetsStartApplied();
+    // The start is decided by the layout's first render alone.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   useEffect(() => useWorkbench.subscribe((next, before) => {
     if (next.activeContent === before.activeContent || next.userId !== before.userId) return;
     setNavigationAt(null); setSelectedView(''); setSelectedContainer('');
@@ -110,8 +122,12 @@ export function useNarrowWorkbench(pending = false, focusMode = false) {
     ...containerFacts.groups.map((group) => ({ ...group, key: 'phone-container', title: t('workbench.containers.label') })),
     ...barFacts.groups.map((group) => ({ ...group, key: 'phone-bar', title: t('workbench.bars.peek.title') })),
   ];
+  // A sheet that covers the page leaves the page undrawn, and the shell's own first read waits for the page's first paint:
+  // a document opened with a sheet in front has no page paint to wait for.
+  const covered = !pending && !focusMode && (navigation || container !== undefined || viewer !== null);
+  useEffect(() => { if (covered) pageHtmlReads()?.contentShown?.(); }, [covered]);
   return {
-    deviceFacts: <FactDisclosure groups={deviceGroups} fragment={viewFacts.fragment ?? tabFacts.fragment ?? containerFacts.fragment ?? barFacts.fragment} />,
+    deviceFacts: <DeviceChoiceNotice groups={deviceGroups} fragment={viewFacts.fragment ?? tabFacts.fragment ?? containerFacts.fragment ?? barFacts.fragment} subject={t('workbench.containers.label')} />,
     choices,
     primary,
     mainTabs: groups.flatMap((group) => group.tabs),

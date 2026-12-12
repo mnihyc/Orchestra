@@ -1,10 +1,10 @@
 /** The registered Usage view retries provider observations without claiming their View permission is absent. */
 import { expect, test } from '@playwright/test';
-import type { ThreadOpening, ThreadParameters } from '../../src/generated/api-types';
+import type { ThreadOpening } from '../../src/generated/api-types';
 import english from '../../src/i18n/en.json' with { type: 'json' };
 import chinese from '../../src/i18n/zh-CN.json' with { type: 'json' };
 import { MAIN } from './change-support';
-import { scenario, signIn } from './support';
+import { changeReads, readChange, scenario, signIn } from './support';
 import { showWorkbenchView } from './workbench-support';
 
 for (const locale of ['en', 'zh-CN'] as const) for (const theme of ['light', 'dark'] as const) for (const width of [1280, 400]) {
@@ -17,21 +17,17 @@ for (const locale of ['en', 'zh-CN'] as const) for (const theme of ['light', 'da
       await page.getByRole('option', { name: '简体中文', exact: true }).click();
     }
     const words = locale === 'en' ? english : chinese;
-    // The joined opening can already supply a readable provider. Start cold and
-    // omit only that optional member so this case exercises the independent read.
+    // The thread's usage names its provider from the thread's own parameters, and reads the provider itself apart from them
+    // (only for a reader who may view it): that read is the one made to fail. The opening is read to learn the provider's id,
+    // by itself or joined to the page's session.
     await page.goto('about:blank');
     let failing = true, providerId: string | undefined;
     const failed = { http: 0, native: 0 };
-    await page.route(new RegExp(`/api/v1/threads/${MAIN}/opening(?:\\?|$)`), async (route) => {
-      const response = await route.fetch(), opening = await response.json() as ThreadOpening;
+    await changeReads(page, [readChange<ThreadOpening>(/^\/threads\/[^/]+\/opening$/, (opening) => {
       providerId = opening.sync.thread.binding?.provider.id;
       if (providerId === undefined) throw new Error('The fixture thread has its bound provider');
-      await route.fulfill({ response, json: { ...opening, parameters: opening.parameters === null ? null : { ...opening.parameters, provider: null } } });
-    });
-    await page.route(new RegExp(`/api/v1/threads/${MAIN}/parameters(?:\\?|$)`), async (route) => {
-      const response = await route.fetch(), parameters = await response.json() as ThreadParameters;
-      await route.fulfill({ response, json: { ...parameters, provider: null } });
-    });
+      return undefined;
+    })]);
     await page.route(/\/api\/v1\/providers\/[^/?]+(?:\?.*)?$/, async (route) => {
       if (route.request().method() !== 'GET' || !failing) { await route.continue(); return; }
       failed.http += 1; await route.abort('failed');

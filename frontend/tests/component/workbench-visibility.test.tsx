@@ -30,6 +30,7 @@ import { KeptQueryScope, viewReadState } from '@/features/workbench/KeptQueries'
 import { isReadRetainer } from '@/api/reads';
 import { scheduledReads } from '@/api/readScheduler';
 import { useContentFocused, useViewInstance, ViewInstanceProvider } from '@/features/workbench/instance';
+import { referencePreviewQuery } from '@/api/references';
 
 const KEY = 'visibility-probe';
 const read = vi.fn(() => Promise.resolve('Current data'));
@@ -678,6 +679,17 @@ it('shows a page as drawn while the summary beside it is still being read', () =
   const owner = new QueryClient();
   const hook = renderHook(() => {
     useQuery({ queryKey: ['summary-beside'], queryFn: () => new Promise<string>(() => undefined), meta: { afterContent: true } });
+    return useQueryClient();
+  }, { wrapper: ({ children }) => <QueryClientProvider client={owner}><KeptQueryScope shown>{children}</KeptQueryScope></QueryClientProvider> });
+  try {
+    expect(viewReadState(hook.result.current)).toEqual({ pending: false, failed: false });
+  } finally { hook.unmount(); owner.clear(); }
+});
+
+it('shows a page as drawn while the card of a reference in its text is still being read', () => {
+  const owner = new QueryClient();
+  const hook = renderHook(() => {
+    useQuery({ ...referencePreviewQuery({ kind: 'environment_file', id: '01950000-0000-7000-8000-0000000000aa', path: 'notes.txt' }), queryFn: () => new Promise<never>(() => undefined) });
     return useQueryClient();
   }, { wrapper: ({ children }) => <QueryClientProvider client={owner}><KeptQueryScope shown>{children}</KeptQueryScope></QueryClientProvider> });
   try {

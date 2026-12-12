@@ -110,7 +110,7 @@ for (const theme of ['light', 'dark'] as const) test(`agent replies use compact 
   const answer = page.locator('[data-item="compact-answer"]');
   // Selection shares the menu of the answer's toolbar with the identical context-menu action.
   await answer.hover();
-  const more = answer.getByRole('button', { name: 'More acts on this item', exact: true });
+  const more = answer.getByRole('button', { name: 'More actions for this item', exact: true });
   await expect(more).toBeVisible();
   await expect(more).toHaveText('');
   await expect(answer.getByRole('button', { name: 'Copy', exact: true })).toHaveText('');

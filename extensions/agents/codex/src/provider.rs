@@ -1385,6 +1385,70 @@ pub async fn read_windows(
         .unwrap_or_default()
 }
 
+/// The command that asks the program how it is signed in. It reads the login file of its home and prints the
+/// answer on its log stream: it starts no sign-in, renews no token and asks no server.
+pub const SIGN_IN_COMMAND: [&str; 2] = ["login", "status"];
+
+/// How long the program may take to say how it is signed in.
+pub const SIGN_IN_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// What the program prints when no login and no key is in its home.
+const NOT_SIGNED_IN: &str = "Not logged in";
+
+/// The files whose change of time or size may change how the program is signed in where a person runs it: the
+/// login file of its home, which is `CODEX_HOME` when the person names one and `.codex` in the person's home
+/// otherwise.
+pub fn sign_in_files(inherited: &BTreeMap<String, String>) -> Vec<std::path::PathBuf> {
+    let named = |name: &str| inherited.get(name).filter(|value| !value.is_empty());
+    named(crate::process::HOME_VARIABLE)
+        .map(std::path::PathBuf::from)
+        .or_else(|| {
+            named("HOME")
+                .or_else(|| named("USERPROFILE"))
+                .map(|home| Path::new(home).join(".codex"))
+        })
+        .map(|home| vec![home.join(AUTH_FILE)])
+        .unwrap_or_default()
+}
+
+/// Asks the program how it is signed in, as the person runs it ([`SIGN_IN_COMMAND`]): `Some(true)` when it has a
+/// login or a key, `Some(false)` when it says it has neither, and `None` when it cannot be asked, says something
+/// else or takes longer than [`SIGN_IN_TIMEOUT`]. Only reads.
+pub async fn read_sign_in(launcher: &dyn Launcher, program: &str) -> Option<bool> {
+    let work = async {
+        let mut spawned = launcher
+            .launch(LaunchRequest {
+                program: program.to_owned(),
+                args: SIGN_IN_COMMAND.map(str::to_owned).to_vec(),
+                env: BTreeMap::new(),
+                cwd: None,
+            })
+            .await
+            .ok()?;
+        // It is given nothing to read; what it writes on either stream is read to the end, so that it never waits.
+        drop(std::mem::replace(
+            &mut spawned.stdin,
+            Box::new(tokio::io::sink()),
+        ));
+        let mut said = Vec::new();
+        if let Some(log) = spawned.stderr.as_mut() {
+            log.take(AUTH_FILE_MAX_BYTES)
+                .read_to_end(&mut said)
+                .await
+                .ok()?;
+        }
+        let _ = tokio::io::copy(&mut spawned.stdout, &mut tokio::io::sink()).await;
+        let ended = spawned.control.wait().await;
+        Some((ended.code, said))
+    };
+    let (code, said) = tokio::time::timeout(SIGN_IN_TIMEOUT, work).await.ok()??;
+    match code {
+        Some(0) => Some(true),
+        Some(_) if String::from_utf8_lossy(&said).contains(NOT_SIGNED_IN) => Some(false),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1803,5 +1867,57 @@ mod tests {
                 .and_then(|o| o.context_max),
             Some(300_000)
         );
+    }
+
+    /// A stand-in program that answers `login status` as the real one does (on its log stream, by its exit code).
+    #[cfg(unix)]
+    fn program_saying(dir: &Path, name: &str, said: &str, code: i32) -> String {
+        use std::os::unix::fs::PermissionsExt as _;
+        let path = dir.join(name);
+        std::fs::write(
+            &path,
+            format!(
+                "#!/bin/sh\n[ \"$1 $2\" = \"login status\" ] || exit 9\necho '{said}' >&2\nexit {code}\n"
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        path.display().to_string()
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn the_programs_own_login_status_says_whether_it_is_signed_in_and_anything_else_cannot_tell()
+     {
+        let dir = tempfile::tempdir().unwrap();
+        let launcher = crate::process::DirectLauncher;
+        let signed = program_saying(dir.path(), "signed", "Logged in using ChatGPT", 0);
+        let keyed = program_saying(dir.path(), "keyed", "API key configured", 0);
+        let none = program_saying(dir.path(), "none", "Not logged in", 1);
+        let broken = program_saying(dir.path(), "broken", "Error loading configuration", 1);
+        assert_eq!(read_sign_in(&launcher, &signed).await, Some(true));
+        assert_eq!(read_sign_in(&launcher, &keyed).await, Some(true));
+        assert_eq!(read_sign_in(&launcher, &none).await, Some(false));
+        assert_eq!(read_sign_in(&launcher, &broken).await, None);
+        let missing = dir.path().join("missing").display().to_string();
+        assert_eq!(read_sign_in(&launcher, &missing).await, None);
+    }
+
+    #[test]
+    fn the_login_file_watched_is_in_the_named_home_or_in_the_persons_own() {
+        let named = BTreeMap::from([
+            ("CODEX_HOME".to_owned(), "/work/codex".to_owned()),
+            ("HOME".to_owned(), "/home/ada".to_owned()),
+        ]);
+        assert_eq!(
+            sign_in_files(&named),
+            vec![std::path::PathBuf::from("/work/codex/auth.json")]
+        );
+        let own = BTreeMap::from([("HOME".to_owned(), "/home/ada".to_owned())]);
+        assert_eq!(
+            sign_in_files(&own),
+            vec![std::path::PathBuf::from("/home/ada/.codex/auth.json")]
+        );
+        assert!(sign_in_files(&BTreeMap::new()).is_empty());
     }
 }

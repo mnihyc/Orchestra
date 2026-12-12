@@ -2,7 +2,7 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { RUNS_ON, TRACE } from '../doubles/fixtures';
 import { storageCleanupPlan } from '../doubles/storage-report';
-import { ACME, DOUBLE, PEOPLE, replySent, scenario, signIn, arrived } from './support';
+import { ACME, DOUBLE, PEOPLE, readsOneByOne, replySent, scenario, signIn, arrived } from './support';
 import type { CleanupPlan, DeletedEnvironmentPage } from '../../src/generated/api-types';
 
 async function retention(body: Record<string, unknown>) { const response = await fetch(`${DOUBLE}/__double/trace/retention`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }); expect(response.ok).toBe(true); }
@@ -145,6 +145,7 @@ test('a host manager alone reads safe retained facts and has no restore or early
 
 test('QS-013 the host detail uses its served kept_data and makes no speculative retained request', async ({ page }) => {
   await signIn(page);
+  await readsOneByOne(page); // the host's own read is the response this case waits for; a page's opening request would carry it
   const unsupported: string[] = [];
   page.on('request', (request) => { if (/\/hosts\/[^/]+\/retained$/.test(new URL(request.url()).pathname)) unsupported.push(request.url()); });
   const reply = arrived(page.waitForResponse((response) => new URL(response.url()).pathname === '/api/v1/hosts/00000000-0000-4000-8025-000000000001'));

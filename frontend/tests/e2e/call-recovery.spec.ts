@@ -5,7 +5,7 @@ import { readArticle } from '../../src/help/guide.ts';
 import type { CallRecovery } from '../../src/generated/api-types';
 import en from '../../src/i18n/en.json' with { type: 'json' };
 import zh from '../../src/i18n/zh-CN.json' with { type: 'json' };
-import { ACME, configureThread, emit, scenario, signIn } from './support.ts';
+import { ACME, configureThread, emit, readsOneByOne, scenario, signIn } from './support.ts';
 import { ADA } from '../doubles/thread-scenes.ts';
 import { USUAL_MODEL } from '../doubles/fixtures.ts';
 import { agentMessage, errorItem, marker, threadInput, turn, userMessage } from '../doubles/thread-rows.ts';
@@ -39,6 +39,8 @@ for (const locale of ['en', 'zh-CN'] as const) for (const theme of ['light', 'da
     await page.setViewportSize({width,height:900});
     await chats('/locale',{as:'ada',locale});
     await signIn(page);
+    // The case's own route answers the recovery read; a page's opening request would carry that read past it.
+    await readsOneByOne(page);
     await expect(page.locator('html')).toHaveAttribute('lang', locale);
     await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
     const catalogue=locale==='en'?en:zh;

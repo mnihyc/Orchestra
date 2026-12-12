@@ -95,6 +95,49 @@ class ShardTests(unittest.TestCase):
                     self.assertTrue(all(flag in build for flag in ("--lib", "--bins", "--examples")))
                     self.assertEqual(after, original[1:] if shard == "engine-0" else original[2:])
 
+    def test_a_large_shard_is_built_in_parts_that_select_each_program_once(self):
+        metadata = self.metadata()
+        metadata["packages"][0] = package("orch-api-core", 240)
+        build, _ = ci_test_shard.execution_plan(metadata, "api-0")
+        parts = ci_test_shard.build_parts(build, size=12)
+        selected = lambda command: [command[i + 1] for i, flag in enumerate(command[:-1]) if flag == "--test"]
+        self.assertEqual([name for part in parts for name in selected(part)], selected(build))
+        self.assertEqual(len(parts), 3)
+        for number, part in enumerate(parts):
+            self.assertLessEqual(len(selected(part)), 12)
+            self.assertEqual(part[:4], build[:4])
+            self.assertEqual(part[-2:], ["--no-run", "--message-format=json"])
+            self.assertEqual([part[i + 1] for i, flag in enumerate(part[:-1]) if flag == "-p"], ["orch-api-core"])
+            # Only the first part builds the package's own unit, binary and example targets.
+            self.assertEqual(all(flag in part for flag in ("--lib", "--bins", "--examples")), number == 0)
+        whole, _ = ci_test_shard.execution_plan(metadata, "rest-0")
+        self.assertEqual(ci_test_shard.build_parts(whole, size=12), [whole])
+
+    def test_each_part_runs_its_programs_and_removes_them_before_the_next_part_is_built(self):
+        metadata = SimpleNamespace(stdout=json.dumps(self.metadata()))
+        results = [metadata, SimpleNamespace(stdout="/toolchain/lib"), SimpleNamespace(returncode=0)]
+        test = {"kind": ["test"]}
+        parts = [["cargo", "test", "--test", "one", "--no-run"], ["cargo", "test", "--test", "two", "--no-run"]]
+        built = [(0, [{"executable": "/target/one", "harness": True, "target": test}], {"a": 1}, {"p": {"cli": "/target/cli"}}),
+                 (1, [{"executable": "/target/two", "harness": True, "target": test}], {}, {})]
+        events = []
+        def build(_metadata, _shard, part):
+            events.append(("build", part[3]))
+            return built.pop(0)
+        def run(binary, _metadata, scripts, programs, *_):
+            events.append(("run", binary["executable"], dict(scripts), programs.get("p")))
+            return True
+        with patch("sys.argv", ["ci_test_shard.py", "--shard", "api-1"]), \
+                patch.object(ci_test_shard, "build_parts", return_value=parts), \
+                patch.object(ci_test_shard, "build_binaries", side_effect=build), \
+                patch.object(ci_test_shard, "run_binary", side_effect=run), \
+                patch.object(Path, "unlink", autospec=True, side_effect=lambda path, **_: events.append(("remove", str(path)))), \
+                patch.object(ci_test_shard.subprocess, "run", side_effect=results):
+            self.assertEqual(ci_test_shard.main(), 1, "a part whose build failed fails the shard")
+        self.assertEqual(events, [
+            ("build", "one"), ("run", "/target/one", {"a": 1}, {"cli": "/target/cli"}), ("remove", "/target/one"),
+            ("build", "two"), ("run", "/target/two", {"a": 1}, {"cli": "/target/cli"}), ("remove", "/target/two")])
+
     def test_rest_doctests_are_not_lost_or_requested_for_binary_only_packages(self):
         metadata = self.metadata()
         metadata["packages"][-1]["targets"] = [{"name": "only_bin", "kind": ["bin"], "test": True, "doctest": False}]

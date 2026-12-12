@@ -125,7 +125,7 @@ function seed(): Seeded {
   return { nodes, threads, open, places };
 }
 
-const DOUBLE = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '41871'}`;
+const DOUBLE = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '31871'}`;
 
 /** Writes a document of one paragraph beside a node, as the system would hold it. */
 async function makeDocument(node: string, title: string): Promise<void> {
@@ -345,26 +345,30 @@ test('a tree of two thousand nodes with folders three deep and documents beside 
     { timeout: WAIT_MS * slow },
   );
 
+  // What the page holds now is what stays after a collection: the garbage of the answers it has parsed is not held, and how much of it is
+  // still lying about depends on when the browser last collected, not on the page.
+  const session = await page.context().newCDPSession(page);
+  await session.send('HeapProfiler.enable');
+  await session.send('HeapProfiler.collectGarbage');
+  const held = Math.round((await session.send('Runtime.getHeapUsage')).usedSize / 1_048_576);
   // How long the drawing took once the tree had arrived, and what the page holds now.
   const drawn = await page.evaluate((id) => {
     const note = (window as unknown as { __tree: { lastRow: number | null; lastDocument: number | null } }).__tree;
     const answer = performance.getEntriesByType('resource').filter((entry) => entry.name.includes(`/orgs/${id}/tree`)).at(-1) as PerformanceResourceTiming | undefined;
-    const memory = (performance as unknown as { memory?: { usedJSHeapSize: number } }).memory;
     return {
       draw: (note.lastRow ?? 0) - (answer?.responseEnd ?? 0),
       documentsAfter: (note.lastDocument ?? 0) - (note.lastRow ?? 0),
       documentRows: document.querySelectorAll('[role="tree"] [data-tree-row^="doc:"]').length,
       rows: document.querySelectorAll('[role="tree"] [role="treeitem"]').length,
       nodes: document.querySelectorAll('*').length,
-      heapMb: memory === undefined ? null : Math.round(memory.usedJSHeapSize / 1_048_576),
     };
   }, ACME.org);
-  report('tree', { drawMs: drawn.draw, documentsAfterMs: drawn.documentsAfter, rows: drawn.rows, documentRows: drawn.documentRows, nodes: drawn.nodes, heapMb: drawn.heapMb, slowdown: slow });
+  report('tree', { drawMs: drawn.draw, documentsAfterMs: drawn.documentsAfter, rows: drawn.rows, documentRows: drawn.documentRows, nodes: drawn.nodes, heapMb: held, slowdown: slow });
   expect(drawn.rows).toBeGreaterThanOrEqual(wanted + documents);
   expect(drawn.documentRows).toBeGreaterThanOrEqual(documents);
   expect(drawn.draw, 'from the tree to its last row').toBeLessThan(BUDGET.drawMs * slow * (PRODUCTION ? 1 : DEVELOPMENT_DRAW));
   expect(drawn.nodes).toBeLessThan(BUDGET.nodes);
-  if (drawn.heapMb !== null) expect(drawn.heapMb).toBeLessThan(BUDGET.heapMb);
+  expect(held).toBeLessThan(BUDGET.heapMb);
   // Folders three deep stand in it as rows of their own, each a level in.
   await expect(page.locator('[role="treeitem"][aria-level="5"]').first()).toBeVisible();
 
@@ -375,8 +379,11 @@ test('a tree of two thousand nodes with folders three deep and documents beside 
 
   // The row of a thread of the project on the screen is in view; the rows of the threads of the other projects are far above it.
   const inView = page.locator(`[data-tree-row="${ACME.feeTable}"]`);
-  await inView.scrollIntoViewIfNeeded();
-  await expect(inView).toBeInViewport();
+  // The rows below the view are laid out as they are scrolled to, which moves the row once more: a person scrolls again, so the case does.
+  await expect(async () => {
+    await inView.scrollIntoViewIfNeeded();
+    await expect(inView).toBeInViewport({ timeout: 2_000 });
+  }).toPass({ timeout: 30_000 });
 
   const cpu = await meter(page);
   const left = await untilQuiet(page, cpu, QUIET_PATIENCE_MS);

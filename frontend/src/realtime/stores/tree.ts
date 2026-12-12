@@ -72,13 +72,115 @@ function update(orgId: string, change: (tree: OrgTree) => OrgTree): void {
   });
 }
 
-/** Context can own a row without replacing a newer direct projection of that same row. */
+/** Context can own a row without replacing a newer direct projection of that same row. A row the reader saw deleted is not
+ * brought back by a page read before the deletion: only a newer row (a restore's) brings it back. */
 function mergeNode(current:TreeNode|undefined,incoming:TreeNode,contextBehindDirect=false):TreeNode {
-  if(current!==undefined&&(incoming.tree_seq<current.tree_seq||contextBehindDirect&&incoming.tree_seq===current.tree_seq))return current;
+  if(current!==undefined&&(incoming.tree_seq<current.tree_seq||(contextBehindDirect||current.deleted&&!incoming.deleted)&&incoming.tree_seq===current.tree_seq))return current;
   const display=currentThreadDisplay(incoming.thread?.display,current?.thread?.display);
   const folded=incoming.folded??current?.folded;
   const retained=folded===undefined?incoming:{...incoming,folded};
-  return incoming.thread===null||display===undefined?retained:{...retained,thread:{...incoming.thread,display}};
+  const merged=incoming.thread===null||display===undefined?retained:{...retained,thread:{...incoming.thread,display}};
+  // A row that comes again as it was (a live window refreshed for a change elsewhere) keeps its object: what is drawn from it
+  // is not laid out or drawn again.
+  return current!==undefined&&sameValue(current,merged)?current:merged;
+}
+
+/** Whether two values read from the server say the same: plain objects, lists and scalars, compared through and through. */
+function sameValue(one:unknown,other:unknown):boolean {
+  if(one===other)return true;
+  if(typeof one!=='object'||typeof other!=='object'||one===null||other===null)return false;
+  if(Array.isArray(one)||Array.isArray(other)){
+    if(!Array.isArray(one)||!Array.isArray(other)||one.length!==other.length)return false;
+    return one.every((item,at)=>sameValue(item,other[at]));
+  }
+  const left=one as Record<string,unknown>,right=other as Record<string,unknown>;
+  const keys=Object.keys(left);
+  if(keys.length!==Object.keys(right).length)return false;
+  return keys.every((key)=>Object.prototype.hasOwnProperty.call(right,key)&&sameValue(left[key],right[key]));
+}
+
+/** One open level to write, and, where the writer knows it, the state of its read (`branchState`). */
+export interface BranchWrite {
+  parent: string; rows: readonly TreeNode[]; seq: number; minimal?: readonly HiddenItem[]; ancestors?: readonly TreeNode[];
+  cursor?: string | null; ordering?: readonly HierarchyOrdering[]; state?: { pending: boolean; error: unknown; next: boolean };
+}
+
+/** The open levels `writes` names, written into `tree` in order, with what they no longer hold let go once, after all of them. */
+function writeBranches(tree: OrgTree, orgId: string, writes: readonly BranchWrite[]): OrgTree {
+  const branches = new Map(tree.branches);
+  const nodes = new Map(tree.nodes), hidden = new Map(tree.hidden);
+  const olds: (TreeBranch | undefined)[] = [];
+  let sameOrder = true, currentOrder = tree.ordering, lastSeq = tree.lastSeq, root: BranchWrite | undefined;
+  // How many open levels (other than a path's) hold each row, kept as the writes replace levels: whether a context row is owned
+  // directly is then one look, not a walk over every level for every row.
+  const owners = new Map<string, number>();
+  const own = (rows: Iterable<string>, by: number) => { for (const id of rows) owners.set(id, (owners.get(id) ?? 0) + by); };
+  for (const [source, branch] of branches) if (source !== 'path') own(branch.rows, 1);
+  // Whether the writes can have let a row go: a level that no longer holds a row, a hidden row or a place above it that it held,
+  // a row hidden now, or a row that moved. Only then is every row looked at for whether a level still holds it and its parent is
+  // still there; a refreshed window that holds what it held (a change far away) is written without walking the whole tree.
+  let released = false, added = false;
+  const lost = (before: ReadonlySet<string> | undefined, after: ReadonlySet<string>) => {
+    if (before !== undefined) for (const id of before) if (!after.has(id)) return true;
+    return false;
+  };
+  for (const write of writes) {
+    const { parent, rows, seq, minimal = [], ancestors = [], cursor = null, ordering = [] } = write;
+    const old = branches.get(parent);
+    const orderStamp=JSON.stringify(ordering);
+    sameOrder&&=old?.orderStamp===orderStamp&&[...old.rows].join(',')===rows.map((row)=>row.id).join(',');
+    const direct=new Set(rows.map((row)=>row.id)), hiddenIds=new Set(minimal.map((row) => row.id)), above=new Set(ancestors.map((row)=>row.id));
+    released||=lost(old?.rows,direct)||lost(old?.hidden,hiddenIds)||lost(old?.ancestors,above);
+    if (parent !== 'path') { own(old?.rows ?? [], -1); own(direct, 1); }
+    branches.set(parent, { ordering,orderStamp,rows: direct, hidden: hiddenIds, ancestors: above, cursor, ...(write.state ?? {}) });
+    for (const row of [...ancestors, ...rows]) {
+      const ownedDirectly=!direct.has(row.id)&&(owners.get(row.id)??0)>0;
+      const before=nodes.get(row.id);
+      if(before===undefined)added=true;else if(before.parent_id!==row.parent_id)released=true;
+      nodes.set(row.id,mergeNode(before,row,ownedDirectly));hidden.delete(row.id);
+    }
+    for (const row of minimal) {
+      if((nodes.get(row.id)?.tree_seq??0)>seq)continue;
+      hidden.set(row.id,row);if(nodes.delete(row.id))released=true;
+    }
+    olds.push(old);
+    currentOrder=parent===orgId?ordering[0]:currentOrder??ordering[0];
+    if (parent === orgId) root = write;
+    lastSeq = Math.max(lastSeq, seq);
+  }
+  if (released) {
+    const retained = new Set([...branches.values()].flatMap((branch) => [...branch.rows, ...branch.hidden, ...branch.ancestors ?? []]));
+    for (const old of olds) for (const id of old?.rows ?? []) if (!retained.has(id)) {
+      nodes.delete(id);
+      branches.delete(id);
+    }
+    for (const old of olds) for (const id of old?.hidden ?? []) if (!retained.has(id)) hidden.delete(id);
+    for (const id of nodes.keys()) if (!retained.has(id)) nodes.delete(id);
+    for (const id of hidden.keys()) if (!retained.has(id)) hidden.delete(id);
+    // A retained child must still have its parent on a retained path. A moved branch loses its old descendants.
+    let changed = true;
+    while (changed) {
+      changed = false;
+      for (const [id,row] of nodes) if (id !== orgId && row.parent_id !== null && !nodes.has(row.parent_id) && !hidden.has(row.parent_id)) {
+        nodes.delete(id); branches.delete(id); changed = true;
+      }
+    }
+  }
+  const openingSeq=tree.openingSeq??writes[0]?.seq??0;
+  let initialOpen=tree.initialOpen;
+  if(initialOpen===undefined && root!==undefined) {
+    const folded = nodes.get(orgId)?.folded;
+    initialOpen=folded?.small_tree===true?new Set<string>():null;
+  }
+  // The places a first visit opens grow only with rows that were not there before.
+  if(initialOpen!==undefined && initialOpen!==null && (added || initialOpen!==tree.initialOpen)) {
+    const defaults=new Set(initialOpen);
+    for(const row of nodes.values())if(row.tree_seq<=openingSeq && (row.kind==='org'||row.kind==='project'))defaults.add(row.id);
+    initialOpen=defaults;
+  }
+  // A write clears the tree's own error; the root's read, where it is written with its state, says its own.
+  const error = root?.state === undefined ? null : root.state.error;
+  return { ...tree, branches, nodes, hidden,ordering:currentOrder,orderVersion:sameOrder?tree.orderVersion:{},opening:tree.opening??{},openingSeq,...(initialOpen===undefined?{}:{initialOpen}), lastSeq, loaded: true, error };
 }
 
 /** The writers. Only the live connection calls them. */
@@ -90,51 +192,15 @@ export const treeWriter = {
 
   /** Replace one open level. Descendants belong to their own explicit branch readers. */
   branch(orgId: string, parent: string, rows: readonly TreeNode[], seq: number, minimal: readonly HiddenItem[] = [], ancestors: readonly TreeNode[] = [], cursor: string | null = null,ordering:readonly HierarchyOrdering[]=[]): void {
-    update(orgId, (tree) => {
-      const branches = new Map(tree.branches);
-      const old = branches.get(parent);
-      const orderStamp=JSON.stringify(ordering),sameOrder=old?.orderStamp===orderStamp&&[...old.rows].join(',')===rows.map((row)=>row.id).join(',');
-      branches.set(parent, { ordering,orderStamp,rows: new Set(rows.map((row) => row.id)), hidden: new Set(minimal.map((row) => row.id)), ancestors: new Set(ancestors.map((row)=>row.id)), cursor });
-      const nodes = new Map(tree.nodes), hidden = new Map(tree.hidden);
-      const direct=new Set(rows.map((row)=>row.id));
-      for (const row of [...ancestors, ...rows]) {
-        const ownedDirectly=!direct.has(row.id)&&[...branches].some(([source,branch])=>source!=='path'&&branch.rows.has(row.id));
-        nodes.set(row.id,mergeNode(nodes.get(row.id),row,ownedDirectly));hidden.delete(row.id);
-      }
-      for (const row of minimal) {
-        if((nodes.get(row.id)?.tree_seq??0)>seq)continue;
-        hidden.set(row.id,row);nodes.delete(row.id);
-      }
-      const retained = new Set([...branches.values()].flatMap((branch) => [...branch.rows, ...branch.hidden, ...branch.ancestors ?? []]));
-      for (const id of old?.rows ?? []) if (!retained.has(id)) {
-        nodes.delete(id);
-        branches.delete(id);
-      }
-      for (const id of old?.hidden ?? []) if (!retained.has(id)) hidden.delete(id);
-      for (const id of nodes.keys()) if (!retained.has(id)) nodes.delete(id);
-      for (const id of hidden.keys()) if (!retained.has(id)) hidden.delete(id);
-      // A retained child must still have its parent on a retained path. A moved branch loses its old descendants.
-      let changed = true;
-      while (changed) {
-        changed = false;
-        for (const [id,row] of nodes) if (id !== orgId && row.parent_id !== null && !nodes.has(row.parent_id) && !hidden.has(row.parent_id)) {
-          nodes.delete(id); branches.delete(id); changed = true;
-        }
-      }
-      const openingSeq=tree.openingSeq??seq;
-      let initialOpen=tree.initialOpen;
-      if(initialOpen===undefined && parent===orgId) {
-        const folded = nodes.get(orgId)?.folded;
-        initialOpen=folded?.small_tree===true?new Set<string>():null;
-      }
-      if(initialOpen!==undefined && initialOpen!==null) {
-        const defaults=new Set(initialOpen);
-        for(const row of nodes.values())if(row.tree_seq<=openingSeq && (row.kind==='org'||row.kind==='project'))defaults.add(row.id);
-        initialOpen=defaults;
-      }
-      const currentOrder=parent===orgId?ordering[0]:tree.ordering??ordering[0];
-      return { ...tree, branches, nodes, hidden,ordering:currentOrder,orderVersion:sameOrder?tree.orderVersion:{},opening:tree.opening??{},openingSeq,...(initialOpen===undefined?{}:{initialOpen}), lastSeq: Math.max(tree.lastSeq,seq), loaded: true, error: null };
-    });
+    update(orgId, (tree) => writeBranches(tree, orgId, [{ parent, rows, seq, minimal, ancestors, cursor, ordering }]));
+  },
+
+  /**
+   * Replace several open levels in one write, each with the state of its read: what a burst of live windows brings (a change far
+   * below refreshes every window whose rows above it carry its folded facts) is drawn once instead of once for each window.
+   */
+  branches(orgId: string, writes: readonly BranchWrite[]): void {
+    if (writes.length > 0) update(orgId, (tree) => writeBranches(tree, orgId, writes));
   },
 
   /** Pending and failed parts keep their own line, while previously read rows remain visible. */
@@ -186,11 +252,40 @@ export const treeWriter = {
     });
   },
 
+  /**
+   * A place the reader just deleted leaves every tree that holds it at once, with everything under it: their rows read
+   * deleted, at the sequence they had, until the feed's own rows say how they stand. The deletion's rows are newer and keep
+   * them out; a restore's are newer again and bring them back. Nothing waits for the live connection to say it. Answers the
+   * rows it took out, the place's own among them where a tree held it.
+   */
+  drop(placeId: string): string[] {
+    const dropped = new Set<string>();
+    for (const [orgId, tree] of useTreeStore.getState().byOrg) {
+      if (tree.nodes.get(placeId)?.deleted !== false) continue;
+      update(orgId, (before) => {
+        let nodes: Map<string, TreeNode> | null = null;
+        for (const [id, row] of before.nodes) {
+          if (row.deleted) continue;
+          // The place itself, or a row that has it above.
+          let at: string | null = id;
+          const seen = new Set<string>();
+          while (at !== null && at !== placeId && !seen.has(at)) { seen.add(at); at = before.nodes.get(at)?.parent_id ?? null; }
+          if (at !== placeId) continue;
+          nodes ??= new Map(before.nodes);
+          nodes.set(id, { ...row, deleted: true });
+          dropped.add(id);
+        }
+        return nodes === null ? before : { ...before, nodes };
+      });
+    }
+    return [...dropped];
+  },
+
   /** Applies a personal icon update only to a thread this live tree already authorizes. */
   display(threadId: string, display: ThreadDisplay): void {
     for (const [orgId, tree] of useTreeStore.getState().byOrg) {
       const row = tree.nodes.get(threadId);
-      if (!row?.thread || row.deleted || currentThreadDisplay(display, row.thread.display) !== display) continue;
+      if (!row?.thread || row.deleted || row.thread.display === display || currentThreadDisplay(display, row.thread.display) !== display) continue;
       const thread = row.thread;
       update(orgId, (before) => {
         const nodes = new Map(before.nodes);
@@ -289,6 +384,19 @@ export function useTreeNode(nodeId: string | null | undefined): TreeNode | null 
   });
 }
 
+/** Whether a tree holds the node's row as deleted: what was deleted is known to be gone at once, before any list of what
+ * points to it is read again. False while no tree holds it. */
+export function useTreeNodeDeleted(nodeId: string | null | undefined): boolean {
+  return useTreeStore((state) => {
+    if (nodeId === null || nodeId === undefined) return false;
+    for (const tree of state.byOrg.values()) {
+      const node = tree.nodes.get(nodeId);
+      if (node !== undefined) return node.deleted;
+    }
+    return false;
+  });
+}
+
 /** The nodes from the root org down to a node, the node itself last; empty while the node is not held. */
 export function pathTo(tree: OrgTree, nodeId: string): TreeNode[] {
   const path: TreeNode[] = [];
@@ -314,10 +422,101 @@ export function useNodePath(nodeId: string | null | undefined): NodePath {
   return useStoreWithEqualityFn(useTreeStore, (state) => findPath(state.byOrg, nodeId ?? null), samePath);
 }
 
-/** Every native row of this path stays current; an unrelated thread cannot redraw its readers. */
+/** Immutable snapshots are compared once, however many captions subscribe to them. Weak keys retain neither snapshot. */
+const nameComparisons = new WeakMap<ReadonlyMap<string, OrgTree>, WeakMap<ReadonlyMap<string, OrgTree>, boolean>>();
+
+export function sameNameTrees(before: ReadonlyMap<string, OrgTree>, after: ReadonlyMap<string, OrgTree>): boolean {
+  if (before === after) return true;
+  let compared = nameComparisons.get(after);
+  const held = compared?.get(before);
+  if (held !== undefined) return held;
+  const same = namesEqual(before, after);
+  if (compared === undefined) {
+    compared = new WeakMap();
+    nameComparisons.set(after, compared);
+  }
+  compared.set(before, same);
+  return same;
+}
+
+/** Labels depend on visible membership, names and ancestry, never a thread's activity. */
+function namesEqual(before: ReadonlyMap<string, OrgTree>, after: ReadonlyMap<string, OrgTree>): boolean {
+  if (before.size !== after.size) return false;
+  for (const [id, tree] of after) {
+    const held = before.get(id);
+    if (held === undefined) return false;
+    if (held.nodes === tree.nodes) continue;
+    if (held.nodes.size !== tree.nodes.size) return false;
+    for (const [id, node] of tree.nodes) {
+      const old = held.nodes.get(id);
+      if (old === node) continue;
+      if (old === undefined) return false;
+      if (old.id !== node.id || old.kind !== node.kind || old.name !== node.name
+        || old.parent_id !== node.parent_id || old.address !== node.address || old.deleted !== node.deleted || old.archived !== node.archived) return false;
+    }
+  }
+  return true;
+}
+
+/** The rows of a tree by their parent, worked out once for each state of its rows. */
+const childrenOfRows = new WeakMap<ReadonlyMap<string, TreeNode>, ReadonlyMap<string, readonly TreeNode[]>>();
+function childrenOf(nodes: ReadonlyMap<string, TreeNode>): ReadonlyMap<string, readonly TreeNode[]> {
+  const held = childrenOfRows.get(nodes);
+  if (held !== undefined) return held;
+  const children = new Map<string, TreeNode[]>();
+  for (const row of nodes.values()) {
+    if (row.parent_id === null) continue;
+    const list = children.get(row.parent_id);
+    if (list === undefined) children.set(row.parent_id, [row]);
+    else list.push(row);
+  }
+  childrenOfRows.set(nodes, children);
+  return children;
+}
+
+function rowsBelow(nodes: ReadonlyMap<string, TreeNode>, placeId: string): ReadonlyMap<string, TreeNode> {
+  const children = childrenOf(nodes), below = new Map<string, TreeNode>();
+  const pending = [...(children.get(placeId) ?? [])];
+  for (let row = pending.pop(); row !== undefined; row = pending.pop()) {
+    below.set(row.id, row);
+    pending.push(...(children.get(row.id) ?? []));
+  }
+  return below;
+}
+
+const sameRows = (before: ReadonlyMap<string, TreeNode>, after: ReadonlyMap<string, TreeNode>): boolean => {
+  if (before === after) return true;
+  if (before.size !== after.size) return false;
+  for (const [id, row] of after) if (before.get(id) !== row) return false;
+  return true;
+};
+
+/**
+ * The rows that lie under a place, itself left out, deleted ones among them: one map that stays the same while none of them
+ * changed, so that a screen of the place is not drawn again for a change elsewhere in its tree.
+ */
+export function useRowsBelow(orgId: string | null, placeId: string): ReadonlyMap<string, TreeNode> {
+  return useStoreWithEqualityFn(useTreeStore, (state) => rowsBelow((orgId === null ? EMPTY : state.byOrg.get(orgId) ?? EMPTY).nodes, placeId), sameRows);
+}
+
+/**
+ * Every native row of this path stays current; an unrelated thread cannot redraw its readers. What a place on the way carries
+ * of the work below it (`folded`) changes with any thread under it, the root org's with every thread of the tree, and no
+ * reader of a path draws it: a row that differs only there is the row it was.
+ */
 function samePath(before: NodePath, after: NodePath): boolean {
   return before.orgId === after.orgId && before.path.length === after.path.length
-    && before.path.every((node, index) => node === after.path[index]);
+    && before.path.every((node, index) => samePathRow(node, after.path[index]));
+}
+
+function samePathRow(one: TreeNode, other: TreeNode | undefined): boolean {
+  if (one === other) return true;
+  if (other === undefined) return false;
+  const left = one as unknown as Record<string, unknown>, right = other as unknown as Record<string, unknown>;
+  const keys = new Set([...Object.keys(left), ...Object.keys(right)]);
+  keys.delete('folded');
+  for (const key of keys) if (!sameValue(left[key], right[key])) return false;
+  return true;
 }
 
 export interface NodePath {

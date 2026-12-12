@@ -281,6 +281,24 @@ fn same_content(expected: &RawReply, actual: &RawReply) {
         );
     }
 }
+/// A page of an archive's listing that goes on names the read that goes on with it, and each request that begins a
+/// listing begins a read of its own: two such pages are alike when everything but that cursor is, and both go on.
+fn same_listing(expected: &RawReply, actual: &RawReply) {
+    let page = |reply: &RawReply| -> (bool, Json) {
+        let mut page: Json = serde_json::from_slice(&reply.raw).unwrap();
+        let goes_on = page
+            .as_object_mut()
+            .and_then(|page| page.remove("next_cursor"))
+            .is_some();
+        (goes_on, page)
+    };
+    assert_eq!(actual.status, expected.status);
+    assert_eq!(page(actual), page(expected));
+    assert_eq!(
+        actual.headers.get("content-type"),
+        expected.headers.get("content-type")
+    );
+}
 async fn selected_case(reader: Reader) {
     let s = Scene::new().await;
     let ordinary = shown(reader.read(&s, &s.desk.ada.token, false).await);
@@ -525,7 +543,7 @@ async fn archive_listing_and_entry_keep_real_content_paths_and_native_errors() {
         ]),
     )
     .await;
-    same_content(
+    same_listing(
         &ordinary,
         &shown(list(&s, &token.secret, s.document, s.archive.id, &list_query).await),
     );
