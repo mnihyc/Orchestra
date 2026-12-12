@@ -35,7 +35,7 @@ async function chooseContainer(page: Page, name: string) {
   await tab.click();
   await expect(right(page)).toHaveAttribute('data-active-container', name.toLowerCase());
 }
-const section = (page: Page, name: string) => right(page).getByRole('button', { name, exact: true });
+const section = (page: Page, name: string | RegExp) => right(page).getByRole('button', typeof name === 'string' ? { name, exact: true } : { name });
 
 async function expectInside(item: Locator, strip: Locator) {
   const control = await item.boundingBox();
@@ -378,7 +378,8 @@ test('a phone offers the desktop containers in order and draws their sections in
 const THREAD_SECTIONS = [
   ['Conversation', ['Outline', 'History']],
   ['Team', ['Chat', 'Place documents', 'People']],
-  ['Code', ['Changes', 'Files', 'Git']],
+  // The Code panel follows the thread in front, and its Changes section says which: "Changes · Main thread".
+  ['Code', [/^Changes · Main thread$/, 'Files', 'Git']],
   ['Environment', ['Overview', 'Processes', 'Resources', 'Ports', 'Browsers', 'Displays']],
   ['Agent', ['Parameters', 'Usage', 'Knowledge', 'Given to the agent', 'Diagnostics']],
 ] as const;

@@ -31,6 +31,8 @@ struct Scene {
     visible: Id,
     unbound: Id,
     hidden: Id,
+    /// The topic of another org that the hidden thread is in.
+    far: Id,
 }
 
 /// A thread named `name` in `topic`, owned by `owner`, working in the environment with the arrangement given.
@@ -186,6 +188,7 @@ impl Scene {
             visible,
             unbound,
             hidden,
+            far,
         }
     }
 

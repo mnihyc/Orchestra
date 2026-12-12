@@ -40,6 +40,7 @@ export function EditMachine({ machine, only, onClose }: EditMachineProps) {
       title={only === 'name' ? t('resources.edit.renameTitle', { name: machine.name }) : t('resources.edit.title', { name: machine.name })}
       changed={name.trim() !== machine.name}
       valid={name.trim() !== ''}
+      waits={t('resources.edit.waitsName')}
       pending={save.isPending}
       error={save.error}
       onSave={() => save.mutate()}

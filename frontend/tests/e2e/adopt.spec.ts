@@ -13,7 +13,8 @@ test.beforeEach(async () => {
 async function openSessions(page: Page) {
   await signIn(page, PEOPLE.ada);
   await page.goto(`/resources/machines/${LAPTOP}?tab=sessions`);
-  return page.getByRole('list', { name: 'Codex on ada-laptop on Codex subscription' });
+  // The sessions are the rows of a table named for the agent, its machine and its provider.
+  return page.getByRole('table', { name: 'Sessions of Codex on ada-laptop on Codex subscription' });
 }
 
 test('a session is adopted after its plan is read, and its row then leads to the thread with its history', async ({ page }) => {
@@ -26,8 +27,11 @@ test('a session is adopted after its plan is read, and its row then leads to the
   const dialog = page.getByRole('dialog');
   const confirm = dialog.getByRole('button', { name: 'Adopt', exact: true });
   await expect(confirm).toBeDisabled();
-  await dialog.getByRole('combobox', { name: 'Topic' }).fill('Fix login');
-  await page.getByRole('option', { name: /Fix login/ }).first().click();
+  // The topic is chosen in the place picker every form uses: its field opens a tree under a search of its own.
+  await dialog.getByRole('combobox', { name: 'Topic' }).click();
+  const places = page.getByRole('dialog', { name: 'Topic', exact: true });
+  await places.getByRole('searchbox').fill('Fix login');
+  await places.getByRole('treeitem', { name: /Fix login$/ }).click();
   await expect(dialog.getByText('In Workspace, at web')).toBeVisible();
   await expect(dialog.getByText('gpt-5.5-codex, as the session ran')).toBeVisible();
   await expect(dialog.getByText(/Its 2 earlier turns come with it/)).toBeVisible();
@@ -46,8 +50,11 @@ test('a session whose folder none of the person’s environments holds names the
   const sessions = await openSessions(page);
   await sessions.getByRole('button', { name: 'Adopt “Untitled session”…' }).click();
   const dialog = page.getByRole('dialog');
-  await dialog.getByRole('combobox', { name: 'Topic' }).fill('Fix login');
-  await page.getByRole('option', { name: /Fix login/ }).first().click();
+  // The topic is chosen in the place picker every form uses: its field opens a tree under a search of its own.
+  await dialog.getByRole('combobox', { name: 'Topic' }).click();
+  const places = page.getByRole('dialog', { name: 'Topic', exact: true });
+  await places.getByRole('searchbox').fill('Fix login');
+  await places.getByRole('treeitem', { name: /Fix login$/ }).click();
   await expect(dialog.getByText('None of your environments on that machine holds /srv/other.')).toBeVisible();
   await expect(dialog.getByText(/has not reported the session’s model/)).toBeVisible();
   await expect(dialog.getByRole('button', { name: 'Adopt', exact: true })).toBeDisabled();

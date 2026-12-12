@@ -143,8 +143,8 @@ for (const locale of ['en', 'zh-CN'] as const) for (const width of [1440, 400]) 
     await page.getByRole('combobox', { name: 'Language', exact: true }).click();
     await page.getByRole('option', { name: '简体中文', exact: true }).click();
     await expect(page.locator('html')).toHaveAttribute('lang', locale);
-    // The verified reader outranks the language left by another person on this device.
-    await page.evaluate(() => { const raw = JSON.parse(localStorage.getItem('orch.appearance') ?? '{}') as Record<string, unknown>; localStorage.setItem('orch.appearance', JSON.stringify({ ...raw, locale: 'en' })); });
+    // A returning reader's device remembers the reader's language: the document asks for that language's words beside the session.
+    await page.evaluate((remembered) => { const raw = JSON.parse(localStorage.getItem('orch.appearance') ?? '{}') as Record<string, unknown>; localStorage.setItem('orch.appearance', JSON.stringify({ ...raw, locale: remembered })); }, locale);
   }
   const requests: string[] = [];
   page.on('request', (request) => requests.push(new URL(request.url()).pathname));

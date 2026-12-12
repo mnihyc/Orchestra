@@ -220,7 +220,9 @@ function layoutOf(tree: OrgTree, order: Shape['order'], rootId: string, expanded
     && held.locale === locale && sameView(held.view, view)) {
     const changed = new Set<string>();
     if (held.nodes !== tree.nodes) {
-      for (const [id, node] of tree.nodes) {
+      // By the rows themselves (a row's id is its key), so that the walk makes no pair for each row of a large tree.
+      for (const node of tree.nodes.values()) {
+        const id = node.id;
         if (held.nodes.get(id) === node) continue;
         let at: string | null = id;
         while (at !== null && !changed.has(at)) {
@@ -301,8 +303,8 @@ function shapeOf(tree: OrgTree, locale: string, showArchived: boolean, memory: L
   const held = memory.shape;
   if (held !== null && held.locale === locale && held.showArchived === showArchived && held.sortedBy === sortedBy && held.nativeVersion===tree.orderVersion && held.nodes.size === tree.nodes.size) {
     let moved = false;
-    for (const [id, node] of tree.nodes) {
-      const before = held.nodes.get(id);
+    for (const node of tree.nodes.values()) {
+      const before = held.nodes.get(node.id);
       if (before !== node && (before === undefined || !standsAsBefore(before, node))) {
         moved = true;
         break;

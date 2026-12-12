@@ -8,6 +8,7 @@
  */
 import { createHash, randomUUID } from 'node:crypto';
 import { treeNode } from './tree-node.ts';
+import { pageOf } from './collection.ts';
 
 import type {
   Access,
@@ -100,6 +101,18 @@ interface InviteRecord {
 
 /** What each role holds on a node of each kind, as the API lists it: the kind's own permissions, never the role's name. */
 function permissionsOf(kind: NodeKind, role: Role | null, system: boolean): string[] {
+  const key = `${kind}|${role}|${system}`;
+  const known = PERMISSIONS_OF.get(key);
+  if (known !== undefined) return known;
+  const made = permissionsFor(kind, role, system);
+  PERMISSIONS_OF.set(key, made);
+  return made;
+}
+
+/** What `permissionsOf` worked out for each kind, role and reader: a table of the shipped rows, which no caller changes. */
+const PERMISSIONS_OF = new Map<string, string[]>();
+
+function permissionsFor(kind: NodeKind, role: Role | null, system: boolean): string[] {
   if (role === null && !system) return [];
   const own = (verbs: string[]) => verbs.map((verb) => `${kind}.${verb}`);
   const crosses = (verbs: string[]) => verbs.filter((verb) => (kind === 'org' ? true : verb !== 'members.manage'));
@@ -224,12 +237,30 @@ export class Places {
 
   /** The root org whose tree holds a node. */
   rootOf(id: string): string | null {
+    const reading = this.reading;
+    if (reading === null) return this.rootAmong(id);
+    const known = reading.roots.get(id);
+    if (known !== undefined) return known;
+    const root = this.rootAmong(id);
+    reading.roots.set(id, root);
+    return root;
+  }
+
+  private rootAmong(id: string): string | null {
     for (const [root, tree] of this.world.trees) if (tree.nodes.has(id)) return root;
     return null;
   }
 
   /** The nodes from the root down to a node, itself last. */
   pathTo(id: string): TreeNode[] {
+    const reading = this.reading;
+    if (reading === null) return this.pathAmong(id);
+    let way = reading.ways.get(id);
+    if (way === undefined) { way = this.pathAmong(id); reading.ways.set(id, way); }
+    return [...way];
+  }
+
+  private pathAmong(id: string): TreeNode[] {
     const path: TreeNode[] = [];
     let at = this.row(id);
     for (let steps = 0; at !== undefined && steps < 64; steps += 1) {
@@ -239,7 +270,38 @@ export class Places {
     return path;
   }
 
+  /** What is shared while one read is answered (`shared`): the world does not change in that time, so what lies below each place is worked out once. */
+  private reading: { below: Map<string, TreeNode[]> | null; roots: Map<string, string | null>; ways: Map<string, TreeNode[]> } | null = null;
+
+  /** Runs one read of the world so that its calls share what they would each work out again; a read inside a read shares the outer one's. */
+  shared<T>(read: () => T): T {
+    if (this.reading !== null) return read();
+    this.reading = { below: null, roots: new Map<string, string | null>(), ways: new Map<string, TreeNode[]>() };
+    try {
+      return read();
+    } finally {
+      this.reading = null;
+    }
+  }
+
   private children(id: string, includeDeleted = false): TreeNode[] {
+    const reading = this.reading;
+    if (reading !== null) {
+      if (reading.below === null) {
+        const index = new Map<string, TreeNode[]>();
+        for (const row of this.rows().values()) {
+          if (row.parent_id === null) continue;
+          const list = index.get(row.parent_id);
+          if (list === undefined) index.set(row.parent_id, [row]);
+          else list.push(row);
+        }
+        for (const list of index.values()) list.sort((one, other) => one.tree_seq - other.tree_seq);
+        reading.below = index;
+      }
+      const below = reading.below;
+      const list = below.get(id) ?? [];
+      return includeDeleted ? [...list] : list.filter((row) => !row.deleted);
+    }
     return [...this.rows().values()]
       .filter((row) => row.parent_id === id && (includeDeleted || !row.deleted))
       .sort((one, other) => one.tree_seq - other.tree_seq);
@@ -860,7 +922,8 @@ export class Places {
       return { status: 200, body: this.move(person, found[2] ?? '', body) };
     }
 
-    if (route === 'GET /invitations') return { status: 200, body: this.invitationList(person, query.get('org_id') ?? '') };
+    // A page of the invitations (InvitationPage), as the contract answers since the list is searched and paged.
+    if (route === 'GET /invitations') return { status: 200, body: pageOf(this.invitationList(person, query.get('org_id') ?? ''), query, (row) => `${row.email ?? ''} ${row.role ?? ''}`) };
     if (route === 'POST /invitations') return { status: 200, body: this.invite(person, body) };
     if ((found = /^DELETE \/invitations\/([^/]+)$/.exec(route))) return this.revoke(person, found[1] ?? '');
     if ((found = /^PATCH \/roles\/([^/]+)$/.exec(route))) return { status: 200, body: this.changeRole(person, found[1] ?? '', body) };
@@ -1685,7 +1748,7 @@ export class Places {
     const list = this.invitations.get(orgId) ?? [];
     list.push({ invitation, token });
     this.invitations.set(orgId, list);
-    return { invitation, token, url: `http://127.0.0.1:41872/invite/${token}`, sent: email !== null && this.mailWorks };
+    return { invitation, token, url: `http://127.0.0.1:31872/invite/${token}`, sent: email !== null && this.mailWorks };
   }
 
   revoke(person: Person, invitationId: string): Answer {

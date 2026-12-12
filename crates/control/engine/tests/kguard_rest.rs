@@ -60,6 +60,33 @@ fn start_call(
     )
 }
 
+/// A thread whose title is still automatic, its session opened on the active machine, and the opening that serves it.
+/// The engine hears a title only from that opening, and withdrawing the machine ends the session of the thread: each
+/// prescribed interleaving therefore begins with a thread of its own.
+async fn fresh_thread(w: &common::World) -> (Id, Id, Id) {
+    sqlx::query(
+        "UPDATE machines SET status = 'active', online = true, offline_since = NULL WHERE id = $1",
+    )
+    .bind(w.machine_id)
+    .execute(w.pool.pool())
+    .await
+    .unwrap();
+    let thread = w.thread("Automatic title").await;
+    let segment = w.segment_of(thread).await;
+    w.open_session_for_reports(thread, segment).await;
+    sqlx::query("UPDATE nodes SET name = 'Before report', title_source = 'auto' WHERE id = $1")
+        .bind(thread)
+        .execute(w.pool.pool())
+        .await
+        .unwrap();
+    let mut conn = w.pool.acquire().await.unwrap();
+    let opening = orch_db::queries::session_dependencies::current_opening(&mut conn, segment)
+        .await
+        .unwrap()
+        .expect("the segment's session is open");
+    (thread, segment, opening)
+}
+
 async fn waiting_on(w: &common::World, blocker: i32, phase: &str) -> i32 {
     tokio::time::timeout(LOCK_HEADROOM, async {
         loop {
@@ -241,6 +268,7 @@ fn start_report(
     w: &common::World,
     thread: Id,
     segment: Id,
+    opening: Id,
     title: String,
     sequence: i64,
 ) -> tokio::task::JoinHandle<usize> {
@@ -251,8 +279,10 @@ fn start_report(
         orch_link_contract::events::Event::SessionTitle(orch_link_contract::events::SessionTitle {
             title,
         });
+    // A title is the report of the opening that serves the segment: the engine drops a title that names no opening
+    // or another than the current one, so the report is made as that opening's program makes it.
     let delivered = orch_link::streams::DeliveredEvent {
-        native_opening_id: None,
+        native_opening_id: Some(opening),
         seq: sequence,
         at: orch_types::Time::new(w.clock.now()),
         kind: event.kind().as_str().to_owned(),
@@ -292,21 +322,9 @@ fn start_report(
 async fn machine_reports_and_revocation_in_both_orders_a_hundred_times_keep_only_reports_from_a_current_machine()
  {
     let w = common::World::new().await;
-    let thread = w.thread("Automatic title").await;
-    let segment = w.segment_of(thread).await;
-    w.open_session_for_reports(thread, segment).await;
     commit_hold::install(&w).await;
     for round in 0..ORDER_REPETITIONS {
-        sqlx::query("UPDATE machines SET status = 'active', online = true, offline_since = NULL WHERE id = $1")
-            .bind(w.machine_id)
-            .execute(w.pool.pool())
-            .await
-            .unwrap();
-        sqlx::query("UPDATE nodes SET name = 'Before report', title_source = 'auto' WHERE id = $1")
-            .bind(thread)
-            .execute(w.pool.pool())
-            .await
-            .unwrap();
+        let (thread, segment, opening) = fresh_thread(&w).await;
         let hold = commit_hold::Hold::at(&w, commit_hold::Target::Machine(w.machine_id)).await;
         let (receive, revoke) = start_change(&w, Change::Machine(w.machine_id));
         let revoke_pid = receive.await.unwrap();
@@ -320,6 +338,7 @@ async fn machine_reports_and_revocation_in_both_orders_a_hundred_times_keep_only
             &w,
             thread,
             segment,
+            opening,
             format!("Refused report {round}"),
             sequence,
         );
@@ -337,11 +356,7 @@ async fn machine_reports_and_revocation_in_both_orders_a_hundred_times_keep_only
             .await;
         assert_eq!(title, "Before report");
 
-        sqlx::query("UPDATE machines SET status = 'active', online = true, offline_since = NULL WHERE id = $1")
-            .bind(w.machine_id)
-            .execute(w.pool.pool())
-            .await
-            .unwrap();
+        let (thread, segment, opening) = fresh_thread(&w).await;
         let mut object = w.pool.begin().await.unwrap();
         let blocker: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
             .fetch_one(&mut *object)
@@ -354,7 +369,7 @@ async fn machine_reports_and_revocation_in_both_orders_a_hundred_times_keep_only
             .unwrap();
         let hold = commit_hold::Hold::at(&w, commit_hold::Target::Report(thread)).await;
         let wanted = format!("Kept report {round}");
-        let report = start_report(&w, thread, segment, wanted.clone(), sequence);
+        let report = start_report(&w, thread, segment, opening, wanted.clone(), sequence);
         let report_pid = waiting_on(&w, blocker, "report first: the original node row lock").await;
         object.rollback().await.unwrap();
         assert_eq!(

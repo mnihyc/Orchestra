@@ -129,8 +129,9 @@ for (const width of [1440, 400]) for (const locale of ['en', 'zh-CN'] as const) 
     const view = page.locator(`[data-chat-view="${seeded.chat}"]`);
     const ui = locale === 'en' ? english : chinese;
     const sheet = page.getByRole('dialog').filter({ has: page.locator('[data-workbench-bar="right"]') });
-    await expect.poll(async () => await view.isVisible() || await sheet.isVisible()).toBe(true);
-    if (await sheet.isVisible()) await sheet.getByRole('button', { name: ui.common.close, exact: true }).click();
+    // An address with ?chat= reveals the chat view of the Team panel once the page names its place: at phone width that is a sheet
+    // which opens over the Messages page a moment after the page has drawn its chat, so the sheet is waited for and closed.
+    if (width <= 400) await sheet.getByRole('button', { name: ui.common.close, exact: true }).click();
     await expect(view).toBeVisible();
     await finishPainting(page);
     const frame = await bounds(view);
@@ -229,8 +230,8 @@ for (const width of [1440, 400]) {
     await page.goto(`/org/acme/messages?chat=${chat}`);
     const view = page.locator(`[data-chat-view="${chat}"]`);
     const sheet = page.getByRole('dialog').filter({ has: page.locator('[data-workbench-bar="right"]') });
-    await expect.poll(async () => await view.isVisible() || await sheet.isVisible()).toBe(true);
-    if (await sheet.isVisible()) await sheet.getByRole('button', { name: english.common.close, exact: true }).click();
+    // At phone width the address's chat is revealed in the Team sheet a moment after the page has drawn it: wait for the sheet and close it.
+    if (width <= 400) await sheet.getByRole('button', { name: english.common.close, exact: true }).click();
     await expect(view).toBeVisible();
     const box = view.getByRole('textbox');
     await box.fill('Room that holds after a send');

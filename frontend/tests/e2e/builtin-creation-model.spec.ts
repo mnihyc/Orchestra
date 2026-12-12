@@ -46,12 +46,14 @@ for (const locale of ['en', 'zh-CN'] as const) test(`native New thread starts a 
   const native = page.getByRole('dialog');
   await native.getByRole('button', { name: t('ask.startProgram'), exact: true }).click();
   const form = page.locator('[data-program-thread]');
+  // What the built-in program needs is said inside its own disclosure, which is opened to read it.
+  await form.getByText(t('ask.threadProgram'), { exact: true }).click();
   await expect(form.getByText(t('ask.noEnvironment'), { exact: true })).toBeVisible();
   await expect(form.getByRole('textbox', { name: t('start.message.title') })).toHaveValue('Explain the current topic');
   await expect(form.getByRole('combobox', { name: t('start.where.title') })).toHaveCount(0);
   await form.getByRole('button', { name: t('ask.model'), exact: true }).click();
+  // Choosing a model closes the picker; a further Escape would close the dialog.
   await page.getByRole('menuitemradio', { name: 'Readable API model', exact: true }).click();
-  await page.keyboard.press('Escape');
   await form.getByRole('combobox', { name: t('ask.programAudience'), exact: true }).click();
   await page.getByRole('option', { name: t('ask.programPrivate'), exact: true }).click();
   const create = page.getByRole('dialog').getByRole('button', { name: t('start.create'), exact: true });

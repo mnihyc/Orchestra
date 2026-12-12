@@ -421,7 +421,13 @@ async fn retained_environment_get_retries_a_changed_identity_snapshot_before_its
             .send_bytes()
             .await
     });
-    wait_for(&s, pid, "%FROM marked CROSS JOIN users u%", &request).await;
+    wait_for(
+        &s,
+        pid,
+        "%SELECT t.scopes,t.node_id,t.operation_scope,t.expires_at FROM api_tokens t%FOR SHARE OF t,u%",
+        &request,
+    )
+    .await;
     assert_eq!(
         audits(&s, s.team.c.admin.id()).await,
         0,

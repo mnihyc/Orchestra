@@ -27,7 +27,7 @@ export function PoolHomeDialog({ pool, onClose }: { pool: Pool; onClose: () => v
     }
     await readPoolAfterWrite(cache, pool.id);
   }, onSuccess: onClose });
-  return <EditDialog admin={adminSpec(pool, 'pool.manage')} title={t('pools.moveHome')} submitLabel={accepted ? t('pools.readAgain') : undefined} changed valid={valid}
+  return <EditDialog admin={adminSpec(pool, 'pool.manage')} title={t('pools.moveHome')} submitLabel={accepted ? t('pools.readAgain') : undefined} changed valid={valid} waits={t('pools.homeRequired')}
     pending={save.isPending} error={save.error} onClose={onClose} onSave={() => save.mutate()}>
     <PlacePicker label={t('pools.home')} value={home} onChange={setHome} disabled={save.isPending || accepted}
       refusal={(place) => place.kind === 'org' || place.kind === 'project' ? false : t('pools.homeRequired')} />

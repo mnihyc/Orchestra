@@ -4,6 +4,7 @@ import english from '../../src/i18n/en.json' with { type: 'json' };
 import chinese from '../../src/i18n/zh-CN.json' with { type: 'json' };
 import { SCREEN_GATE_ROUTES, SCREEN_PRESENTATIONS } from '../../e2e/layout-routes.ts';
 import { openLayoutRoute, prepareLayoutRoute, signInScreenRoute } from '../../e2e/layout-fixtures.ts';
+import { screenReady } from '../../e2e/layout-rules-helpers.ts';
 import { scenario } from './support.ts';
 
 for (const mode of SCREEN_PRESENTATIONS) {
@@ -14,6 +15,8 @@ for (const mode of SCREEN_PRESENTATIONS) {
     await prepareLayoutRoute(page, row);
     await signInScreenRoute(page, mode);
     await page.goto(row.url);
+    // The route reads the page's language when it opens: wait until the page has taken the person's.
+    await screenReady(page, mode.locale, mode.theme);
     await openLayoutRoute(page, row);
     const words = mode.locale === 'en' ? english : chinese;
     const dialog = page.getByRole('dialog', { name: words.models.editor.title, exact: true });

@@ -1007,6 +1007,10 @@ async fn what_an_archive_holds_is_listed_one_directory_at_a_time_and_one_entry_i
             Some(ArchiveEntryKind::Dir),
             "{name}: directories first"
         );
+        let mut names: Vec<_> = shown.iter().map(|shown| shown.0).collect();
+        names.sort_unstable();
+        names.dedup();
+        assert_eq!(names.len(), shown.len(), "{name}: a name is listed once");
         assert!(
             shown.contains(&("docs", ArchiveEntryKind::Dir)),
             "{name}: {shown:?}"

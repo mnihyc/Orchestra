@@ -320,11 +320,13 @@ async fn recovery_batch_publication_preserves_the_original_full_versus_progress_
             .execute(&s.world.db.pool)
             .await
             .unwrap();
+        // Looking at the environment is all that is left to the reader once the files are withdrawn: whoever
+        // may use an environment may always look at its files.
         resources::name_person(
             &s.world,
             "environment",
             s.first.base.id,
-            "environment.use",
+            "environment.view",
             s.team.c.stranger.id(),
         )
         .await;
@@ -377,7 +379,7 @@ async fn recovery_batch_publication_preserves_the_original_full_versus_progress_
             assert_eq!(current.jobs[0].job.id, b.first);
             assert!(
                 current.jobs[0].job.result.is_none(),
-                "native Use still permits the safe progress cut after Files View is gone"
+                "looking at the environment still permits the safe progress cut after Files View is gone"
             );
             assert!(current.jobs[0].job.log.is_none());
         }
