@@ -30,7 +30,7 @@ test('a desktop file tab keeps its source URL, peers and drafts through normal n
   await page.getByRole('menuitem', { name: 'Copy link', exact: true }).click();
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(page.url());
   await expect.poll(() => page.evaluate(() => Array.from({ length: localStorage.length }, (_, i) => localStorage.key(i))
-    .some((key) => key?.includes('.unsaved.') && localStorage.getItem(key)?.includes('// Retained file draft')))).toBe(true);
+    .some((key) => key?.includes('.file-drafts.') && localStorage.getItem(key)?.includes('// Retained file draft')))).toBe(true);
   page.on('dialog', (dialog) => void dialog.accept());
   await page.reload(); await expect(code).toContainText('// Retained file draft'); await expect(code).toBeEditable();
   await expect(page.getByRole('tab', { name: /\bMain thread(?: · Fix login)?$/ })).toBeVisible();
@@ -45,7 +45,10 @@ test('opening the same file line twice moves the existing editor cursor while pr
     fileRead('line-read', { path: 'src/app.ts', content: 'export function main(name: string): string {', from: 4, to: 4, turn: 'line-turn', at }),
     agentMessage('line-answer', 'Read the file.', { turn: 'line-turn', at }),
   ], turns: [turn('line-turn', { ordinal: 1, state: 'completed', inputId: 'line-input', startedAt: at, completedAt: at })] });
-  await openThread(page); await page.getByRole('button', { name: /^Read src\/app\.ts/ }).click();
+  await openThread(page);
+  // A finished turn's work is one line that opens to its steps in place.
+  await page.getByRole('log', { name: 'Conversation' }).getByRole('button', { name: /^Worked(?: for .+?)? · 1 file read$/u }).click();
+  await page.getByRole('button', { name: /^Read src\/app\.ts/ }).click();
   await page.getByRole('button', { name: 'src/app.ts', exact: true }).click();
   await expect(page.getByTestId('code-status')).toContainText('Line 4, column 1');
   await expect(page.getByTestId('outline-panel')).toHaveCount(0);

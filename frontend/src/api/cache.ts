@@ -1,5 +1,5 @@
 /** Apply authorized rows to their detail, embedded references and loaded list pages without another request. */
-import type { QueryClient, QueryKey } from '@tanstack/react-query';
+import { type QueryClient, type QueryKey, replaceEqualDeep } from '@tanstack/react-query';
 import { matches as matchesName } from '@/features/finder/ranking';
 import { ApiError } from '@/api/client';
 import type { MachineExecutionApproval, MachineProgram, MachineProgramCapability, MachinePrograms, Thread } from '@/generated/api-types';
@@ -156,7 +156,10 @@ function overlay(before: Record<string, unknown>, row: Record<string, unknown>):
     if (record(next.facts)) next.facts = { ...next.facts, spend: [], available_resets: null, extra_usage: null };
     if (record(next.choice_usage)) next.choice_usage = { ...next.choice_usage, performance: [] };
   }
-  return next;
+  // A row that changes nothing of what is held leaves it the very object it was: nothing is written, and a read on its way
+  // (a list read again after an act) is not taken for older than a write that said nothing new, and thrown away.
+  const kept = Object.keys(next);
+  return kept.length === Object.keys(before).length && kept.every((key) => next[key] === before[key]) ? before : next;
 }
 
 /** registered_root identifies the thread form: its workspace_root is the current native spelling,
@@ -577,7 +580,8 @@ function writeRow(cache: QueryClient, change: RowChange['row'], thread?: Thread)
       const relatedList = typeof key[0] === 'string' && (LISTS[change.kind] ?? []).includes(key[0]) || key[2] === 'resources';
       if (!relatedList && !contains(query.state.data, change.id)) continue;
       const next = listChange(query.state.data, key, change, thread);
-      if (next !== query.state.data) cache.setQueryData(key, next);
+      // A row that says nothing new of what a projection holds leaves it as it is: a write would retire the read of it that is under way.
+      if (next !== query.state.data && replaceEqualDeep(query.state.data, next) !== query.state.data) cache.setQueryData(key, next);
     }
   }
   if (thread !== undefined) cache.setQueryData(['node', thread.id], thread);

@@ -48,8 +48,8 @@ export function ParameterInput({ info, parameterKey, value, constraint, provider
   const shown = typeof value === 'string' || typeof value === 'number' ? String(value) : '';
   if (info.options !== null) return <ChoiceLocator<string> inheritance={inheritance} size="sm" label={info.title} hideLabel value={typeof value === 'string' ? value : ''}
     valueLabel={info.options.some((option) => option.value === value) ? undefined : shown} open={open} onOpenChange={onOpenChange}
-    onValueChange={onChange} options={info.options.map((option) => ({ value: option.value, ...choiceOption(t, 'dynamic.value', { name: option.label, context: info.title }), description: info.description }))}
-    disabled={disabled} />;
+    onValueChange={onChange} options={info.options.map((option) => ({ value: option.value, ...choiceOption(t, 'dynamic.value', { name: option.label, context: info.title }) }))}
+    about={info.description === '' ? undefined : info.description} disabled={disabled} />;
   const number = info.type === 'int' || info.type === 'integer' || info.type === 'number';
   return draft ? <Input label={info.title} hideLabel type={number ? 'number' : 'text'} value={shown} disabled={disabled}
     onChange={(event) => onChange(event.target.value === '' ? undefined : number ? Number(event.target.value) : event.target.value)} />

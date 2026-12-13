@@ -601,17 +601,14 @@ async fn a_copy_that_lapses_is_asked_for_again_before_it_does_and_a_new_turn_ref
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_second_copy_within_thirty_seconds_is_refused_as_too_soon_and_a_login_that_moves_leaves_none_to_issue_from()
- {
+async fn a_second_copy_is_issued_at_once_and_a_login_that_moves_leaves_none_to_issue_from() {
     let mut fake = Fake::start().await;
     fake.sign_in().await;
-    fake.adapter.issue_credential("fake_token").await.unwrap();
-    let error = fake
-        .adapter
-        .issue_credential("fake_token")
-        .await
-        .unwrap_err();
-    assert_eq!((error.code(), error.retryable()), ("too_soon", true));
+    // The interval between copies is the caller's (a requested copy comes without an arbitrary delay, edafd3ef2d):
+    // the adapter issues another copy whenever it is asked.
+    let first = fake.adapter.issue_credential("fake_token").await.unwrap();
+    let second = fake.adapter.issue_credential("fake_token").await.unwrap();
+    assert_ne!(first.credential.expose(), second.credential.expose());
     fake.clock.advance(chrono::Duration::seconds(31));
     fake.adapter.issue_credential("fake_token").await.unwrap();
     assert_eq!(

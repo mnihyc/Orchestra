@@ -6,7 +6,7 @@ import { useTranslation } from 'react-i18next';
 import { nodeQuery } from '@/api/nodes';
 import type { SettingsTarget } from '@/api/settings';
 import { orderOf } from '@/features/navigation/treeOrder';
-import { useOrgTreeFeed } from '@/realtime/live';
+import { useOrgTreeFeed, useTreeBelow } from '@/realtime/live';
 import { useOrgTree } from '@/realtime/stores/tree';
 import { choiceCopy } from '@/i18n/choices';
 import { Input } from '@/ui/Input';
@@ -18,14 +18,16 @@ export function NavigationOrderSummary({ value, target }: { value: unknown; targ
   const root = own.data?.org_id ?? null;
   useOrgTreeFeed(order?.by === 'custom' ? root : null);
   const tree = useOrgTree(root);
+  // The names of the arranged places are read for this view itself: the left bar holds only the branches it has open.
+  const below = useTreeBelow(order?.by === 'custom' ? root : null, root);
   const [query, setQuery] = useState('');
   const name = (id: string): string => {
     const place = tree.nodes.get(id);
     if (place !== undefined) return place.deleted ? t('settingsEditors.order.gone') : place.name;
     if (tree.hidden?.has(id) === true) return t('access.place.hidden');
     if (own.data?.id === id) return own.data.name;
-    if (tree.loaded) return t('settingsEditors.order.gone');
-    return t(own.isError || tree.error !== null ? 'settings.resourceChoice.unavailable' : target === undefined ? 'access.place.hidden' : 'common.loading');
+    if (below.complete) return t('settingsEditors.order.gone');
+    return t(own.isError || tree.error !== null || below.error !== null || below.loaded ? 'settings.resourceChoice.unavailable' : target === undefined ? 'access.place.hidden' : 'common.loading');
   };
   const needle = query.trim().toLocaleLowerCase();
   const groups = Object.entries(order?.by === 'custom' ? order.custom ?? {} : {}).map(([parent, ids]) => ({ parent, title: name(parent), places: ids.map((id) => ({ id, title: name(id) })) }));

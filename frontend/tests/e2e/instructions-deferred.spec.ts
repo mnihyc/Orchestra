@@ -9,7 +9,7 @@ import { ADA } from '../doubles/thread-scenes';
 import { begin, MAIN } from './inspector-support';
 import { emit, PEOPLE, signIn } from './support';
 
-const DOUBLE = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '41871'}`;
+const DOUBLE = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '31871'}`;
 const SCREEN_DIR = resolve(process.env.ORCH_INSTRUCTIONS_SCREEN_DIR ?? 'output/playwright/instructions');
 for (const width of [1440, 400]) for (const theme of ['light', 'dark'] as const) for (const locale of ['en', 'zh-CN'] as const) {
   test(`retained instructions stay informational after another turn and reload at ${width}px in ${theme}/${locale}`, async ({ page, request }) => {

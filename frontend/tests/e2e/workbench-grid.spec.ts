@@ -265,8 +265,8 @@ test('duplicate full thread views share the draft, retain independent reading po
   await emit(ids[0]!, { items });
   const left = first.getByRole('log', { name: 'Conversation', exact: true });
   const right = duplicate.getByRole('log', { name: 'Conversation', exact: true });
-  // A conversation shares one scrolling viewport with its controls, so a reading position is that viewport's.
-  const leftView = first.locator('[data-screen="thread"]'), rightView = duplicate.locator('[data-screen="thread"]');
+  // The head and the dock stay in place and the conversation is the one area that scrolls, so a reading position is that area's.
+  const leftView = first.locator('[data-screen="thread"] [data-scroll-area]').first(), rightView = duplicate.locator('[data-screen="thread"] [data-scroll-area]').first();
   await expect(left).toBeVisible(); await expect(right).toBeVisible();
   await expect(left).not.toHaveAttribute('aria-busy', 'true'); await expect(right).not.toHaveAttribute('aria-busy', 'true');
   await left.hover(); await page.mouse.wheel(0, -2400);
@@ -284,7 +284,7 @@ test('duplicate full thread views share the draft, retain independent reading po
   await page.getByRole('menuitem', { name: 'Reopen closed tab', exact: true }).click();
   await expect(left).toBeVisible(); await expect(left).not.toHaveAttribute('aria-busy', 'true');
   const restored = left.locator(`[data-item="${anchor.id}"]`); await expect(restored).toBeVisible();
-  await expect.poll(async () => Math.abs((await restored.evaluate((row) => row.getBoundingClientRect().top - (row.closest('[data-screen="thread"]')?.getBoundingClientRect().top ?? 0))) - anchor.offset)).toBeLessThan(8);
+  await expect.poll(async () => Math.abs((await restored.evaluate((row) => row.getBoundingClientRect().top - (row.closest('[data-scroll-area]')?.getBoundingClientRect().top ?? 0))) - anchor.offset)).toBeLessThan(8);
   await expect(first.getByRole('textbox', { name: 'Message to the agent' })).toHaveValue('Edited in the second view');
   await page.reload(); await expect(left).toBeVisible(); await expect(restored).toBeVisible();
   await expect(first.getByRole('textbox', { name: 'Message to the agent' })).toHaveValue('Edited in the second view');

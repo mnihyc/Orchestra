@@ -1,8 +1,17 @@
 /** A level chosen at a place is found and reset from personal settings, without follow-up reads. */
-import { expect,test,type Request } from '@playwright/test';
+import { expect,test,type Locator,type Page,type Request } from '@playwright/test';
 import english from '../../src/i18n/en.json' with { type: 'json' };
 import chinese from '../../src/i18n/zh-CN.json' with { type: 'json' };
 import { bodySent, ACME,scenario,signIn } from './support';
+
+/** The thread's bell, which lives in the thread's ⋯ menu since its head became one row: the entry opens the same bell in a dialog. */
+async function threadBell(page:Page,label:string):Promise<Locator>{
+  await page.locator('[data-thread-header] [data-thread-more]').click();
+  await page.getByRole('menuitem',{name:label,exact:true}).click();
+  const dialog=page.getByRole('dialog',{name:label,exact:true});
+  await expect(dialog).toBeVisible();
+  return dialog.getByRole('button',{name:label,exact:true});
+}
 
 for(const locale of ['en','zh-CN'] as const)for(const theme of ['light','dark'] as const)test(`notification exceptions ${locale}/${theme}`,async({page},info)=>{
   await scenario();await page.emulateMedia({colorScheme:theme});await signIn(page);
@@ -15,7 +24,7 @@ for(const locale of ['en','zh-CN'] as const)for(const theme of ['light','dark'] 
     await page.getByRole('option',{name:'简体中文',exact:true}).click();
   }
   await page.goto(`/thread/${ACME.mainThread}`);
-  const bell=page.getByRole('button',{name:words.thread.bell.label,exact:true});
+  const bell=await threadBell(page,words.thread.bell.label);
   await bell.click();
   await page.getByRole('menuitemradio',{name:words.choiceCatalog.subscriptionLevel.important.name,exact:true}).click();
   await expect(bell).toContainText(words.notificationBell.level.important);
@@ -85,7 +94,7 @@ test('a project default and a thread exception can both be changed on the screen
   await page.getByRole('menuitemradio',{name:'All',exact:true}).click();
   await expect(page.getByRole('button',{name:'Notifications for this place',exact:true})).toHaveAccessibleDescription('All');
   await page.goto(`/thread/${ACME.mainThread}`);
-  const bell=page.getByRole('button',{name:english.thread.bell.label,exact:true});
+  const bell=await threadBell(page,english.thread.bell.label);
   await expect(bell).toHaveAccessibleDescription('Default: All');
   await bell.click();await page.getByRole('menuitemradio',{name:'Off',exact:true}).click();
   await expect(bell).toContainText('Off');
@@ -100,6 +109,7 @@ test('a project default and a thread exception can both be changed on the screen
   await thread.getByRole('combobox').click();await page.getByRole('option',{name:'Default · All',exact:true}).click();
   await expect(thread).toHaveCount(0);await expect(project).toBeVisible();
   await page.goto(`/thread/${ACME.mainThread}`);
+  await threadBell(page,english.thread.bell.label);
   await expect(bell).toHaveAccessibleDescription('Default: All');
   await expect(bell.locator('svg.lucide-bell-ring')).toBeVisible();
 });

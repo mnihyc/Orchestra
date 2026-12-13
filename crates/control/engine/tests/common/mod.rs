@@ -1078,6 +1078,104 @@ pub fn descriptor() -> Json {
     })
 }
 
+/// The commands a world scripts and records for its cases.
+pub const SCRIPTED_KINDS: [CommandKind; 17] = [
+    CommandKind::ProviderStart,
+    CommandKind::ProviderStop,
+    CommandKind::AgentStart,
+    CommandKind::AgentStop,
+    CommandKind::SessionOpen,
+    CommandKind::SessionOpenFenced,
+    CommandKind::TurnStart,
+    CommandKind::TurnStartFenced,
+    CommandKind::TurnSteer,
+    CommandKind::TurnInterrupt,
+    CommandKind::ApprovalResolve,
+    CommandKind::SessionClose,
+    CommandKind::SessionCloseFenced,
+    CommandKind::LeaseOpen,
+    CommandKind::LeaseClose,
+    CommandKind::OrchToolResult,
+    CommandKind::UnitAfterUp,
+];
+
+/// The commands the product sends on its own are answered as a connector answers them on a machine where there is
+/// nothing to do: a recording that is off says so, a directory is made, a history that is there is measured (and
+/// removed where removal is asked), nothing is pruned, observed or read. A case that scripts one of them replaces it.
+fn answer_housekeeping(handler: &orch_testkit::doubles::machine::ScriptedHandler) {
+    handler.on(CommandKind::AgentHistoryManage, |command| {
+        let Command::AgentHistoryManage(body) = command else {
+            return Err(CommandError::new(ErrorCode::Unsupported, "not a history command"));
+        };
+        let facts: Vec<Json> = body
+            .sources
+            .iter()
+            .map(|one| json!({"source": one.source, "bytes": 0, "removed": body.remove, "error": null}))
+            .collect();
+        Ok(CommandResult::AgentHistoryManage(
+            serde_json::from_value(json!({ "facts": facts })).unwrap(),
+        ))
+    });
+    handler.on(CommandKind::FsRecord, |_| {
+        Ok(CommandResult::FsRecord(
+            serde_json::from_value(json!({
+                "indexing": null, "state": "unavailable", "tree_ref": null, "repository_head": null,
+                "manifest_blob": null, "files": 0, "bytes": 0, "expires_at": null, "reason": "off"
+            }))
+            .unwrap(),
+        ))
+    });
+    handler.on(CommandKind::FsRecordPrune, |_| {
+        Ok(CommandResult::FsRecordPrune(
+            serde_json::from_value(json!({ "removed": 0 })).unwrap(),
+        ))
+    });
+    handler.on(CommandKind::FsMkdir, |command| {
+        let body: Json = command.body().unwrap();
+        let path = body["path"].as_str().unwrap_or_default();
+        Ok(CommandResult::FsMkdir(
+            serde_json::from_value(json!({
+                "name": path.rsplit('/').next().unwrap_or_default(), "path": path, "type": "dir",
+                "size": 0, "mtime": "2026-10-12T00:00:00.000Z", "mode": 493, "link_target": null,
+                "cached": false, "hash": null, "media_type": "inode/directory", "is_text": false
+            }))
+            .unwrap(),
+        ))
+    });
+    handler.on(CommandKind::WorkspaceObserve, |_| {
+        Ok(CommandResult::WorkspaceObserve(
+            serde_json::from_value(json!({
+                "end_patch_blob": null, "end_manifest_blob": null,
+                "changed_paths": null, "changed_paths_complete": false
+            }))
+            .unwrap(),
+        ))
+    });
+    handler.on(CommandKind::ProviderRefresh, |_| {
+        Ok(CommandResult::ProviderRefresh(
+            serde_json::from_value(json!({ "status": "ready", "facts": null })).unwrap(),
+        ))
+    });
+    handler.on(CommandKind::ProviderDiscoverModels, |_| {
+        Ok(CommandResult::ProviderDiscoverModels(
+            serde_json::from_value(json!({ "suggestions": [] })).unwrap(),
+        ))
+    });
+}
+
+/// The engine's own session opening, held until the native program has opened under it.
+pub struct HeldOpen {
+    handler: Arc<orch_testkit::doubles::machine::ScriptedHandler>,
+    before: usize,
+}
+
+impl Drop for HeldOpen {
+    fn drop(&mut self) {
+        self.handler.release_kind(CommandKind::SessionOpen);
+        self.handler.release_kind(CommandKind::SessionOpenFenced);
+    }
+}
+
 /// The failures the scripted machine is to answer the next commands of a kind with.
 pub type Refusals = Mutex<HashMap<CommandKind, VecDeque<CommandError>>>;
 
@@ -1599,8 +1697,17 @@ impl World {
                 ..MachineSpec::default()
             },
         ));
+        // The recorder keeps its commands in the same database through a pool of its own, as the link does apart
+        // from the engine's: a case that closes the engine's pool leaves the machine's end of it usable.
+        let recorder = Db::from_pool(
+            PgPoolOptions::new()
+                .max_connections(4)
+                .connect(&db.url)
+                .await
+                .expect("a pool of its own for the recorder"),
+        );
         let commands = Arc::new(ScriptedCommands::new(
-            pool.clone(),
+            recorder,
             machine_id,
             hub.clone(),
             link.clone(),
@@ -1975,29 +2082,18 @@ impl World {
         let handler = &machine.handler;
         let observed = Arc::clone(seen);
         let ordered = Arc::clone(&self.ordered);
+        // The world records what it scripts; the commands the product sends on its own (the retention
+        // sweep, the recording before a turn, a directory made, a provider read, a workspace observed)
+        // are answered by the machine but are not part of what a case compares.
         handler.observe(move |command| {
+            if !SCRIPTED_KINDS.contains(&command.kind()) {
+                return;
+            }
             lock(&observed.commands).push(command.clone());
             lock(&ordered).push((machine_id, command.clone()));
         });
-        for kind in [
-            CommandKind::ProviderStart,
-            CommandKind::ProviderStop,
-            CommandKind::AgentStart,
-            CommandKind::AgentStop,
-            CommandKind::SessionOpen,
-            CommandKind::SessionOpenFenced,
-            CommandKind::TurnStart,
-            CommandKind::TurnStartFenced,
-            CommandKind::TurnSteer,
-            CommandKind::TurnInterrupt,
-            CommandKind::ApprovalResolve,
-            CommandKind::SessionClose,
-            CommandKind::SessionCloseFenced,
-            CommandKind::LeaseOpen,
-            CommandKind::LeaseClose,
-            CommandKind::OrchToolResult,
-            CommandKind::UnitAfterUp,
-        ] {
+        answer_housekeeping(handler);
+        for kind in SCRIPTED_KINDS {
             let refusals = Arc::clone(&self.refusals);
             let declared = Arc::clone(&self.declared);
             handler.on(kind, move |command| {
@@ -2864,12 +2960,7 @@ impl World {
     /// The harness says something about a thread's session, in a segment.
     pub async fn say_in(&self, thread: Id, segment: Id, event: Event) {
         self.open_session_for_reports(thread, segment).await;
-        let native_opening_id = match &event {
-            Event::SessionOpened(body) => Some(body.opening_id),
-            Event::SessionLost(body) => Some(body.opening_id),
-            _ => sqlx::query_scalar::<_,Option<Id>>("SELECT (delivered_resources#>>'{tool_admission,opening_id}')::uuid FROM segments WHERE id=$1")
-                .bind(segment).fetch_optional(self.pool.pool()).await.unwrap().flatten(),
-        };
+        let native_opening_id = self.opening_of_report(segment, &event).await;
         self.machine
             .publish_from(
                 native_opening_id,
@@ -2880,6 +2971,17 @@ impl World {
                 &event,
             )
             .await;
+    }
+
+    /// The opening a session report of this segment carries, as a connector stamps it: the one the report names for
+    /// the opening and the loss of a session, otherwise the opening the engine has admitted for the segment.
+    pub async fn opening_of_report(&self, segment: Id, event: &Event) -> Option<Id> {
+        match event {
+            Event::SessionOpened(body) => Some(body.opening_id),
+            Event::SessionLost(body) => Some(body.opening_id),
+            _ => sqlx::query_scalar::<_,Option<Id>>("SELECT (delivered_resources#>>'{tool_admission,opening_id}')::uuid FROM segments WHERE id=$1")
+                .bind(segment).fetch_optional(self.pool.pool()).await.unwrap().flatten(),
+        }
     }
 
     /// The physical opening already admitted by this world's actual session command.
@@ -2913,13 +3015,25 @@ impl World {
 
     /// Opens the planned harness session before this world reports from a segment.
     pub async fn open_session_for_reports(&self, thread: Id, segment: Id) {
-        self.open_session_for_reports_notifying(thread, segment, None)
-            .await;
+        self.open_session_for_reports_planned(thread, segment).await;
     }
 
-    /// The native program receives the exact admitted opening before its first physical effect.
+    /// Holds the session opening the engine itself issues for the next turn, until [`World::open_session_with_native`]
+    /// gives the native program that very opening. Hold before the input that starts the turn is submitted.
+    pub fn hold_session_open(&self) -> HeldOpen {
+        let handler = Arc::clone(&self.machine.handler);
+        let before = handler.executions().len();
+        handler.hold(CommandKind::SessionOpen);
+        handler.hold(CommandKind::SessionOpenFenced);
+        HeldOpen { handler, before }
+    }
+
+    /// The native program opens its session under the opening the engine issued (as a connector does: the
+    /// command's id is the opening), and the engine is answered with what the program says. Returns when the engine
+    /// has taken that opening as the one that serves the segment, so the program's reports are heard.
     pub async fn open_session_with_native<F, Fut>(
         &self,
+        held: HeldOpen,
         thread: Id,
         segment: Id,
         open: F,
@@ -2928,56 +3042,76 @@ impl World {
         F: FnOnce(Id) -> Fut,
         Fut: std::future::Future<Output = SessionOpenResult>,
     {
-        struct Release(Arc<orch_testkit::doubles::machine::ScriptedHandler>);
-        impl Drop for Release {
-            fn drop(&mut self) {
-                self.0.release_kind(CommandKind::SessionOpen);
-                self.0.release_kind(CommandKind::SessionOpenFenced);
-            }
-        }
-        self.machine.handler.hold(CommandKind::SessionOpen);
-        self.machine.handler.hold(CommandKind::SessionOpenFenced);
-        let _release = Release(Arc::clone(&self.machine.handler));
-        let (admitted, received) = tokio::sync::oneshot::channel();
-        let preparing = self.open_session_for_reports_notifying(thread, segment, Some(admitted));
-        let native = async {
-            let opening = received
-                .await
-                .expect("the native fixture has one admitted opening");
-            let result = open(opening).await;
-            for kind in [CommandKind::SessionOpen, CommandKind::SessionOpenFenced] {
-                let result = result.clone();
-                self.machine.handler.on(kind, move |command| match command {
-                    Command::SessionOpen(body)
-                        if body.thread_id == thread && body.segment_id == segment =>
-                    {
-                        Ok(CommandResult::SessionOpen(result.clone()))
-                    }
-                    Command::SessionOpenFenced(body)
-                        if body.session.thread_id == thread
-                            && body.session.segment_id == segment =>
-                    {
-                        Ok(CommandResult::SessionOpenFenced(result.clone()))
-                    }
-                    _ => panic!("the native receipt belongs to its exact admitted session"),
-                });
-            }
-            self.machine.handler.release_kind(CommandKind::SessionOpen);
-            self.machine
+        let started = Instant::now();
+        let opening = loop {
+            let found = held
                 .handler
-                .release_kind(CommandKind::SessionOpenFenced);
-            (opening, result)
+                .executions()
+                .into_iter()
+                .skip(held.before)
+                .find(|run| {
+                    matches!(
+                        run.kind,
+                        CommandKind::SessionOpen | CommandKind::SessionOpenFenced
+                    )
+                });
+            if let Some(run) = found {
+                break run.id;
+            }
+            assert!(
+                started.elapsed() < PATIENCE,
+                "gave up waiting for: the engine to open the session of thread {thread}"
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
         };
-        let (_, opened) = tokio::join!(preparing, native);
-        opened
+        let result = open(opening).await;
+        for kind in [CommandKind::SessionOpen, CommandKind::SessionOpenFenced] {
+            let result = result.clone();
+            held.handler.on(kind, move |command| match command {
+                // Later opens of the same segment find the same native session: the program resumes it.
+                Command::SessionOpen(body)
+                    if body.thread_id == thread && body.segment_id == segment =>
+                {
+                    let mut answer = result.clone();
+                    answer.resumed = body.mode == SessionMode::Resume;
+                    Ok(CommandResult::SessionOpen(answer))
+                }
+                Command::SessionOpenFenced(body)
+                    if body.session.thread_id == thread && body.session.segment_id == segment =>
+                {
+                    let mut answer = result.clone();
+                    answer.resumed = body.session.mode == SessionMode::Resume;
+                    Ok(CommandResult::SessionOpenFenced(answer))
+                }
+                _ => panic!("the native receipt belongs to its exact admitted session"),
+            });
+        }
+        drop(held);
+        let native_ref = result.native_session_ref.clone();
+        eventually("the engine to take the native opening as serving", || {
+            let native_ref = native_ref.clone();
+            async move {
+                sqlx::query_scalar::<_, bool>(
+                    "SELECT COALESCE(s.native_session_ref = $3
+                        AND n.delivered_resources#>>'{tool_admission,opening_id}' = $2
+                        AND n.delivered_resources#>>'{tool_admission,live}' = 'true', false)
+                       FROM segments s JOIN native_session_states n ON n.id = s.id
+                      WHERE s.id = $1",
+                )
+                .bind(segment)
+                .bind(opening.to_string())
+                .bind(native_ref)
+                .fetch_optional(self.pool.pool())
+                .await
+                .unwrap()
+                .unwrap_or(false)
+            }
+        })
+        .await;
+        (opening, result)
     }
 
-    async fn open_session_for_reports_notifying(
-        &self,
-        thread: Id,
-        segment: Id,
-        admitted: Option<tokio::sync::oneshot::Sender<Id>>,
-    ) {
+    async fn open_session_for_reports_planned(&self, thread: Id, segment: Id) {
         let Some(opening) =
             orch_testkit::doubles::sessions::prepare(self.pool.pool(), thread, segment)
                 .await
@@ -2995,9 +3129,6 @@ impl World {
         let id = command.id;
         let commands = self.commands.current();
         commands.issue(command).await.unwrap();
-        if let Some(admitted) = admitted {
-            let _ = admitted.send(id);
-        }
         let result = commands.wait(id).await.unwrap();
         let Outcome::Succeeded(result) = result else {
             panic!("the fixture session did not open: {result:?}")

@@ -4,7 +4,7 @@ import english from '../../src/i18n/en.json' with {type:'json'};
 import chinese from '../../src/i18n/zh-CN.json' with {type:'json'};
 import { RUNS_ON } from '../doubles/fixtures';
 import { ACME,bodySent,scenario,signIn } from './support';
-const DOUBLE=`http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '41871'}`;
+const DOUBLE=`http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '31871'}`;
 for(const locale of ['en','zh-CN'] as const)for(const theme of ['light','dark'] as const)for(const width of [1440,400]) {
   test(`capability recovery rule click path ${locale}/${theme}/${width}`,async({page,request},info)=>{
     await scenario();await page.setViewportSize({width,height:1000});await page.emulateMedia({colorScheme:theme,reducedMotion:'reduce'});

@@ -142,8 +142,9 @@ for (const locale of ['en', 'zh-CN'] as const) for (const theme of ['light', 'da
     await own.hover();
     await expect(page.getByRole('tooltip')).toContainText(catalogue.resources.access.gives.only_me.replaceAll('{{home}}', catalogue.environments.make.yourPlace));
     await page.mouse.move(0, 0);
-    // The restored keyboard focus can retain the explanation after pointer exit; Escape dismisses it explicitly.
-    await page.keyboard.press('Escape');
+    // The restored keyboard focus can retain the explanation after pointer exit; a dialog takes the first Escape with a tooltip in front
+    // of it, so the explanation is dismissed by moving the focus to the dialog's title instead.
+    await dialog.getByRole('heading').first().click();
     await expect(page.getByRole('tooltip')).toHaveCount(0);
     await expect(dialog).toBeInViewport();
     await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);

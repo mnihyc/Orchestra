@@ -4,7 +4,7 @@ import { expect, test } from '@playwright/test';
 import english from '../../src/i18n/en.json' with { type: 'json' };
 import chinese from '../../src/i18n/zh-CN.json' with { type: 'json' };
 import { detailTemplate } from '../component/resource-detail-fixtures';
-import { inventoryRow } from '../doubles/everything-row';
+import { resourceInventoryRow } from '../doubles/everything-row';
 import { scenario, signIn } from './support';
 
 const names = ['KVM tools Alpha', 'KVM tools Bravo', 'Developer tools'];
@@ -20,10 +20,11 @@ for (const locale of ['en', 'zh-CN'] as const) for (const theme of ['light', 'da
     }
     await page.route('**/api/v1/everything?*', async (route) => {
       const params = new URL(route.request().url()).searchParams;
-      if (params.get('resource_details') !== 'true' || params.get('kinds') !== 'template') { await route.continue(); return; }
+      // A list reads each row as its table draws it (`resource_rows`), not the template's whole page.
+      if (params.get('resource_rows') !== 'true' || params.get('kinds') !== 'template') { await route.continue(); return; }
       const items = names.map((name, index) => {
         const value = { ...detailTemplate, id: `template-${index}`, name, driver: 'docker', spec: { image: 'registry.example.test/tools/developer:stable', runtime: 'runc' } };
-        return inventoryRow({ id: value.id, kind: 'template', name, owner: value.owner, my_access: 'manage', resource: { kind: 'template', value } });
+        return resourceInventoryRow({ id: value.id, kind: 'template', name, owner: value.owner, my_access: 'manage', resource: { kind: 'template', value } });
       });
       const response = await route.fetch(); await route.fulfill({ response, json: { items, next_cursor: null } });
     });

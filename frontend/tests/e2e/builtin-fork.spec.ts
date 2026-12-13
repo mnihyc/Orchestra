@@ -31,7 +31,11 @@ for (const locale of ['en', 'zh-CN'] as const) for (const selected of [false, tr
     if (selected) {
       await page.getByText('The handler reads').first().click({ button: 'right' });
       await page.getByRole('menuitem', { name: t('change.item.fork'), exact: true }).click();
-    } else await page.getByRole('button', { name: t('duplicate.now'), exact: true }).click();
+    } else {
+      // The thread's head keeps one row; its former acts, Duplicate among them, are in its menu.
+      await page.locator('[data-thread-header] [data-thread-more]').click();
+      await page.getByRole('menuitem', { name: t('duplicate.now'), exact: true }).click();
+    }
     const dialog = page.getByRole('dialog');
     await expect(dialog.getByText(t('ask.privateThread'), { exact: true })).toBeVisible();
     await expect(dialog.getByRole('combobox', { name: t('ask.destination'), exact: true })).toBeVisible();

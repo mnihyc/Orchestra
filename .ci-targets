@@ -1,0 +1,8 @@
+web typecheck
+web lint
+web-e2e tests/e2e/workbench-recovery.spec.ts --retries=0 --reporter=line
+web-e2e tests/accessibility/settings.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/installation-reach.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/trace-inspection.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/trace-retention.spec.ts --retries=0 --reporter=line
+web-e2e tests/accessibility/day100.spec.ts --retries=0 --reporter=line
