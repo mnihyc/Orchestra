@@ -939,12 +939,20 @@ async fn everybody_who_reaches_into_an_environment_is_told_by_what_its_doors_and
         "the Manage of a door says its View"
     );
     // Somebody who may talk to an agent there reaches it by that, in a thread of another topic as well.
-    assert_eq!(find(talker).unwrap().through, [Reaching::Thread(second)]);
-    // The maker owns both threads, and reaches into the environment through their agents and no
-    // other way: a thread's page holds none of the doors.
-    let mut through_agents = vec![Reaching::Thread(s.w.thread), Reaching::Thread(second)];
-    through_agents.sort();
-    assert_eq!(find(s.w.maker).unwrap().through, through_agents);
+    // Their own Use row of the environment's page lets them look at its files too: the Files door is
+    // never narrower than what a person's own threads reach there.
+    let mut talking = vec![Reaching::Page(P::FilesView), Reaching::Thread(second)];
+    talking.sort();
+    assert_eq!(find(talker).unwrap().through, talking);
+    // The maker owns both threads, and reaches into the environment through their agents and by the
+    // Files door of their own Use row, and no other way: a thread's page holds none of the doors.
+    let mut making = vec![
+        Reaching::Page(P::FilesView),
+        Reaching::Thread(s.w.thread),
+        Reaching::Thread(second),
+    ];
+    making.sort();
+    assert_eq!(find(s.w.maker).unwrap().through, making);
     // The Developers who manage the environment are on its page by managing it, and not once for
     // each of the four doors they hold with that.
     let developer = &find(s.dev).unwrap().through;
@@ -954,6 +962,31 @@ async fn everybody_who_reaches_into_an_environment_is_told_by_what_its_doors_and
             .iter()
             .all(|way| !matches!(way, Reaching::Page(door) if *door != P::EnvironmentManage)),
         "{developer:?}"
+    );
+    // A driver of the work in a place that the environment's Use row names uses it there, and no row
+    // of its page names them: they reach it through the agent they talk to, and by nothing else.
+    let driver = s.w.member("driver").await;
+    s.w.name(second, P::ThreadInteract, Holder::User { id: driver })
+        .await;
+    s.w.grant(
+        "environment",
+        s.env,
+        P::EnvironmentUse,
+        Holder::Node { id: other_topic },
+    )
+    .await;
+    let principal = s.w.principal(Caller::session(s.eve)).await;
+    let reach = environments::reach(&mut conn, &principal, s.env, Policy::default())
+        .await
+        .unwrap();
+    assert_eq!(
+        reach
+            .people
+            .iter()
+            .find(|person| person.user == driver)
+            .unwrap()
+            .through,
+        [Reaching::Thread(second)]
     );
     // A reader who sees none of the threads is told how many reach it only through threads they
     // cannot view, and not who.
@@ -971,10 +1004,7 @@ async fn everybody_who_reaches_into_an_environment_is_told_by_what_its_doors_and
         .await
         .unwrap();
     assert!(
-        reach
-            .people
-            .iter()
-            .all(|person| person.user != talker && person.user != s.w.maker),
+        reach.people.iter().all(|person| person.user != driver),
         "who reach it only through threads the reader cannot view are not named"
     );
     assert!(
@@ -984,14 +1014,21 @@ async fn everybody_who_reaches_into_an_environment_is_told_by_what_its_doors_and
             .all(|way| !matches!(way, Reaching::Thread(_)))),
         "nothing is named that goes through a thread they cannot view"
     );
-    assert!(
-        reach.hidden >= 2,
-        "at least the talker and the maker are counted"
-    );
-    assert!(
-        reach.people.iter().any(|person| person.user == reader),
-        "what the doors of the environment's own page say is no secret of any thread"
-    );
+    assert!(reach.hidden >= 1, "at least the driver is counted");
+    // What the rows of the environment's own page say is no secret of any thread: the reader of its
+    // Files door, and the talker and the maker by the Files door of their Use, without their threads.
+    for user in [reader, talker, s.w.maker] {
+        assert_eq!(
+            reach
+                .people
+                .iter()
+                .find(|person| person.user == user)
+                .unwrap()
+                .through,
+            [Reaching::Page(P::FilesView)],
+            "what the doors of the environment's own page say is no secret of any thread"
+        );
+    }
 }
 
 #[tokio::test]

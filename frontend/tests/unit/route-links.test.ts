@@ -154,6 +154,7 @@ describe('every address leads to a built screen', () => {
 const NATIVE_ANCHORS: Readonly<Record<string, string>> = {
   'shell/TrailLink.tsx': 'The shared anchor routes ordinary application paths and retains native browser acts',
   'features/auth/IdentityProviders.tsx': 'The server owns the identity-provider redirect',
+  'features/auth/loginDocumentCard.tsx': 'The sign-in document\'s own links are addresses, followed before the application is there',
   'shell/PublicAddressNotice.tsx': 'Open explicitly changes the browser origin',
 };
 const NATIVE_DOCUMENT_ACTS: Readonly<Record<string, string>> = {

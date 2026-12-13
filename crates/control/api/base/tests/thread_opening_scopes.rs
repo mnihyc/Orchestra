@@ -69,6 +69,23 @@ async fn signing_in_restores_the_shell_and_the_saved_threads_authorized_first_sc
     assert_eq!(data["data"]["sync"]["thread"]["id"], json!(thread));
     assert!(data["data"]["draft"].to_string().contains(PRIVATE_DRAFT));
 
+    // The conversation the device names, read beside the shell, gives the same first screen.
+    let named = app
+        .call(MeLandingGet, &[])
+        .token(&s.ada.token)
+        .query(&MeLandingQuery {
+            thread: Some(thread),
+        })
+        .send()
+        .await
+        .ok();
+    assert_eq!(named.shell.person.user.id, s.ada.id());
+    assert_eq!(named.thread_id, Some(thread));
+    let named = serde_json::to_value(&named.thread).unwrap();
+    assert_eq!(named["status"], "ready");
+    assert_eq!(named["data"]["sync"]["thread"]["id"], json!(thread));
+    assert!(named["data"]["draft"].to_string().contains(PRIVATE_DRAFT));
+
     let other = app
         .call(MeLandingGet, &[])
         .token(&s.bea.token)
@@ -283,6 +300,7 @@ async fn retained_input_continuations_keep_the_ordinary_thread_read_boundary_wit
             .call(ThreadInputCreate, &[&thread])
             .token(&s.ada.token)
             .body(&ThreadInputCreateBody {
+                draft_sent: false,
                 content: vec![ContentPart::Text {
                     text: format!("Retained authored input {index}"),
                 }],
@@ -1511,7 +1529,7 @@ async fn a_two_hundred_item_thread_opens_with_one_screen_under_one_hundred_twent
         "parameters":{"request_options":{"openai-responses":{"type":"object","description":"x".repeat(4096)}}}
     })).collect();
     sqlx::query(
-        "UPDATE providers SET facts=facts || jsonb_build_object('models',$2::jsonb) WHERE id=$1",
+        "INSERT INTO provider_model_lists (provider_id, models) VALUES ($1, $2) ON CONFLICT (provider_id) DO UPDATE SET models = EXCLUDED.models",
     )
     .bind(s.on.provider)
     .bind(json!(listing))
@@ -1619,7 +1637,7 @@ async fn a_two_hundred_item_thread_opens_with_one_screen_under_one_hundred_twent
             .await
             .unwrap();
     let upstream: i32 =
-        sqlx::query_scalar("SELECT jsonb_array_length(facts->'models') FROM providers WHERE id=$1")
+        sqlx::query_scalar("SELECT listed FROM provider_model_lists WHERE provider_id=$1")
             .bind(s.on.provider)
             .fetch_one(s.rig.db.pool())
             .await

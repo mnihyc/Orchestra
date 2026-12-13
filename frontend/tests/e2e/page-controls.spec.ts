@@ -2,12 +2,12 @@
 import { expect, type APIRequestContext, type Page, test } from '@playwright/test';
 import { contrast } from '../accessibility/contrast';
 import { ACME, bodySent, PEOPLE, scenario, signIn } from './support';
-import { inventoryRow } from '../doubles/everything-row';
+import { resourceInventoryRow } from '../doubles/everything-row';
 import { resources } from './library-fixtures';
 import english from '../../src/i18n/en.json' with { type: 'json' };
 import chinese from '../../src/i18n/zh-CN.json' with { type: 'json' };
 
-const DOUBLE = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '41871'}`;
+const DOUBLE = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '31871'}`;
 /** A CSS pixel of drift is visible at the shared ordinary control height. */
 const MAX_DRIFT = 1;
 
@@ -41,8 +41,9 @@ for (const locale of ['en', 'zh-CN'] as const) for (const theme of ['light', 'da
       const query = new URL(route.request().url()).searchParams;
       const kind = query.get('kinds');
       const resource = kind === 'mcp_server' ? resources.mcp : kind === 'mount' ? resources.mounts : kind === 'skill' ? resources.skills : undefined;
-      if (query.get('resource_details') !== 'true' || resource === undefined) { await route.continue(); return; }
-      const row = inventoryRow({ id: resource.value.id, kind: resource.kind, name: resource.value.name, owner: resource.value.owner, my_access: 'manage', resource });
+      // A list reads its rows' table facts (resource_rows); a row's full details are read by its dialogs.
+      if (query.get('resource_rows') !== 'true' || resource === undefined) { await route.continue(); return; }
+      const row = resourceInventoryRow({ id: resource.value.id, kind: resource.kind, name: resource.value.name, owner: resource.value.owner, my_access: 'manage', resource });
       const response = await route.fetch(); expect(response.ok()).toBe(true);
       await route.fulfill({ response, json: { items: [row], next_cursor: null } });
     });
@@ -151,18 +152,12 @@ for (const locale of ['en', 'zh-CN'] as const) for (const theme of ['light', 'da
           await expect(ownTab).toBeInViewport();
         }
         if (compact) {
-          const select = sections.getByRole('combobox'); await expect(select).toBeVisible();
-          await expect(sections.getByRole('link')).toHaveCount(0);
-          const target = await sections.locator('a[data-section-id]').last().evaluate((link) => ({ name: link.textContent.trim(), href: (link as HTMLAnchorElement).href }));
+          // Where the room is narrow the same names are one strip of links above the page, never a dropdown.
+          await expect(sections.getByRole('combobox')).toHaveCount(0);
+          const last = sections.locator('a[data-section-id]').last();
+          const target = await last.evaluate((link) => ({ name: link.textContent.trim(), href: (link as HTMLAnchorElement).href }));
           if (target.name === '') throw new Error('The actual section link lost its name');
-          const before = page.url();
-          await select.focus(); await expect(page.getByRole('listbox')).toBeVisible();
-          // The complete Management catalogue now has 24 destinations.
-          if (path.startsWith('/admin/')) await expect(page.getByRole('option')).toHaveCount(24);
-          await select.fill(target.name);
-          await expect(page.getByRole('option', { name: target.name, exact: true })).toBeVisible();
-          await expect(page.getByRole('option')).toHaveCount(1); expect(page.url()).toBe(before);
-          await select.press('Enter');
+          await last.scrollIntoViewIfNeeded(); await last.click();
           // Saved list choices accompany the same section; every other address part stays exact.
           await expect(page).toHaveURL((address) => {
             const actual = new URL(address), expected = new URL(target.href);
@@ -173,9 +168,8 @@ for (const locale of ['en', 'zh-CN'] as const) for (const theme of ['light', 'da
             }
             return actual.href === expected.href;
           });
-          await expect(page.getByRole('listbox')).toHaveCount(0);
           await expect(sections.locator('[aria-current="page"]')).toHaveCount(1);
-          await expect(sections.getByRole('combobox')).toHaveValue(target.name);
+          await expect(sections.locator('[aria-current="page"]')).toHaveText(target.name);
           await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1);
         } else {
           await expect(sections.getByRole('combobox')).not.toBeVisible();
@@ -213,9 +207,8 @@ for (const locale of ['en', 'zh-CN'] as const) for (const theme of ['light', 'da
       await page.setViewportSize({ width, height: 900 }); await page.goto('/org/acme/settings/general');
       const frame = page.locator('[data-settings-frame]:visible');
       const sections = frame.locator('[data-section-nav]');
-      const compact = await frame.evaluate((element) => element.getBoundingClientRect().width < 600);
-      if (compact) await expect(sections.getByRole('combobox')).toBeVisible();
-      else { await expect(sections.getByRole('combobox')).not.toBeVisible(); await expect(sections.getByRole('link').first()).toBeVisible(); }
+      // The names are links in a list or in a strip, never a dropdown, at the width the room is narrow or wide.
+      await expect(sections.getByRole('combobox')).toHaveCount(0); await expect(sections.getByRole('link').first()).toBeVisible();
       await fits(page);
     }
   });

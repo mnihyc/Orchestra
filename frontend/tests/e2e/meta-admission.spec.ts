@@ -1,31 +1,17 @@
 /** Production frontend and real cookie restoration; endpoint bodies come unchanged from the E2E backend. */
-import { expect, test, type Request, type Route } from '@playwright/test';
-import { ACME, scenario, signIn } from './support.ts';
+import { expect, test, type Request } from '@playwright/test';
+import { ACME, heldRequests, holdRequests, readsOfOpening, releaseRequests, scenario, signIn } from './support.ts';
 
 const META = '/api/v1/meta';
-const RESTORE = '/api/v1/auth/session';
+// A document at a thread's address restores its cookie session and reads the shell's bootstrap and the thread's opening in
+// one request, one line for the session and one for each read as it is ready.
+const RESTORE = '/api/v1/auth/session/open';
 const BOOTSTRAP = '/api/v1/me/bootstrap';
+// What the fake API keeps back: the opening request before it answers, then the bootstrap read inside it.
+const HOLD_RESTORE = '^POST /auth/session/open';
+const HOLD_BOOTSTRAP = '^GET /me/bootstrap';
 const THREAD = `/thread/${ACME.mainThread}`;
 const DRAFT = `/api/v1/threads/${ACME.mainThread}/draft`;
-
-/** Hold only delivery of the first real response. Later requests use their ordinary transport. */
-function holdFirstResponse() {
-  let release!: () => void;
-  const held = new Promise<void>((resolve) => { release = resolve; });
-  let requested = false;
-  let status: number | null = null;
-  let bytes: number | null = null;
-  const handle = async (route: Route) => {
-    if (requested) { await route.continue(); return; }
-    requested = true;
-    const response = await route.fetch();
-    bytes = (await response.body()).byteLength;
-    status = response.status();
-    await held;
-    await route.fulfill({ response });
-  };
-  return { handle, release, status: () => status, bytes: () => bytes };
-}
 
 for (const theme of ['light', 'dark'] as const) test(`cold thread admission holds its shared bootstrap through the frame handoff in ${theme}`, async ({ page }, info) => {
   await scenario();
@@ -45,10 +31,9 @@ for (const theme of ['light', 'dark'] as const) test(`cold thread admission hold
   // End setup's readers before collecting the cold document's traffic; the browser keeps its cookie.
   await page.goto('about:blank');
 
-  const boot = holdFirstResponse(), restore = holdFirstResponse();
   const metaRequests: Request[] = [], bootstrapRequests: Request[] = [], restoreRequests: Request[] = [];
   const bootstrapStatuses: number[] = [], restoreStatuses: number[] = [];
-  const failedBootstrap: Request[] = [];
+  const failedRestore: Request[] = [];
   const paths: { event: string; method: string; path: string; query: string; status?: number }[] = [];
   const checkpoints: string[] = [];
   const observed = new Set([META, RESTORE, '/api/v1/me/bootstrap', `/api/v1/threads/${ACME.mainThread}/opening`, DRAFT]);
@@ -71,56 +56,60 @@ for (const theme of ['light', 'dark'] as const) test(`cold thread admission hold
     if (value.path === BOOTSTRAP) bootstrapStatuses.push(response.status());
     if (value.path === RESTORE) restoreStatuses.push(response.status());
   });
-  page.on('requestfailed', (request) => { if (entry(request).path === BOOTSTRAP) failedBootstrap.push(request); });
+  page.on('requestfailed', (request) => { if (entry(request).path === RESTORE) failedRestore.push(request); });
   page.on('pageerror', () => { pageErrors += 1; });
-  await page.route((url) => url.pathname === BOOTSTRAP, boot.handle);
-  await page.route((url) => url.pathname === RESTORE, restore.handle);
+  await holdRequests(HOLD_RESTORE, HOLD_BOOTSTRAP);
+  const waiting = async (hold: string) => (await heldRequests())[hold];
 
-  // The browser's resource timing records full delivery of the intercepted native body.
-  const completedBootstrap = () => page.evaluate(({ url, bytes }) =>
+  // The browser's resource timing records full delivery of the opening's streamed body, the bootstrap line included.
+  const completedRestore = () => page.evaluate((url) =>
     performance.getEntriesByName(url, 'resource').filter((entry) =>
-      entry instanceof PerformanceResourceTiming && entry.responseEnd > 0 && entry.decodedBodySize === bytes).length,
-  { url: new URL(BOOTSTRAP, address).href, bytes: boot.bytes() });
+      entry instanceof PerformanceResourceTiming && entry.responseEnd > 0 && entry.decodedBodySize > 0).length,
+  restoreRequests[0]?.url() ?? '');
+  const bootstrapReads = () => restoreRequests.flatMap((request) => readsOfOpening(request)).filter((read) => read === '/me/bootstrap');
 
   try {
     // A new document restores the real sign-in cookie; no cached JS client or injected auth state.
     await page.goto(address, { waitUntil: 'domcontentloaded' });
-    await expect.poll(() => restore.status()).toBe(200);
-    expect(boot.status()).toBeNull();
+    await expect.poll(() => waiting(HOLD_RESTORE)).toBe(1);
+    expect(await waiting(HOLD_BOOTSTRAP)).toBe(0);
     expect(bootstrapRequests).toEqual([]); expect(metaRequests).toEqual([]);
     const language = page.getByRole('radiogroup', { name: 'Language', exact: true });
     const appearance = page.getByRole('radiogroup', { name: 'Theme', exact: true });
-    await expect(language).toBeVisible();
-    await expect(appearance).toBeVisible();
+    // A returning device draws the shell it kept, without its private names, while its cookie is restored (e01009e5d6,
+    // a8ae461aa3, 1fef1fefd1): the sign-in frame is not shown to it, and nothing protected is painted.
+    await expect(page.locator('[data-kept-shell]')).toBeVisible();
+    await expect(language).toHaveCount(0);
+    await expect(appearance).toHaveCount(0);
     await expect(main).toHaveCount(0);
     expect(bootstrapStatuses).toEqual([]);
     expect(restoreStatuses).toEqual([]);
-    checkpoints.push('AuthFrame visible; real cookie restoration held; no independent Meta or premature bootstrap');
+    checkpoints.push('Kept shell drawn; real cookie restoration held; no independent Meta or premature bootstrap');
 
-    restore.release();
+    await releaseRequests(HOLD_RESTORE);
     await expect.poll(() => restoreStatuses).toEqual([200]);
-    await expect.poll(() => boot.status()).toBe(200);
+    await expect.poll(() => waiting(HOLD_BOOTSTRAP)).toBe(1);
     // Restoration establishes the reader. Its admitted aggregate still owns all
     // metadata/authority; protected content cannot paint while that reply is held.
     await expect(language).toHaveCount(0);
     await expect(appearance).toHaveCount(0);
     await expect(composer).toHaveCount(0);
     expect(bootstrapStatuses).toEqual([]);
-    expect(bootstrapRequests).toHaveLength(1); expect(metaRequests).toEqual([]);
-    expect(failedBootstrap).toEqual([]);
+    expect(bootstrapReads()).toHaveLength(1); expect(bootstrapRequests).toEqual([]); expect(metaRequests).toEqual([]);
+    expect(failedRestore).toEqual([]);
     checkpoints.push('AuthFrame removed; one current bootstrap held; no protected thread body');
 
-    boot.release();
+    await releaseRequests(HOLD_BOOTSTRAP);
     await expect(composer).toBeVisible();
     await expect(composer).toHaveValue(draft);
     await expect(page).toHaveURL(address);
-    await expect.poll(completedBootstrap).toBe(1);
-    expect(bootstrapStatuses).toEqual([200]);
+    await expect.poll(completedRestore).toBe(1);
+    expect(bootstrapStatuses).toEqual([]);
     expect(metaRequests).toEqual([]);
-    expect(bootstrapRequests.map((request) => entry(request))).toEqual([{ method: 'GET', path: BOOTSTRAP, query: '' }]);
-    // Only booleans reach this assertion; the credential and body are never logged.
-    expect(await Promise.all(bootstrapRequests.map(async (request) => Boolean(await request.headerValue('authorization'))))).toEqual([true]);
-    expect(restoreRequests.map((request) => entry(request))).toEqual([{ method: 'POST', path: RESTORE, query: '' }]);
+    expect(bootstrapRequests).toEqual([]);
+    expect(bootstrapReads()).toHaveLength(1);
+    expect(restoreRequests.map((request) => ({ ...entry(request), reads: readsOfOpening(request).map((read) => read.split('?')[0]) }))).toEqual([
+      { method: 'POST', path: RESTORE, query: expect.stringMatching(/^\?read=/), reads: expect.arrayContaining(['/me/bootstrap', `/threads/${ACME.mainThread}/opening`]) }]);
     checkpoints.push('Addressed thread and saved draft ready; one authenticated bootstrap supplied current Meta and authority');
 
     const active = page.getByRole('tablist', { name: 'Main area', exact: true }).getByRole('tab', { selected: true });
@@ -147,9 +136,10 @@ for (const theme of ['light', 'dark'] as const) test(`cold thread admission hold
     await page.screenshot({ path: screenshot, fullPage: true, animations: 'disabled' });
     await info.attach(`meta-admission-settled-${theme}`, { path: screenshot, contentType: 'image/png' });
     expect(metaRequests.length).toBe(0);
-    expect(bootstrapRequests.length).toBe(1);
-    expect(await completedBootstrap()).toBe(1);
-    expect(failedBootstrap.length).toBe(0);
+    expect(bootstrapRequests.length).toBe(0);
+    expect(bootstrapReads()).toHaveLength(1);
+    expect(await completedRestore()).toBe(1);
+    expect(failedRestore.length).toBe(0);
     expect(restoreRequests.length).toBe(1);
     expect(documents).toBe(1);
     expect(pageErrors).toBe(0);
@@ -157,7 +147,7 @@ for (const theme of ['light', 'dark'] as const) test(`cold thread admission hold
     await expect(composer).toHaveValue(draft);
     checkpoints.push('Help navigation, retained-tab return and browser focus stayed quiet; URL and draft retained');
   } finally {
-    boot.release(); restore.release();
+    await releaseRequests();
     await page.unrouteAll({ behavior: 'wait' });
     await info.attach('meta-admission-paths.json', { contentType: 'application/json', body: JSON.stringify({ checkpoints, paths }, null, 2) });
   }

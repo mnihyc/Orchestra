@@ -24,6 +24,8 @@ import { treeNode } from '../doubles/tree-node';
 import { World } from '../doubles/world';
 import { show } from './support';
 const calls = vi.hoisted(() => ({ preview: vi.fn<typeof Moves.previewDocumentMoveDeletion>(), execute: vi.fn<typeof Moves.executeDocumentMove>(), same: vi.fn<() => boolean>(), navigate: vi.fn<(options: { href: string }) => Promise<void>>(), cross: true }));
+// What lies below the root is read by its own watch; here the held tree stands for what that watch brought.
+vi.mock('@/realtime/live', async (original) => ({ ...await original<object>(), useTreeBelow: () => ({ loaded: true, complete: true, error: null }), useTreeFind: () => ({ loaded: true, complete: true, error: null }) }));
 vi.mock('@/api/documentMove', async (original) => ({ ...await original<typeof Moves>(), previewDocumentMoveDeletion: calls.preview, executeDocumentMove: calls.execute }));
 vi.mock('@/api/resourceLibrary', async (original) => ({ ...await original<typeof Library>(), sameLibraryReader: () => calls.same() }));
 vi.mock('@tanstack/react-router', async (original) => ({ ...await original<typeof Router>(), useNavigate: () => calls.navigate }));

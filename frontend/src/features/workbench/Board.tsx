@@ -276,7 +276,7 @@ function ViewBody({ tab, area }: { tab: Tab; area: AreaId }) {
   const contentBody = <ViewInstanceProvider value={instance}><ViewShapeContext.Provider value={shape}><ViewCompactContext.Provider value={compact}>
     {target?.workspace !== undefined ? <WorkspaceContext source={target.workspace} location={content ? location : null} />
       : fixed && target !== null ? <InspectorContext target={target} continuation={panelContinuation(tab)} /> : null}
-    {definition !== undefined && <InstanceName id={tab.id} content={content} fixed={fixed} target={target} location={content ? location : null} title={t(definition.title)} />}
+    {definition !== undefined && tab.view !== 'changes' && <InstanceName id={tab.id} content={content} fixed={fixed} target={target} location={content ? location : null} title={t(definition.title)} />}
     <Suspense fallback={<SkeletonRows rows={5} />}>
       {Body === undefined ? <EmptyState compact icon={<SquareDashedMousePointer aria-hidden />} title={t('workbench.view.unknown')} /> : <RegisteredViewBody body={Body} tab={tab} area={area} />}
     </Suspense>

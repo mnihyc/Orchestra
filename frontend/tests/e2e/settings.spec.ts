@@ -27,7 +27,7 @@ async function chooseKeyRule(page: Page, form: Locator, target: 'project' | 'acc
   await page.getByRole('option', { name: target === 'project' ? 'Project' : 'Account', exact: true }).click();
   if (target === 'account') await rule.getByRole('button', { name: 'Use this account', exact: true }).click();
   else {
-    await rule.getByText('Use an exact ID without reading its name', { exact: true }).click();
+    await rule.getByText('Use an exact ID', { exact: true }).click();
     await rule.getByLabel('Target ID', { exact: true }).fill(ACME.web);
   }
   await rule.getByRole('combobox', { name: 'Reach', exact: true }).click();
@@ -203,7 +203,8 @@ test.describe('a person’s own settings', () => {
     await expect(row).toContainText('Targets listed in scope review');
     await row.getByRole('button', { name: 'Review scope', exact: true }).click();
     const review = page.getByRole('dialog', { name: 'Scope of ci', exact: true });
-    await expect(review).toContainText(ACME.web);
+    // The target is named by its current name (its identifier is one press away, on its copy button).
+    await expect(review).toContainText('Project · Web');
     await expect(review).toContainText('NodeGet.read');
     await expect(review).toContainText('ThreadCreate');
     await review.getByRole('button', { name: 'Close', exact: true }).last().click();
@@ -422,7 +423,7 @@ test.describe('an org’s settings', () => {
     await expectAccessibleSettled(page);
 
     // Deleting a department asks two things first, after saying what it does.
-    await expect(page.getByText('Moves this org with everything in it to the Trash, where it can be restored until it is purged.')).toBeVisible();
+    await expect(page.getByText('Moves this organization with everything in it to the Trash, where it can be restored until it is purged.')).toBeVisible();
     await page.getByRole('button', { name: 'Delete', exact: true }).click();
     const dialog = page.getByRole('alertdialog', { name: 'Delete the department Research & Development, in Acme?' });
     await expect(dialog.getByText(/Whoever manages Acme can bring it back from the Trash until .+; then it is gone for good\./)).toBeVisible();
@@ -446,6 +447,8 @@ test.describe('an org’s settings', () => {
     // The policies are read as they are, switched off, with the same sentence.
     await page.goto(settingsOf('acme', 'defaults'));
     const row = page.locator('[data-setting="terminal.max_per_person"]');
+    // The page draws the controls of the rows near the screen: this row is brought into view first.
+    await row.scrollIntoViewIfNeeded();
     await expect(row).toHaveAttribute('data-setting-readonly', 'true');
     await expect(row).toContainText('4');
     await expect(row.locator('input, textarea, [role="spinbutton"], [role="combobox"], [role="switch"]')).toHaveCount(0);
@@ -483,7 +486,7 @@ test.describe('an org’s settings', () => {
     await page.getByRole('button', { name: 'Actions for Linus Pauling' }).click();
     await page.getByRole('menuitem', { name: 'Suspend…' }).click();
     const dialog = page.getByRole('dialog', { name: 'Suspend Linus Pauling in Acme' });
-    await expect(dialog.getByText('Linus Pauling is held out of Acme and everything in it until this is lifted. What Linus Pauling owns stays theirs.')).toBeVisible();
+    await expect(dialog.getByText('Linus Pauling is suspended in Acme and everything in it until this is lifted. What Linus Pauling owns stays theirs.')).toBeVisible();
     await dialog.getByLabel('Reason').fill('Away on leave');
     await dialog.getByRole('button', { name: 'Suspend Linus Pauling' }).click();
     const row = page.getByRole('row', { name: /Linus Pauling/ });
@@ -534,6 +537,7 @@ test.describe('an org’s settings', () => {
     await page.setViewportSize({ width: 1920, height: 1000 });
     await open(page, settingsOf('acme', 'defaults'));
     const forms = page.locator('[data-setting="invitations.forms"]');
+    await forms.scrollIntoViewIfNeeded();
     await forms.getByRole('button', { name: /^Edit / }).click();
     // A joining editor starts with this org's empty own contribution, apart from the inherited choices.
     await expect(forms.getByRole('checkbox', { name: 'Email', exact: true })).not.toBeChecked();
@@ -567,6 +571,7 @@ test.describe('an org’s settings', () => {
   test('a setting is set here, shown as coming from here, removed, and falls back to what is above', async ({ page }) => {
     await open(page, settingsOf('acme.research', 'defaults'));
     const row = page.locator('[data-setting="env.idle_stop_minutes"]');
+    await row.scrollIntoViewIfNeeded();
     // Edit the value directly; the short link identifies its actual source.
     await expect(row.getByRole('link', { name: 'Inherited from Acme' })).toHaveAttribute('href', /setting=env.idle_stop_minutes/);
     await expect(row.getByRole('spinbutton')).toHaveValue('720');
@@ -602,6 +607,7 @@ test.describe('an org’s settings', () => {
   test('a key locked above is shown as locked, with where, and cannot be changed below', async ({ page }) => {
     await open(page, settingsOf('acme.research', 'defaults'));
     const row = page.locator('[data-setting="sandbox.mode"]');
+    await row.scrollIntoViewIfNeeded();
     await expect(row.getByRole('link', { name: 'Locked at Acme' })).toHaveAttribute('href', /setting=sandbox.mode/);
     await expect(row.getByRole('switch')).toHaveCount(0);
     await expect(row.getByRole('combobox')).toHaveCount(0);
@@ -611,6 +617,7 @@ test.describe('an org’s settings', () => {
     // Where it is locked it is set, and the lock can be lifted by whoever makes the rules there.
     await page.goto(settingsOf('acme', 'defaults'));
     const here = page.locator('[data-setting="sandbox.mode"]');
+    await here.scrollIntoViewIfNeeded();
     // The server names the lock of this very row as the one that decides the key; at the place that holds it, it is not a lock from above.
     await expect(here.getByRole('link', { name: 'Locked at Acme' })).toHaveCount(0);
     await expect(here.getByRole('img', { name: 'Locked here: places below cannot change it' })).toBeVisible();
@@ -623,6 +630,7 @@ test.describe('an org’s settings', () => {
     await expect(page.getByRole('menuitemcheckbox', { name: 'Lock for places below' })).not.toBeChecked();
     await page.keyboard.press('Escape');
     await page.goto(settingsOf('acme.research', 'defaults'));
+    await page.locator('[data-setting="sandbox.mode"]').scrollIntoViewIfNeeded();
     await expect(page.locator('[data-setting="sandbox.mode"]').getByRole('combobox')).toBeEnabled();
   });
 
@@ -802,6 +810,7 @@ test.describe('an org’s settings', () => {
     await expect(page.getByText('Delete Web')).toBeVisible();
     await settingsSection(page, 'Web', 'Defaults');
     await expect(page).toHaveURL(/section=defaults/);
+    await page.locator('[data-setting="env.idle_stop_minutes"]').scrollIntoViewIfNeeded();
     await expect(page.locator('[data-setting="env.idle_stop_minutes"]').getByRole('link', { name: 'Inherited from Acme' })).toBeVisible();
     await expectAccessibleSettled(page);
 
@@ -914,7 +923,9 @@ test.describe('channels and destinations', () => {
     const dialog = page.getByRole('dialog', { name: 'Edit Ops room' });
     await expect(dialog.getByLabel('Address', { exact: true })).toHaveValue('https://hooks.example/ops');
     await expect(dialog.getByText('A value is set. Leave this empty to keep it.')).toBeVisible();
-    await expect(dialog.getByLabel(/^Secret/)).toHaveValue('');
+    // A saved secret is drawn as dots that say it is set, never as its value; the edit leaves it as it is.
+    await expect(dialog.getByLabel(/^Secret/)).toHaveValue(/^•+$/);
+    await expect(dialog.getByLabel(/^Secret/)).not.toBeEditable();
     await dialog.getByLabel('Name', { exact: true }).fill('Ops room (main)');
     await dialog.getByRole('button', { name: 'Save' }).click();
     await expect(list.getByText('Ops room (main)')).toBeVisible();
