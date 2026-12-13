@@ -611,15 +611,14 @@ async fn a_connector_killed_in_the_middle_of_a_turn_says_on_its_return_what_beca
         .into_iter()
         .find(|event| event.kind == "session.opened")
         .unwrap();
+    // A lost turn names only its turn; the physical session that admitted it is the event's producer.
+    let original = opened.body["opening_id"]
+        .as_str()
+        .and_then(|text| text.parse::<Id>().ok());
+    assert!(original.is_some());
     assert_eq!(
-        lost.body["opening_id"], opened.body["opening_id"],
+        lost.native_opening_id, original,
         "the restarted connector reports the original physical session, never a current-map replacement"
-    );
-    assert!(
-        lost.body["opening_id"]
-            .as_str()
-            .and_then(|text| text.parse::<Id>().ok())
-            .is_some()
     );
     assert_eq!(
         lost.body["turn_id"],

@@ -65,6 +65,10 @@ toml.workspace = true
 url.workspace = true
 webpki-roots.workspace = true
 
+# The static Linux build's allocator (musl's own is slow under many threads and large heaps).
+[target.'cfg(target_env = "musl")'.dependencies]
+mimalloc.workspace = true
+
 [dev-dependencies]
 async-trait.workspace = true
 orch-blob-contract.workspace = true

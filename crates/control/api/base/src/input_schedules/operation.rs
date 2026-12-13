@@ -198,7 +198,11 @@ async fn bind_files(
         birth.prepare_source,
         worktree,
         source.repository_url.is_some(),
-        environment.status == "running",
+        orch_engine::jobs::source::directory_there(
+            &environment.status,
+            &environment.placement,
+            &new.directory,
+        ),
     );
     orch_engine::operation_scope::creator_files::bind(
         conn,

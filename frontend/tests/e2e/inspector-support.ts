@@ -5,7 +5,7 @@ import { RUNS_ON } from '../doubles/fixtures.ts';
 import { ACME, emit, PEOPLE, scenario, signIn } from './support.ts';
 import { showWorkbenchView } from './workbench-support.ts';
 
-const DOUBLE = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '41871'}`;
+const DOUBLE = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '31871'}`;
 
 /** The environment the main thread of the team works in. */
 export const MAIN_ENVIRONMENT = RUNS_ON.workspace;

@@ -117,8 +117,8 @@ test('the shown page offers Close and no Show, and layout toggles have short nam
   await page.setViewportSize({ width: 1440, height: 900 }); await signIn(page); await page.goto(`/thread/${ACME.mainThread}`);
   const title = page.locator('[data-screen-titlebar]');
   for (const name of ['Left bar', 'Bottom panel', 'Right bar']) await expect(title.getByRole('button', { name, exact: true })).toBeVisible();
-  // A thread's tab is named with the topic it is in.
-  await page.getByRole('tab', { name: /\bMain thread · Fix login$/ }).click({ button: 'right' });
+  // A thread's tab is named by its state and its name; the topic it is in joins the name only to tell two tabs of one name apart.
+  await page.getByRole('tab', { name: /\bMain thread$/ }).click({ button: 'right' });
   const menu = page.getByRole('menu');
   await expect(menu.getByRole('menuitem', { name: 'Show', exact: true })).toHaveCount(0);
   await expect(menu.getByRole('menuitem', { name: 'Close', exact: true })).toBeEnabled();

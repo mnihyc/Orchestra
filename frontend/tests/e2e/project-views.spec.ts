@@ -3,7 +3,7 @@ import { expect, test, type Page } from '@playwright/test';
 
 import { ACME, PEOPLE, scenario, signIn, mainArea } from './support.ts';
 
-const DOUBLE = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '41871'}`;
+const DOUBLE = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '31871'}`;
 const shipped = { view: 'list', status: 'open', tag_ids: [], attention: null, sort: 'activity', q: '', show_archived: false, with_folders: false };
 async function view(project: string, value: Record<string, unknown>) {
   const response = await fetch(`${DOUBLE}/__double/day100/view`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ project, view: { ...shipped, ...value } }) });

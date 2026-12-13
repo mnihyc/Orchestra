@@ -109,7 +109,7 @@ it('waits for the pasted delivery hint before sending and uses the selected cont
   await waitFor(() => expect(screen.getByRole('button', { name: i18n.t('composer.send') })).toBeEnabled());
   expect(screen.getByText(/^Sent as a file/)).toBeVisible();
   fireEvent.keyDown(box, { key: 'Enter' });
-  expect(server.submit).toHaveBeenCalledExactlyOnceWith(defaultThreadRead(native.id), [part], 'queue', undefined, undefined, false);
+  expect(server.submit).toHaveBeenCalledExactlyOnceWith(defaultThreadRead(native.id), [part], 'queue', undefined, undefined, false, true);
 });
 
 it('recomputes paste delivery from the selected model’s reported estimate', async () => {
@@ -149,7 +149,7 @@ for (const locale of ['en', 'zh-CN'] as const) it.each([true, false])('sends the
   await userEvent.click(screen.getByRole('radio', { name: i18n.t(inline ? 'uploads.asFile' : 'uploads.inMessage') }));
   expect(screen.queryByText(i18n.t('uploads.pasteSuggested'), { exact: true })).not.toBeInTheDocument();
   fireEvent.keyDown(screen.getByRole('textbox', { name: i18n.t('composer.label') }), { key: 'Enter' });
-  expect(server.submit).toHaveBeenCalledExactlyOnceWith(defaultThreadRead(native.id), [{ ...part, delivery: inline ? 'file' : 'inline' }], 'queue', undefined, undefined, false);
+  expect(server.submit).toHaveBeenCalledExactlyOnceWith(defaultThreadRead(native.id), [{ ...part, delivery: inline ? 'file' : 'inline' }], 'queue', undefined, undefined, false, true);
 });
 
 for (const language of ['en', 'zh-CN'] as const) for (const delivery of ['inline', 'file'] as const) it(`keeps an explicit ${delivery} choice without model estimates or a completed context read in ${language}`, async () => {
@@ -169,7 +169,7 @@ for (const language of ['en', 'zh-CN'] as const) for (const delivery of ['inline
   else expect(screen.queryByText(destination, { exact: true })).not.toBeInTheDocument();
   await waitFor(() => expect(screen.getByRole('button', { name: i18n.t('composer.send') })).toBeEnabled());
   fireEvent.keyDown(screen.getByRole('textbox', { name: i18n.t('composer.label') }), { key: 'Enter' });
-  expect(server.submit).toHaveBeenCalledExactlyOnceWith(defaultThreadRead(native.id), [part], 'queue', undefined, undefined, false);
+  expect(server.submit).toHaveBeenCalledExactlyOnceWith(defaultThreadRead(native.id), [part], 'queue', undefined, undefined, false, true);
 });
 
 it('can drop an edited paste after permission is lost without leaving sending blocked on return', async () => {
@@ -199,7 +199,7 @@ it('can drop an edited paste after permission is lost without leaving sending bl
     await act(async () => { stopped(); await cleanup; });
     expect(screen.getByRole('button', { name: i18n.t('composer.send') })).toBeEnabled();
     fireEvent.keyDown(box, { key: 'Enter' });
-    expect(server.submit).toHaveBeenCalledExactlyOnceWith(defaultThreadRead(native.id), [{ type: 'text', text: 'A new message' }], 'queue', undefined, undefined, false);
+    expect(server.submit).toHaveBeenCalledExactlyOnceWith(defaultThreadRead(native.id), [{ type: 'text', text: 'A new message' }], 'queue', undefined, undefined, false, true);
   } finally { stopped(); }
 });
 
@@ -220,7 +220,7 @@ describe.each([['en', 'light'], ['en', 'dark'], ['zh-CN', 'light'], ['zh-CN', 'd
     view.rerender(<Composer thread={native} />);
     expect(screen.queryByText(i18n.t('composer.reason.offline'), { exact: true })).not.toBeInTheDocument();
     fireEvent.keyDown(box, { key: 'Enter' });
-    expect(server.submit).toHaveBeenCalledExactlyOnceWith(defaultThreadRead(native.id), [{ type: 'text', text: 'Keep this until the connection returns' }], 'queue', undefined, undefined, false);
+    expect(server.submit).toHaveBeenCalledExactlyOnceWith(defaultThreadRead(native.id), [{ type: 'text', text: 'Keep this until the connection returns' }], 'queue', undefined, undefined, false, true);
   });
   it('queues with Enter, steers with Ctrl+Enter and interrupts only with the explicit modified key', async () => {
     show(<Composer thread={native} />);
@@ -233,12 +233,12 @@ describe.each([['en', 'light'], ['en', 'dark'], ['zh-CN', 'light'], ['zh-CN', 'd
     fireEvent.keyDown(box, { key: 'Enter', altKey: true }); fireEvent.keyDown(box, { key: 'Enter', shiftKey: true });
     expect(server.submit).not.toHaveBeenCalled();
     await user.keyboard('{Enter}');
-    expect(server.submit).toHaveBeenCalledExactlyOnceWith(defaultThreadRead(native.id), [{ type: 'text', text: 'Check the redirect' }], 'queue', undefined, undefined, false);
+    expect(server.submit).toHaveBeenCalledExactlyOnceWith(defaultThreadRead(native.id), [{ type: 'text', text: 'Check the redirect' }], 'queue', undefined, undefined, false, true);
     expect(box).toHaveValue('');
     await user.click(box); fireEvent.change(box, { target: { value: 'Keep the return URL' } }); await user.keyboard('{Control>}{Enter}{/Control}');
-    expect(server.submit).toHaveBeenNthCalledWith(2, defaultThreadRead(native.id), [{ type: 'text', text: 'Keep the return URL' }], 'steer', undefined, undefined, false);
+    expect(server.submit).toHaveBeenNthCalledWith(2, defaultThreadRead(native.id), [{ type: 'text', text: 'Keep the return URL' }], 'steer', undefined, undefined, false, true);
     await user.click(box); fireEvent.change(box, { target: { value: 'Stop and check auth' } }); await user.keyboard('{Control>}{Shift>}{Enter}{/Shift}{/Control}');
-    expect(server.submit).toHaveBeenNthCalledWith(3, defaultThreadRead(native.id), [{ type: 'text', text: 'Stop and check auth' }], 'interrupt', undefined, undefined, false);
+    expect(server.submit).toHaveBeenNthCalledWith(3, defaultThreadRead(native.id), [{ type: 'text', text: 'Stop and check auth' }], 'interrupt', undefined, undefined, false, true);
     expect(server.submit).toHaveBeenCalledTimes(3);
   });
   it('does not promise unsupported steering and removes the running hint when idle or offline', async () => {
@@ -275,7 +275,7 @@ it('explains an unsupported Plan without enabling it, and sends an explicit supp
   expect(plan).toHaveAttribute('aria-pressed', 'true');
   const box = screen.getByRole('textbox', { name: i18n.t('composer.label') });
   await userEvent.type(box, 'Plan the redirect fix{Enter}');
-  expect(server.submit).toHaveBeenCalledExactlyOnceWith(defaultThreadRead(native.id), [{ type: 'text', text: 'Plan the redirect fix' }], 'queue', undefined, undefined, true);
+  expect(server.submit).toHaveBeenCalledExactlyOnceWith(defaultThreadRead(native.id), [{ type: 'text', text: 'Plan the redirect fix' }], 'queue', undefined, undefined, true, true);
   // It stays on until the person turns it off, as the programs' own plan modes do.
   expect(plan).toHaveAttribute('aria-pressed', 'true');
 });
@@ -295,7 +295,7 @@ it.each(['en', 'zh-CN'] as const)('forgets a learned steering refusal when the n
   expect(screen.queryByText(i18n.t('composer.runningQueueHint'), { exact: true })).not.toBeInTheDocument();
   const box = screen.getByRole('textbox', { name: i18n.t('composer.label') });
   fireEvent.change(box, { target: { value: 'Steer this new turn' } }); fireEvent.keyDown(box, { key: 'Enter', ctrlKey: true });
-  expect(server.submit).toHaveBeenCalledExactlyOnceWith(defaultThreadRead(native.id), [{ type: 'text', text: 'Steer this new turn' }], 'steer', undefined, undefined, false);
+  expect(server.submit).toHaveBeenCalledExactlyOnceWith(defaultThreadRead(native.id), [{ type: 'text', text: 'Steer this new turn' }], 'steer', undefined, undefined, false, true);
 });
 
 it('sends the original image through file delivery when the build has no native image prompts', async () => {
@@ -315,7 +315,7 @@ it('sends the original image through file delivery when the build has no native 
   expect(screen.getByText(i18n.t('fileMedia.imageByPath'))).toBeVisible();
   expect(screen.queryByRole('button', { name: i18n.t('uploads.changeModel') })).not.toBeInTheDocument();
   fireEvent.keyDown(screen.getByRole('textbox', { name: i18n.t('composer.label') }), { key: 'Enter' });
-  expect(server.submit).toHaveBeenCalledExactlyOnceWith(defaultThreadRead(native.id), [image], 'queue', undefined, undefined, false);
+  expect(server.submit).toHaveBeenCalledExactlyOnceWith(defaultThreadRead(native.id), [image], 'queue', undefined, undefined, false, true);
 });
 
 for (const language of ['en', 'zh-CN'] as const) it(`uses the reported program name for a disabled image (${language})`, async () => {
@@ -357,7 +357,7 @@ for (const language of ['en', 'zh-CN'] as const) for (const mode of [
   fireEvent.keyDown(screen.getByRole('textbox', { name: i18n.t('composer.label') }), {
     key: 'Enter', ctrlKey: mode.delivery !== 'queue', shiftKey: mode.delivery === 'interrupt',
   });
-  expect(server.submit).toHaveBeenCalledExactlyOnceWith(defaultThreadRead(native.id), [image], mode.delivery, undefined, undefined, false);
+  expect(server.submit).toHaveBeenCalledExactlyOnceWith(defaultThreadRead(native.id), [image], mode.delivery, undefined, undefined, false, true);
 });
 
 function cachedVendorLimit(): LimitReached {
@@ -376,7 +376,7 @@ for (const stalePass of [false, true, 'null_caps'] as const) it(`sends once with
   await user.type(box, 'Use available paid credits');
   await waitFor(() => expect(screen.getByRole('button', { name: i18n.t('composer.send') })).toBeEnabled());
   fireEvent.keyDown(box, { key: 'Enter' });
-  expect(server.submit).toHaveBeenCalledExactlyOnceWith(defaultThreadRead(native.id), [{ type: 'text', text: 'Use available paid credits' }], 'queue', undefined, undefined, false);
+  expect(server.submit).toHaveBeenCalledExactlyOnceWith(defaultThreadRead(native.id), [{ type: 'text', text: 'Use available paid credits' }], 'queue', undefined, undefined, false, true);
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   fireEvent.keyDown(box, { key: 'Enter' });
   expect(server.submit).toHaveBeenCalledTimes(1);
@@ -399,10 +399,10 @@ it('still prompts for a configured provider cap alongside cached vendor quota', 
   const dialog = await screen.findByRole('dialog', { name: i18n.t('ui.limit.title') });
   expect(dialog).not.toHaveTextContent('weekly');
   await user.click(screen.getByRole('button', { name: i18n.t('ui.limit.proceed') }));
-  expect(server.submit).toHaveBeenCalledExactlyOnceWith(defaultThreadRead(native.id), [{ type: 'text', text: 'Explicit cap approval' }], 'queue', { caps: [cap.cap.id] }, undefined, false);
+  expect(server.submit).toHaveBeenCalledExactlyOnceWith(defaultThreadRead(native.id), [{ type: 'text', text: 'Explicit cap approval' }], 'queue', { caps: [cap.cap.id] }, undefined, false, true);
 });
 
-it('marks the first-message Plan default and retires the mark after an explicit choice', async () => {
+it('turns Plan on from the first-message default and off after an explicit choice, without a note', async () => {
   if (native.binding === null) throw new Error('The fixture needs its reported program');
   native = { ...native, state: 'idle', current_turn_id: null, usage: null, binding: { ...native.binding, plan_mode: true } };
   threadWriter.reset(native.id, { thread: native, turns: [] }, false);
@@ -411,17 +411,15 @@ it('marks the first-message Plan default and retires the mark after an explicit 
     show(<Composer thread={native} />);
     const plan = () => screen.getByRole('button', { name: i18n.t('composer.plan.label') });
     await waitFor(() => expect(plan()).toHaveAttribute('aria-pressed', 'true'));
-    expect(within(plan()).getByText(i18n.t('composer.plan.placeDefault'))).toBeVisible();
     await userEvent.click(plan());
     expect(plan()).toHaveAttribute('aria-pressed', 'false');
-    expect(within(plan()).queryByText(i18n.t('composer.plan.placeDefault'))).toBeNull();
     await userEvent.type(screen.getByRole('textbox', { name: i18n.t('composer.label') }), 'Work directly{Enter}');
-    expect(server.submit).toHaveBeenCalledExactlyOnceWith(defaultThreadRead(native.id), [{ type: 'text', text: 'Work directly' }], 'queue', undefined, undefined, false);
+    expect(server.submit).toHaveBeenCalledExactlyOnceWith(defaultThreadRead(native.id), [{ type: 'text', text: 'Work directly' }], 'queue', undefined, undefined, false, true);
   } finally { settings.pop(); }
 });
 
 
-it('marks the first-message Plan default from compact composer facts without a settings read', async () => {
+it('takes the first-message Plan default from compact composer facts without a settings read', async () => {
   if (native.binding === null) throw new Error('The fixture needs its reported program');
   native = { ...native, state: 'idle', current_turn_id: null, usage: null, binding: { ...native.binding, plan_mode: true } };
   threadWriter.reset(native.id, { thread: native, turns: [] }, false);
@@ -430,14 +428,12 @@ it('marks the first-message Plan default from compact composer facts without a s
   show(<Composer thread={native} />);
   const plan = () => screen.getByRole('button', { name: i18n.t('composer.plan.label') });
   await waitFor(() => expect(plan()).toHaveAttribute('aria-pressed', 'true'));
-  expect(within(plan()).getByText(i18n.t('composer.plan.placeDefault'))).toBeVisible();
   expect(server.settingsRead).not.toHaveBeenCalled();
   await userEvent.click(plan());
   expect(plan()).toHaveAttribute('aria-pressed', 'false');
-  expect(within(plan()).queryByText(i18n.t('composer.plan.placeDefault'))).toBeNull();
 });
 
-it('waits for the first-message setting before marking its Plan default', async () => {
+it('waits for the first-message setting before turning Plan on from its default', async () => {
   if (native.binding === null) throw new Error('The fixture needs its reported program');
   native = { ...native, state: 'idle', current_turn_id: null, usage: null, binding: { ...native.binding, plan_mode: true } };
   threadWriter.reset(native.id, { thread: native, turns: [] }, false);
@@ -448,7 +444,6 @@ it('waits for the first-message setting before marking its Plan default', async 
   const plan = () => screen.getByRole('button', { name: i18n.t('composer.plan.label') });
   await waitFor(() => expect(server.settingsRead).toHaveBeenCalledOnce());
   expect(plan()).toHaveAttribute('aria-pressed', 'false');
-  expect(within(plan()).queryByText(i18n.t('composer.plan.placeDefault'))).toBeNull();
   const resolve = finish;
   if (resolve === undefined) throw new Error('The pending setting read is required');
   await act(async () => {
@@ -456,7 +451,6 @@ it('waits for the first-message setting before marking its Plan default', async 
     await pending;
   });
   await waitFor(() => expect(plan()).toHaveAttribute('aria-pressed', 'true'));
-  expect(within(plan()).getByText(i18n.t('composer.plan.placeDefault'))).toBeVisible();
 });
 
 

@@ -105,7 +105,7 @@ export class EverythingWorld implements Part {
         href: webHref({ kind: 'chat', id: chat.id, nodeId: chat.node?.id, orgId: org, path }) }));
     }
     const extra = this.world.requestFeeds.inventory(person);
-    const resources: readonly [EverythingKind, string][] = [['environment', '/environments'], ['provider', '/providers'], ['agent', '/agents'], ['machine', '/machines'], ['host', '/hosts'], ['mount', '/mounts'], ['mcp_server', '/mcp-servers'], ['template', '/templates'], ['skill', '/skills']];
+    const resources: readonly [EverythingKind, string][] = [['environment', '/environments'], ['provider', '/providers'], ['agent', '/agents'], ['machine', '/machines'], ['host', '/hosts'], ['mount', '/mounts'], ['mcp_server', '/mcp-servers'], ['template', '/templates'], ['skill', '/skills'], ['pool', '/pools']];
     for (const [kind, route] of resources) {
       const listed = this.resourcePages(person, route);
       const entries: unknown[] = [...listed, ...extra.filter((row) => row.kind === kind).map((row) => row.value)];
@@ -201,7 +201,9 @@ export class EverythingWorld implements Part {
       (state === null || row.state === state) &&
       (harness === null || row.resource?.kind === 'agent' && row.resource.value.harness_kind === harness) &&
       (subkind === null || row.resource?.kind === 'template' && row.resource.value.kind === subkind
-        || row.resource?.kind === 'environment' && (row.resource.value.template === null ? 'machine' : 'template') === subkind) &&
+        || row.resource?.kind === 'environment' && (row.resource.value.template === null ? 'machine' : 'template') === subkind
+        // `system` names a built-in agent: one that no org or person is the home of (Management → Agent profiles).
+        || row.resource?.kind === 'agent' && subkind === 'system' && row.resource.value.home === null) &&
       (home === null || row.path.some((step) => step.id === home)) &&
       (eligibleProviders === null || row.kind !== 'provider' || eligibleProviders.has(row.id)) &&
       (adminAccess === null || (row.admin_access !== undefined && row.admin_access !== null) === (adminAccess === 'true')) &&
