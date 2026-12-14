@@ -108,6 +108,9 @@ pub struct Resolved {
     pub allowed_modes: Vec<ApprovalMode>,
     /// What the harness's own sandbox is asked to allow.
     pub sandbox_mode: SandboxMode,
+    /// Whether nobody chose that level: it is the built-in default (the registry's, or what the environment
+    /// supplies), not a row at the system, an org, a project, a topic or the thread.
+    pub sandbox_built_in: bool,
     /// The models a scope allows; none while no scope limits them.
     pub models_allowed: Option<Vec<String>>,
     /// How the author of a message is shown.
@@ -197,42 +200,48 @@ fn word<T: DeserializeOwned>(snapshot: &Snapshot, key: &str) -> Result<Option<T>
         .transpose()
 }
 
+/// The keys a thread runs with: what [`load`] resolves for its turns and their admission.
+const RUNS_WITH: [&str; 30] = [
+    keys::AGENT_MODEL,
+    keys::AGENT_EFFORT,
+    keys::AGENT_PARAMS,
+    keys::AGENT_FEATURES,
+    keys::THREADS_BACKGROUND_WAKE,
+    keys::THREADS_OUTPUT_CAPTURE_BYTES,
+    keys::AGENTS_WEB_ACTION_WAIT_SECS,
+    keys::AGENTS_IMAGE_GENERATION,
+    keys::AGENTS_PROMPT_CACHE_TTL,
+    keys::AGENT_INSTRUCTIONS,
+    keys::AGENT_MEMORY,
+    keys::AGENTS_SUBAGENTS_AT_ONCE,
+    keys::AGENTS_SUBAGENT_DEPTH,
+    keys::AGENT_MESSAGES,
+    keys::APPROVAL_MODE,
+    keys::APPROVAL_ALLOWED_MODES,
+    keys::SANDBOX_MODE,
+    keys::MODELS_ALLOWED,
+    keys::COLLAB_ATTRIBUTION,
+    keys::THREAD_CWD,
+    keys::BINDING_PREFER,
+    keys::PROVIDERS_TRANSLATION,
+    keys::BINDING_ALLOWED,
+    keys::ORCH_TOOLS_CALLS_PER_MINUTE,
+    keys::ORCH_TOOLS_SEARCH_QUERY_CHARS,
+    keys::ORCH_TOOLS_SEARCH_RESULTS,
+    keys::ORCH_TOOLS_SEARCH_CONTEXT,
+    keys::BROADCAST_RATE_PER_HOUR,
+    keys::BROADCAST_THREAD_MESSAGES_PER_HOUR,
+    keys::BROADCAST_AGENT_OPTIONS,
+];
+
+/// Whether a thread's turns read `key`: a change of it at a place is a change of what the threads there run with.
+#[must_use]
+pub fn runs_with(key: &str) -> bool {
+    RUNS_WITH.contains(&key)
+}
+
 fn wanted() -> Result<Vec<&'static SettingDef>, EngineError> {
-    [
-        keys::AGENT_MODEL,
-        keys::AGENT_EFFORT,
-        keys::AGENT_PARAMS,
-        keys::AGENT_FEATURES,
-        keys::THREADS_BACKGROUND_WAKE,
-        keys::THREADS_OUTPUT_CAPTURE_BYTES,
-        keys::AGENTS_WEB_ACTION_WAIT_SECS,
-        keys::AGENTS_IMAGE_GENERATION,
-        keys::AGENTS_PROMPT_CACHE_TTL,
-        keys::AGENT_INSTRUCTIONS,
-        keys::AGENT_MEMORY,
-        keys::AGENTS_SUBAGENTS_AT_ONCE,
-        keys::AGENTS_SUBAGENT_DEPTH,
-        keys::AGENT_MESSAGES,
-        keys::APPROVAL_MODE,
-        keys::APPROVAL_ALLOWED_MODES,
-        keys::SANDBOX_MODE,
-        keys::MODELS_ALLOWED,
-        keys::COLLAB_ATTRIBUTION,
-        keys::THREAD_CWD,
-        keys::BINDING_PREFER,
-        keys::PROVIDERS_TRANSLATION,
-        keys::BINDING_ALLOWED,
-        keys::ORCH_TOOLS_CALLS_PER_MINUTE,
-        keys::ORCH_TOOLS_SEARCH_QUERY_CHARS,
-        keys::ORCH_TOOLS_SEARCH_RESULTS,
-        keys::ORCH_TOOLS_SEARCH_CONTEXT,
-        keys::BROADCAST_RATE_PER_HOUR,
-        keys::BROADCAST_THREAD_MESSAGES_PER_HOUR,
-        keys::BROADCAST_AGENT_OPTIONS,
-    ]
-    .into_iter()
-    .map(def)
-    .collect()
+    RUNS_WITH.into_iter().map(def).collect()
 }
 
 /// The settings a thread runs with.
@@ -314,6 +323,10 @@ fn from_snapshot(snapshot: &Snapshot) -> Result<Resolved, EngineError> {
                 ]
             }),
         sandbox_mode: word(snapshot, keys::SANDBOX_MODE)?.unwrap_or(SandboxMode::Workspace),
+        sandbox_built_in: matches!(
+            snapshot.resolve(def(keys::SANDBOX_MODE)?).source.scope,
+            SourceScope::Default | SourceScope::Environment
+        ),
         models_allowed: value(snapshot, keys::MODELS_ALLOWED)?,
         attribution,
         cwd: value(snapshot, keys::THREAD_CWD)?.unwrap_or_default(),

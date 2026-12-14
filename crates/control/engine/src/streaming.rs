@@ -183,7 +183,7 @@ impl Engine {
             }
             Err(error) if error.data_code().is_some() => {
                 let code = error.data_code().unwrap_or("22000").to_owned();
-                sqlx::query("ROLLBACK TO SAVEPOINT streamed_item")
+                orch_db::pool::rollback_query("ROLLBACK TO SAVEPOINT streamed_item")
                     .execute(&mut *unit.conn)
                     .await
                     .map_err(DbError::from)?;

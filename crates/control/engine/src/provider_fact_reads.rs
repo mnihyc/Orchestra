@@ -702,6 +702,7 @@ impl Engine {
 
     /// Reads providers at the active or idle cadence, and never queues a read for an away machine.
     pub async fn refresh_due_provider_facts(&self) -> Result<(), EngineError> {
+        self.follow_waiting_program_sign_ins().await?;
         let now = self.inner.clock.now();
         let due = {
             let mut conn = self.inner.db.acquire().await?;

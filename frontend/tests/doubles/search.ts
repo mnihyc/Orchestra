@@ -325,6 +325,9 @@ export class SearchWorld implements Part {
 
     let pool = this.allNames(person).filter((hit) => kindsParam === null || kinds.has(hit.kind))
       .map((hit) => ({ ...hit, last_activity: hit.last_activity ?? this.updatedOf(hit), recent: recent.has(key(hit)), starred: savedOrder.has(key(hit)) }));
+    // One name by its id, as the server answers it: the names that are that id (of the kinds asked for).
+    const exact = query.get('id');
+    if (exact !== null) return pool.filter((hit) => hit.id === exact).slice(offset, end);
     const onlyStarred = query.get('starred') === 'true';
     if (onlyStarred) pool = pool.filter((hit) => hit.starred);
     if (query.get('participating') === 'true') pool = pool.filter((hit) => hit.participating === true);

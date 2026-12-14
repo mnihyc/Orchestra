@@ -11,6 +11,8 @@ import { documentSummaryOptionsKey, resourceSummaryKey } from '@/api/summaries';
 import { outsideKey, routesKey } from '@/api/away';
 import { searchedPageChanges } from '@/api/collectionChanges';
 import { machineGatewayChoice } from '@/api/gateways';
+import { queryClient } from '@/api/query';
+import type { ThreadParameters } from '@/generated/api-types';
 
 const KINDS: Readonly<Record<string, string>> = {
   nodes: 'node', orgs: 'node', projects: 'node', topics: 'node', threads: 'thread',
@@ -58,10 +60,12 @@ export function answerChanges(act: Act, p: PathParam, dependencies: readonly Cha
   const outside = dependencies.filter((change) => 'outsideViews' in change);
   const missing = dependencies.filter((change) => 'missing' in change);
   const poolReads=dependencies.filter((change)=>'poolReads' in change);
+  // A place deleted or brought back is told to the trees and the thread views that hold it at once, whatever the answer.
+  const placeActs = dependencies.filter((change) => 'feed' in change && (change.feed === 'deleted' || change.feed === 'restored'));
   // These derived choices have no feed or row receipt; every mounted reader needs its own current answer.
   const bindings = dependencies.filter((change): change is Stale => 'key' in change && (change.key[0] === 'start-options' || change.key[0] === 'thread-binding-options'));
   const native = dependencies.filter((change) => !('key' in change && (change.key[0] === 'start-options' || change.key[0] === 'thread-binding-options'))
-    && !('relatedViews' in change) && !('outsideViews' in change) && !('missing' in change) && !('poolReads' in change));
+    && !('relatedViews' in change) && !('outsideViews' in change) && !('missing' in change) && !('poolReads' in change) && !placeActs.includes(change));
   const answered = nativeAnswerChanges(act, p, native);
   // An entry that says its membership repair is always needed (an org moved answers with the org, not with who is in the tree it
   // went to) keeps it with whatever the answer made of the row, as the related views and the exact views are kept.
@@ -71,7 +75,7 @@ export function answerChanges(act: Act, p: PathParam, dependencies: readonly Cha
   const destinationPages = answered.some((change) => 'collection' in change && change.collection.key[0] === 'destinations'
     || 'missing' in change && change.containingRow !== undefined && change.missing.some((part) => part.key[0] === 'destinations'));
   const pages = destinationPages ? { early: [], late: [] } : searchedPageChanges(act, p);
-  return [...poolReads, ...pages.early, ...answered, ...kept, ...related, ...outside, ...missing, ...(bindings.length === 0 ? [] : [{ missing: bindings, allObserved: true as const, cancelPending: true as const }]), ...pages.late];
+  return [...placeActs, ...poolReads, ...pages.early, ...answered, ...kept, ...related, ...outside, ...missing, ...(bindings.length === 0 ? [] : [{ missing: bindings, allObserved: true as const, cancelPending: true as const, ...(bindings.every((change) => change.later === true) ? { behind: true as const } : {}) }]), ...pages.late];
 }
 
 function nativeAnswerChanges(act: Act, p: PathParam, dependencies: readonly Change[]): Change[] {
@@ -251,15 +255,17 @@ function nativeAnswerChanges(act: Act, p: PathParam, dependencies: readonly Chan
   }
   if (parts[0] === 'hosts' && parts[1] !== undefined && parts[2] === 'runtimes' && parts[3] !== undefined) {
     const key = ['host-runtimes', parts[1]];
+    // The list of a host is read in searched pages under its key: each page shown is read again, not only a view at the bare key.
+    const hostRuntimeViews = { key: ['host-runtimes'], id: parts[1] };
     if (act.method === 'POST' && parts[4] === 'stop' && record(answer) && answer.id === parts[3]) {
       return [{ collection: { key, identity: 'id', id: parts[3], data: answer }, cancelPending: true }];
     }
     if (act.method === 'POST' && parts[4] === 'stop' && record(answer) && answer.projection === 'receipt'
       && answer.host_id === parts[1] && answer.runtime_id === parts[3]) {
-      return [{ missing: [{ key, exact: true }], cancelPending: true }];
+      return [{ missing: [hostRuntimeViews], cancelPending: true, allObserved: true }];
     }
     // Removal may be scheduled. Its acknowledgement cannot say which rows remain on the host.
-    if (act.method === 'DELETE' && parts.length === 4) return [{ missing: [{ key, exact: true }], cancelPending: true }];
+    if (act.method === 'DELETE' && parts.length === 4) return [{ missing: [hostRuntimeViews], cancelPending: true, allObserved: true }];
   }
   if (parts[0] === 'usage' && parts[1] === 'caps') {
     const id = record(answer) && typeof answer.id === 'string' ? answer.id : parts[2];
@@ -337,12 +343,22 @@ function nativeAnswerChanges(act: Act, p: PathParam, dependencies: readonly Chan
     const key = parts[0] === 'nodes' ? ['settings', p('id')] : parts[0] === 'admin' ? ['admin', 'settings'] : [`${KINDS[parts[0] ?? ''] ?? ''}-settings`, p('id')];
     // A resolved setting omits the harness's derived parameter values and constraints.
     const parameters = parts[0] === 'nodes' ? dependencies.filter((change): change is Stale => 'key' in change && change.key[0] === 'thread-parameters' && change.id === p('id')) : [];
-    const pendingParameters: Change[] = parameters.length === 0 ? [] : [{ missing: parameters, cancelPending: true }];
+    // The mode of approval is the one derived value the answer does hold (the mode and whether it is the place's default): a thread's
+    // parameters held are corrected with it and not read again.
+    const held = parts[0] === 'nodes' && answer.key === 'approval.mode' && typeof answer.value === 'string' ? queryClient.getQueryData<ThreadParameters>(['thread-parameters', p('id')]) : undefined;
+    const answered: Change[] = held === undefined || typeof answer.value !== 'string' ? [] : [{ value: { key: ['thread-parameters', p('id')], data: {
+      ...held, approval_mode: answer.value,
+      ...(held.composer === null || held.composer === undefined ? {} : { composer: { ...held.composer, approval_default: !record(answer.source) || answer.source.scope !== 'thread' } }) } } }];
+    const pendingParameters: Change[] = parameters.length === 0 || answered.length > 0 ? [] : [{ missing: parameters, cancelPending: true }];
     const rates: Change[] = (parts[0] === 'nodes' || parts[0] === 'admin') && ['usage.rates', 'usage.catalogue', 'usage.catalogue_scale'].includes(answer.key)
       ? [{ rateViews: { nodeId: parts[0] === 'nodes' ? p('id') : null } }] : [];
-    return [{ collection: { key, identity: 'key', id: answer.key, data: answer } }, ...reach,
+    // A model written with its reviewed companions (the effort, the own parameters) moves their revisions too, which the answer does not carry:
+    // the settings are read again after it is applied, so that the next change is made on the revisions the server now holds.
+    const companions: Change[] = parts[0] === 'nodes' && answer.key === 'agent.model' && record(act.input) && record(act.input.model_choice)
+      ? [{ missing: [{ key: ['settings', p('id')], exact: true }], cancelPending: true }] : [];
+    return [{ collection: { key, identity: 'key', id: answer.key, data: answer } }, ...companions, ...reach,
       ...rates,
-      ...pendingParameters,
+      ...answered, ...pendingParameters,
       ...(parts[0] === 'admin' && META_SETTINGS.has(answer.key) ? [meta()] : [])];
   }
   const modelPages = (id: string): Change => ({ missing: [{ key:['provider-model-pages',id] },{ key:['provider-suggestion-pages',id] }], allObserved:true, cancelPending:true });
