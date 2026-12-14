@@ -54,6 +54,7 @@ import { Menu, type MenuEntry } from '@/ui/Menu';
 import { NodeIcon, type NodeIconKind } from '@/ui/NodeIcon';
 import { StateIcon } from '@/ui/StateChip';
 import { ThreadStateIcon } from '@/ui/ThreadState';
+import { WorkingThreadStateIcon } from '@/features/thread/WorkingThreadStateIcon';
 import { RowEnd, RowPlace, type RowPlaceValue } from '@/ui/RowDetails';
 import { StatusDot } from '@/ui/StatusDot';
 import { toast } from '@/ui/Toast';
@@ -296,7 +297,7 @@ export function NodeRow({ item, where, end, endTitle, extraEntries }: { item: Ex
         onDrop={drop.onDrop}
       >
         <span className="flex size-4 shrink-0 items-center justify-center text-text-subtle">
-          {isThread ? <ThreadStateIcon display={node.thread?.display} /> : <NodeIcon kind={kind} color={node.color} own={node.custom_color} done={done} />}
+          {isThread ? <WorkingThreadStateIcon threadId={node.id} display={node.thread?.display} /> : <NodeIcon kind={kind} color={node.color} own={node.custom_color} done={done} />}
         </span>
         <span className={cx('truncate', unread && 'font-semibold text-text', done && !unread && QUIET_NAME)}>{node.name}</span>
         {where !== undefined && <RowPlace value={where} />}

@@ -178,6 +178,9 @@ export function stoppingWords(thread: Thread | null, t: TFunction, turn: Turn | 
   return stoppingSince(thread, turn) === null ? null : t('thread.stopping.line');
 }
 
+/** The provider statuses that are stored as they are and never shown as such. */
+const STORED_STATUS = new Set(['needs_setup', 'error', 'offline', 'exhausted', 'ready']);
+
 /** A resource pause keeps its note apart from the fixed operational status. */
 function pauseNote(raw: string, prefix: string): string | null {
   return raw.startsWith(`${prefix} · `) ? raw.slice(prefix.length + 3) : null;
@@ -204,7 +207,7 @@ export function waitingWords(thread: Thread | null, t: TFunction): string | null
     if (isAgentHistoryRemoving(thread)) return t('agentHistory.removing');
     // A held tool access says what the program itself reported, as the line before sending did.
     const readiness = thread.blocked.sandbox;
-    const raw = readiness===null || readiness===undefined?thread.blocked.detail ?? '':[sandboxWords(readiness,t),readiness.sandbox.reason].filter((part)=>part!==null && part!=='').join(' ');
+    const raw = readiness===null || readiness===undefined?thread.blocked.detail ?? '':sandboxWords(readiness,t);
     const detail = raw === '' ? '' : t('thread.blocked.withDetail', { detail: blockedDetail(raw,t,thread.blocked.reason === 'source_failed' ? thread.source : null) });
     const common = { detail, provider, agent, model: thread.model_display ?? thread.model ?? '', machine: thread.environment?.name ?? '' };
     switch (thread.blocked.reason) {
@@ -220,6 +223,8 @@ export function waitingWords(thread: Thread | null, t: TFunction): string | null
         // Held for the second step of the people who sent what waits: their setup is the way on.
         if (raw === 'second_step_required') return t('thread.blocked.secondStep');
         if (isMachineProgramVersionMismatch(raw)) return blockedDetail(raw, t);
+        // A tool access that cannot be had is said in its own two sentences, not as an agent setup fault.
+        if (readiness !== null && readiness !== undefined) return raw;
         return confinementDetail(raw, t) ?? t('thread.blocked.binding_invalid', common);
       case 'provider_exhausted':
         return t('thread.blocked.provider_exhausted', common);
@@ -229,7 +234,10 @@ export function waitingWords(thread: Thread | null, t: TFunction): string | null
           const note=pauseNote(raw,'disabled');
           return t('resourceImpact.providerDisabled',{name:provider,note:note===null?'':` · ${note}`});
         }
-        return t('thread.blocked.provider_unavailable', common);
+        // The status as it is stored (`needs_setup`, `error`, `offline`) is no word to show: a provider that cannot take a message is said as the line above the composer says it.
+        if (raw === 'needs_setup' && thread.binding?.provider.kind === 'subscription') return t('providerStanding.signedOutHere', { provider });
+        if (raw === 'error') return t('providerStanding.refused', { provider });
+        return t('thread.blocked.provider_unavailable', STORED_STATUS.has(raw) ? { ...common, detail: '' } : common);
       }
       case 'environment_unavailable': {
         if (thread.environment?.status === 'disabled') {

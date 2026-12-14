@@ -780,6 +780,14 @@ async fn build_native(
                         Err(error) => return Err(refused(error)),
                     }
                 } else {
+                    // The destination is written for this review only, and it moves the provider's revision: the
+                    // recipe keeps the revision the provider has outside the review, which is what creation compares.
+                    let revision: i64 =
+                        sqlx::query_scalar("SELECT revision FROM providers WHERE id=$1")
+                            .bind(provider)
+                            .fetch_one(&mut *tx)
+                            .await
+                            .map_err(DbError::from)?;
                     sqlx::query("UPDATE providers SET runtime_config=runtime_config||jsonb_build_object('runtime.host_id',jsonb_build_object('type','single','resource',jsonb_build_object('kind','host','id',$2::uuid::text))) WHERE id=$1").bind(provider).bind(destination).execute(&mut *tx).await.map_err(DbError::from)?;
                     match ctx
                         .app
@@ -789,8 +797,10 @@ async fn build_native(
                     {
                         Ok(draft) => {
                             grants.extend(draft.grants);
+                            let mut recipe = draft.recipe;
+                            recipe.revision = revision;
                             provider_actions.push(ProviderAction::Make {
-                                recipe: Box::new(draft.recipe),
+                                recipe: Box::new(recipe),
                             });
                         }
                         Err(UpdateError::Blocked(blockers)) => provider_blockers.extend(blockers),

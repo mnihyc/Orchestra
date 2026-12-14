@@ -1,6 +1,6 @@
 /** A failed background account check keeps its own exact retry without replacing any page. */
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useStore } from 'zustand';
 import { client } from '@/api/client';
@@ -16,7 +16,11 @@ export function ShellCheckNotice() {
   const reader = useStore(client.session, (state) => state.readerVersion);
   const joined = useQuery({ ...shellCheckQuery(cache, user, reader), enabled: false });
   const initial = useQuery({ ...shellBootstrapQuery(cache, user), enabled: false });
-  const query = initial.isError ? initial : joined;
+  // A person's own press is answered by the retrying line; the read the feed makes by itself when it joins keeps saying what failed.
+  const [pressedAt, setPressedAt] = useState<number | null>(null);
+  const pressed = pressedAt === initial.errorUpdateCount;
+  const rereading = initial.isFetching && initial.errorUpdatedAt > 0 && initial.data === undefined;
+  const query = initial.isError || rereading ? initial : joined;
   const { isError, error, refetch } = query;
   const opened = useRef<string | null>(null);
   useEffect(() => {
@@ -33,8 +37,8 @@ export function ShellCheckNotice() {
     return () => { document.removeEventListener('visibilitychange', retry); window.removeEventListener('focus', retry); };
   }, [isError, error, refetch]);
   if (user === '') return null;
-  if (query.isFetching && query.errorUpdatedAt > 0) return <StateLine role="status" compact message={t('ui.read.retrying')} />;
-  if (!query.isError || isReadCancelled(query.error)) return null;
+  if (query.isFetching && query.errorUpdatedAt > 0 && (pressed || !rereading)) return <StateLine role="status" compact message={t('ui.read.retrying')} />;
+  if (!query.isError && !rereading || isReadCancelled(query.error)) return null;
   return <StateLine role="alert" tone="warning" compact message={t('shell.banner.checkFailed')}
-    action={<Button size="sm" onClick={() => { void refetch({ cancelRefetch: false }); }}>{t('common.tryAgain')}</Button>} />;
+    action={<Button size="sm" onClick={() => { setPressedAt(initial.errorUpdateCount); void refetch({ cancelRefetch: false }); }}>{t('common.tryAgain')}</Button>} />;
 }
