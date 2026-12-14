@@ -34,20 +34,23 @@ for (const width of [1440, 400]) for (const kind of kinds) {
     let inventory: unknown = null;
     let coldComplete = false, warmComplete = false;
     try {
+      // A hard opening carries the list's first rows inside its one opening request (POST /auth/session/open?read=…, one
+      // line of JSON per read, the session first), not in a read of its own (the page asks for it so since fed6bdafc0).
       const own = arrived(page.waitForResponse((response) => {
         const url = new URL(response.url());
-        return response.request().method() === 'GET' && url.pathname === '/api/v1/everything'
-          && url.searchParams.get('parent') === 'resources' && url.searchParams.get('kinds') === INVENTORY_KINDS[kind]
-          && url.searchParams.get('resource_details') === 'true';
+        return response.request().method() === 'POST' && url.pathname === '/api/v1/auth/session/open'
+          && url.searchParams.getAll('read').some((read) => {
+            const query = new URL(read, 'http://fixture.test').searchParams;
+            return query.get('parent') === 'resources' && query.get('kinds') === INVENTORY_KINDS[kind] && query.get('resource_rows') === 'true';
+          });
       }));
-      // The shell's one admission read carries the authority; the cold path reads /me/authority no more (below). The page's
-      // document asks for it together with the session.
-      const checked = page.waitForResponse((response) => new URL(response.url()).pathname === '/api/v1/auth/session/open');
       await page.goto(path);
       const response = await own;
       expect(response.status()).toBe(200);
-      expect((await checked).status()).toBe(200);
-      inventory = await response.json();
+      const parts = (await response.text()).split('\n').filter((line) => line !== '').map((line): unknown => JSON.parse(line));
+      const list = parts.find((part) => record(part) && part.read === 1);
+      if (!record(list) || list.status !== 'ready') throw new Error('The opening request lost the first rows of the list.');
+      inventory = list.data;
       cold = [...reads];
       const identities = namesOf(inventory);
       expect(identities.length, 'The fixture must retain visible inventory records').toBeGreaterThan(0);

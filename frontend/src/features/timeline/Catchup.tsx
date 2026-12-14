@@ -47,6 +47,9 @@ export function NewLine({ threadId }: { threadId: string }) {
 export function RequestedCatchupCard({ threadId }: { threadId: string }) {
   const read = useThreadReadRef(threadId);
   const since = useThreadPart(threadId, (view) => view.openedReadSeq);
+  // The card asks once the thread's read is ready: the page can open it while the thread is still opening, and the request's
+  // options are made from the read as it stands, so a change of the read renders the card again.
+  useThreadPart(threadId, (view) => view.read);
   const query = useQuery({ ...catchupQuery(read, since ?? 0) });
   if (query.data !== undefined) return <CatchupContents data={query.data} />;
   return query.isError ? <ErrorState compact error={query.error} onRetry={() => void query.refetch()} /> : <Skeleton className="h-20 w-full" />;

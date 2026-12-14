@@ -622,3 +622,64 @@ async fn a_thread_is_made_in_a_topic_and_nowhere_else() {
         .problem();
     assert_eq!(refused.code, ErrorCode::NotFound);
 }
+
+#[tokio::test]
+async fn a_thread_is_made_with_the_settings_its_creator_chose_in_the_same_request() {
+    let s = Scene::new().await;
+    let made = s
+        .rig
+        .world
+        .app
+        .call(ThreadCreate, &[&s.tree.topic.base.id])
+        .token(&s.ada.token)
+        .body(&CreateThread {
+            binding: Some(binding(&s)),
+            model: Some(MODEL.to_owned()),
+            environment: Some(EnvironmentChoice::Use(s.on.environment)),
+            settings: Some(
+                [("sandbox.mode".to_owned(), json!("read_only"))]
+                    .into_iter()
+                    .collect(),
+            ),
+            ..CreateThread::default()
+        })
+        .send()
+        .await
+        .ok()
+        .into_full()
+        .unwrap();
+    let mut conn = s.rig.db.acquire().await.unwrap();
+    let mode = orch_settings::get::<String>(
+        &mut conn,
+        orch_settings::Place::Node(made.base.id),
+        "sandbox.mode",
+    )
+    .await
+    .unwrap();
+    assert_eq!(mode.as_deref(), Some("read_only"));
+}
+
+#[tokio::test]
+async fn a_member_with_its_own_place_in_the_body_is_not_also_taken_as_a_setting() {
+    let s = Scene::new().await;
+    let refused = s
+        .rig
+        .world
+        .app
+        .call(ThreadCreate, &[&s.tree.topic.base.id])
+        .token(&s.ada.token)
+        .body(&CreateThread {
+            binding: Some(binding(&s)),
+            environment: Some(EnvironmentChoice::Use(s.on.environment)),
+            settings: Some(
+                [("agent.model".to_owned(), json!(MODEL))]
+                    .into_iter()
+                    .collect(),
+            ),
+            ..CreateThread::default()
+        })
+        .send()
+        .await
+        .problem();
+    assert_eq!(refused.code, ErrorCode::RequestInvalid);
+}

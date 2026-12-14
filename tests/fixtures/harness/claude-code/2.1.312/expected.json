@@ -3121,6 +3121,26 @@
                 "change": "mcp_startup",
                 "subject": "fixture",
                 "value": {
+                  "status": "starting",
+                  "native_status": "pending"
+                },
+                "turn_id": "00000000-0000-0000-0000-000000000003"
+              }
+            }
+          },
+          "subset": true
+        },
+        {
+          "name": "item.completed",
+          "body": {
+            "status": "completed",
+            "payload": {
+              "marker": "harness_changed",
+              "data": {
+                "program": "Claude Code",
+                "change": "mcp_startup",
+                "subject": "fixture",
+                "value": {
                   "status": "ready",
                   "native_status": "connected"
                 },

@@ -1,5 +1,6 @@
 /** Searchable driver fields use the shared settings row, truthful sources and a gear for defaults. */
-import { useState, type ReactNode } from 'react';
+import { useContext, useState, type ComponentProps, type ReactNode } from 'react';
+import { PageSectionContext } from '@/shell/Page';
 import { useTranslation } from 'react-i18next';
 import { RotateCcw, Search, Settings2 } from 'lucide-react';
 import { record } from '@/features/resources/UnitCommands';
@@ -120,6 +121,12 @@ function FieldRow({ field, root, value, driver, disabled, readOnly, problems, on
         : <Input {...common} value={draft ?? (typeof effective === 'string' ? effective : '')} onChange={(event) => { setDraft(event.target.value); onChange(event.target.value === '' ? undefined : event.target.value); }} onBlur={() => setDraft(null)} />} />;
 }
 
+/** A settings section's region. A page section that already carries its name is the region; the part inside it is not named a second time. */
+function SectionRegion({ title, ...props }: ComponentProps<'section'> & { title: string }) {
+  const framed = useContext(PageSectionContext);
+  return <section aria-label={framed?.title === title ? undefined : title} {...props} />;
+}
+
 export function SchemaForm({ schema, spec, driver, disabled = false, readOnly = false, compact = false, blocked = false, problems = [], search: suppliedSearch, toolbar, leading, onChange }: Props) {
   const { t } = useTranslation();
   const words = useFieldWords(driver);
@@ -156,7 +163,7 @@ export function SchemaForm({ schema, spec, driver, disabled = false, readOnly = 
       group.fields.push(field); groupedFields.set(key, group);
     }
     const namedByRow = section.fields.some((field) => field.known === undefined && words(field.parts, field.schema, 'title') === section.title);
-    return <section key={section.id} aria-label={section.title} hidden={!section.fields.some((field) => visible(field, section.title)) && !(section.id === 'image' && imageVisible)} className="min-w-0">
+    return <SectionRegion key={section.id} title={section.title} hidden={!section.fields.some((field) => visible(field, section.title)) && !(section.id === 'image' && imageVisible)} className="min-w-0">
       {!compact && !namedByRow && <h3 className="px-3 py-2 font-semibold">{section.title}</h3>}
       {section.id === 'image' && imageVisible && <SettingRow as="div" name={t('templates.editor.imageSource')} readOnly={readOnly} value={readOnly ? t(`templates.sourceChoices.${source}.name`) : <Select label={t('templates.editor.imageSource')} hideLabel value={source} disabled={disabled} options={IMAGE_SOURCES.map((value) => ({ value, name: t(`templates.sourceChoices.${value}.name`), description: t(`templates.sourceChoices.${value}.description`) }))} onValueChange={(next) => onChange({ ...Object.fromEntries(Object.entries(spec).filter(([name]) => !SOURCE_MEMBERS.has(name))), [next]: newValue(schema, properties[next]) })} />} />}
       {[...groupedFields].map(([key, group]) => <div key={key} role={group.title === '' ? undefined : 'group'} aria-label={group.title === '' ? undefined : group.title} hidden={!group.fields.some((field) => visible(field, section.title))}>
@@ -168,7 +175,7 @@ export function SchemaForm({ schema, spec, driver, disabled = false, readOnly = 
           }} />
         </li>)}</ul>
       </div>)}
-    </section>;
+    </SectionRegion>;
   };
   return <div className="flex min-w-0 flex-col gap-4" data-template-settings>
     <div className="flex flex-wrap items-center gap-3">

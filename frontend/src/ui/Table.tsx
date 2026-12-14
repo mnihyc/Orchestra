@@ -8,12 +8,13 @@
  * with the menu key and `Shift+F10` for whatever of the row has the keyboard.
  */
 import { defaultRangeExtractor, useVirtualizer } from '@tanstack/react-virtual';
-import { createContext, Fragment, type MouseEvent, type ReactNode, useCallback, useContext, useLayoutEffect, useMemo, useState } from 'react';
+import { createContext, Fragment, type MouseEvent, type ReactNode, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import { ContextEntries, ContextMenu } from '@/ui/ContextMenu';
 import { cx } from '@/ui/cx';
 import type { MenuEntry } from '@/ui/Menu';
 import { onOwnControl } from '@/ui/RowSelection';
+import { usePageScroller } from '@/ui/pageScroll';
 import { ScrollRegion } from '@/ui/ScrollRegion';
 
 /** A shared first-line band matches small controls without changing chips outside the table. */
@@ -66,6 +67,8 @@ export interface TableProps<Row> {
   boundedIdentity?: boolean;
   /** Keep the table bounded and draw only visible rows when a long, paged list has been loaded. */
   virtual?: boolean;
+  /** The main list of its page: as tall as the window leaves under the page's head, and never lower than an ordinary table. */
+  tall?: boolean;
   /** Open row work stays mounted even after its keyboard focus moves into a portal. */
   retainKeys?: ReadonlySet<string>;
   /** Classes of a row, to say that it is archived or marked. */
@@ -83,6 +86,13 @@ export interface TableProps<Row> {
   } & ({ entries: (row: Row) => readonly MenuEntry[]; content?: never } | { entries?: never; content: (row: Row) => ReactNode });
   className?: string;
 }
+
+/** How tall the main list of a page may grow: the window's height less what stands above and under a list on a
+ * page, so that its end is in view without the page being scrolled; an ordinary table's 24rem at the least. Above it
+ * stand the top bar, the pane's tabs, the page's head with a summary row, its tabs and the list's own filter row:
+ * about 20rem on a wide window (22rem with room under the list), and about 27rem on a phone, where the head and the
+ * filter take two rows each and a bar of 3.5rem stands under the page (31rem together). */
+const TALL = 'max-h-[max(24rem,calc(100dvh-31rem))] md:max-h-[max(24rem,calc(100dvh-22rem))]';
 
 /** The entries of one row, made as its menu opens. */
 function RowEntries<Row>({ row, entries }: { row: Row; entries: (row: Row) => readonly MenuEntry[] }) {
@@ -138,8 +148,10 @@ function useRoom(): [(element: HTMLDivElement | null) => void, number, HTMLDivEl
   return [attach, width, element];
 }
 
-export function Table<Row>({ label, columns, rows, sections, rowKey, rowClassName, rowMenu, onRowClick, className, boundedIdentity = false, virtual = false, retainKeys }: TableProps<Row>) {
+export function Table<Row>({ label, columns, rows, sections, rowKey, rowClassName, rowMenu, onRowClick, className, boundedIdentity = false, virtual = false, tall = false, retainKeys }: TableProps<Row>) {
   const [ref, room, scroller] = useRoom();
+  const [findPage, page] = usePageScroller();
+  const attach = useCallback((element: HTMLDivElement | null) => { ref(element); findPage(element); }, [ref, findPage]);
   const shown = columns.filter((column) => column.from === undefined || room >= ROOM[column.from]);
   const shownIds = new Set(shown.map((column) => column.id));
   const growing = shown.find((column) => column.grow === true)
@@ -174,9 +186,9 @@ export function Table<Row>({ label, columns, rows, sections, rowKey, rowClassNam
   const windowed = virtual && items.length > 10;
   return (
     <TableRoom.Provider value={room}>
-    <ScrollRegion ref={ref} kind="table" label={label} className={cx('max-h-96 overflow-y-auto rounded-lg border border-border bg-surface', className)}>
+    <ScrollRegion ref={attach} kind="table" label={label} className={cx(tall ? TALL : 'max-h-96', 'overflow-y-auto', 'rounded-lg border border-border bg-surface', className)}>
       <table aria-label={label} aria-rowcount={windowed ? items.length + 1 : undefined} className="w-full table-auto border-collapse text-left text-base">
-        <thead className="sticky top-0 z-(--layer-sticky)">
+        <thead className="sticky top-0 z-(--layer-sticky) [&_th:first-child]:rounded-tl-lg [&_th:last-child]:rounded-tr-lg">
           <tr aria-rowindex={windowed ? 1 : undefined} className="border-b border-border bg-bg-subtle text-sm font-medium text-text-muted">
             {shown.map((column) => (
               <th
@@ -191,7 +203,7 @@ export function Table<Row>({ label, columns, rows, sections, rowKey, rowClassNam
             ))}
           </tr>
         </thead>
-        {windowed ? <VirtualBody rows={items} retain={retainKeys === undefined ? undefined : (item) => item.kind === 'row' && retainKeys.has(rowKey(item.row))} rowKey={(item) => item.id} scroller={scroller} columns={shown.length} line={draw} />
+        {windowed ? <VirtualBody rows={items} retain={retainKeys === undefined ? undefined : (item) => item.kind === 'row' && retainKeys.has(rowKey(item.row))} rowKey={(item) => item.id} scroller={scroller} page={page} columns={shown.length} line={draw} />
           : <tbody>{items.map((item) => <Fragment key={item.id}>{draw(item)}</Fragment>)}</tbody>}
       </table>
     </ScrollRegion>
@@ -200,21 +212,38 @@ export function Table<Row>({ label, columns, rows, sections, rowKey, rowClassNam
 }
 
 /** A virtual table retains native rows and measures them as their contents change. */
-function VirtualBody<Row>({ rows, rowKey, scroller, columns, line, retain }: {
+function VirtualBody<Row>({ rows, rowKey, scroller, page, columns, line, retain }: {
   rows: readonly Row[];
   rowKey: (row: Row) => string;
   retain?: ((row: Row) => boolean) | undefined;
   scroller: HTMLDivElement | null;
+  /** The page's scroller when the table lies on a page: the rows are windowed against it. */
+  page: HTMLElement | null;
   columns: number;
   line: (row: Row, index: number, measure: (element: HTMLTableRowElement | null) => void) => ReactNode;
 }) {
   const [focused, setFocused] = useState<string | null>(null);
   const retained = useMemo(() => rows.flatMap((row, index) => retain?.(row) === true || rowKey(row) === focused ? [index] : []), [rows, rowKey, retain, focused]);
+  const body = useRef<HTMLTableSectionElement>(null);
+  const [margin, setMargin] = useState(0);
+  // On a page the rows are windowed against the page's scroll; the page's room above the rows is the virtualizer's margin.
+  useLayoutEffect(() => {
+    const element = body.current;
+    if (page === null || element === null) { setMargin(0); return; }
+    const measure = () => setMargin(Math.round(element.getBoundingClientRect().top - page.getBoundingClientRect().top - page.clientTop + page.scrollTop));
+    measure();
+    const watch = new ResizeObserver(measure);
+    for (let at: HTMLElement | null = element.parentElement; at !== null && at !== page; at = at.parentElement) watch.observe(at);
+    watch.observe(page);
+    return () => watch.disconnect();
+  }, [page]);
+  const scrollMargin = page === null ? 0 : margin;
   // The virtualizer owns the measured positions of the rows.
   // eslint-disable-next-line react-hooks/incompatible-library
   const virtualizer = useVirtualizer({
     count: rows.length,
-    getScrollElement: () => scroller,
+    getScrollElement: () => page ?? scroller,
+    scrollMargin,
     getItemKey: (index) => {
       const row = rows[index];
       return row === undefined ? index : rowKey(row);
@@ -237,12 +266,12 @@ function VirtualBody<Row>({ rows, rowKey, scroller, columns, line, retain }: {
   for (const item of items) {
     const row = rows[item.index];
     if (row === undefined) continue;
-    drawn.push(gap(item.start - end, `before:${item.index}`));
+    drawn.push(gap(item.start - scrollMargin - end, `before:${item.index}`));
     drawn.push(<Fragment key={item.key}>{line(row, item.index, virtualizer.measureElement)}</Fragment>);
-    end = item.end;
+    end = item.end - scrollMargin;
   }
   drawn.push(gap(virtualizer.getTotalSize() - end, 'after'));
-  return <tbody onFocusCapture={(event) => {
+  return <tbody ref={body} onFocusCapture={(event) => {
     const row = event.target instanceof Element ? event.target.closest<HTMLTableRowElement>('tr[data-index]') : null;
     const item = row === null ? undefined : rows[Number(row.dataset.index)];
     if (item !== undefined) setFocused(rowKey(item));
