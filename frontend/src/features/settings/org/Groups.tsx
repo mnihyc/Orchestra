@@ -14,7 +14,7 @@ import { Menu, type MenuEntry } from '@/ui/Menu';
 import { usePageContext } from '@/features/workbench/pageContext';
 import { useInfiniteQuery, useMutation, useQuery } from '@tanstack/react-query';
 import { Ellipsis, Pencil, Plus, Trash2, UserPlus, UsersRound, X } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import {
@@ -114,7 +114,7 @@ function GroupMembers({ org, group, mayManage, onClose }: { org: Org; group: Gro
   const { t } = useTranslation();
   const search = useCollectionSearch("group-holders:" + group.id);
   const people = useInfiniteQuery(groupHoldersPageQuery(group.id, search.q));
-  const holders = people.data?.pages.flatMap((page) => page.items) ?? [];
+  const holders = useMemo(() => people.data?.pages.flatMap((page) => page.items) ?? [], [people.data]);
   const metadata = useQuery(groupsQuery(group.org_id, false));
   const current = metadata.data?.find((row) => row.id === group.id) ?? group;
   const refresh = () => { void metadata.refetch(); void people.refetch(); };
@@ -130,7 +130,24 @@ function GroupMembers({ org, group, mayManage, onClose }: { org: Org; group: Gro
     },
     onError: refresh,
   });
-  const take = useMutation({ mutationFn: (holder: Holder) => removeGroupHolder(group.id, inputOf(holder)), onSuccess: refresh, onError: refresh });
+  // After a removal the keyboard stays in the list, where the removed row was: on the row that took its place, else on the list.
+  const body = useRef<HTMLDivElement>(null);
+  const list = useRef<HTMLDivElement>(null);
+  const keyboard = useRef<{ gone: string; next: string | null } | null>(null);
+  const take = useMutation({ mutationFn: (holder: Holder) => removeGroupHolder(group.id, inputOf(holder)), onSuccess: refresh, onError: () => { keyboard.current = null; refresh(); } });
+  useEffect(() => {
+    const wanted = keyboard.current;
+    if (wanted === null || holders.some((holder) => holderKey(holder) === wanted.gone)) return;
+    keyboard.current = null;
+    const row = wanted.next === null ? null : Array.from(list.current?.querySelectorAll<HTMLElement>('[data-take]') ?? []).find((button) => button.dataset.take === wanted.next);
+    (row ?? list.current ?? body.current?.closest<HTMLElement>('[role="dialog"]'))?.focus();
+  }, [holders]);
+  const takeOut = (person: Holder) => {
+    const at = holders.indexOf(person);
+    const after = holders[at + 1];
+    keyboard.current = { gone: holderKey(person), next: after === undefined ? null : holderKey(after) };
+    take.mutate(person);
+  };
   const groups = found.groups.map((section) => ({ ...section, options: section.options.map((option) => {
     const candidate = found.byValue.get(option.value);
     return { ...option, disabled: candidate !== undefined && inside.has(holderKey(candidate.input)) ? t('members.groups.alreadyIn') : option.disabled };
@@ -144,7 +161,7 @@ function GroupMembers({ org, group, mayManage, onClose }: { org: Org; group: Gro
       size="lg"
       footer={<Button onClick={onClose}>{t('common.close')}</Button>}
     >
-      <div className="flex flex-col gap-4 py-2">
+      <div ref={body} className="flex flex-col gap-4 py-2">
         {mayManage && <div className="flex flex-col gap-2">{found.placePicker}
           <Combobox
             label={t('members.groups.addPerson')}
@@ -170,13 +187,13 @@ function GroupMembers({ org, group, mayManage, onClose }: { org: Org; group: Gro
         ) : holders.length === 0 ? (
           <EmptyState compact title={t('members.groups.empty')} />
         ) : (
-          <ScrollRegion kind="table" label={t("members.groups.membersTitle", { name: current.name })} className="max-h-96 overflow-y-auto"><ul className={`${boxClasses} divide-y divide-border`}>
+          <ScrollRegion ref={list} kind="table" label={t("members.groups.membersTitle", { name: current.name })} className="max-h-96 overflow-y-auto"><ul className={`${boxClasses} divide-y divide-border`}>
             {holders.map((person) => (
               <li key={holderKey(person)} className="flex items-center gap-3 px-4 py-2">
                 <span className="min-w-0 flex-1">
                   <HolderView holder={person} target={{ kind: 'org', id: org.id, name: org.name, orgId: org.org_id }} />
                 </span>
-                {mayManage && <IconButton size="sm" label={t('members.groups.take', { name: holderName(t, person, org.name) })} icon={<X aria-hidden />} onClick={() => take.mutate(person)} />}
+                {mayManage && <IconButton size="sm" data-take={holderKey(person)} label={t('members.groups.take', { name: holderName(t, person, org.name) })} icon={<X aria-hidden />} onClick={() => takeOut(person)} />}
               </li>
             ))}
           </ul></ScrollRegion>

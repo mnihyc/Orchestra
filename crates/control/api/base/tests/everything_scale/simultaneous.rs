@@ -96,7 +96,16 @@ async fn ten_simultaneous_openings_finish_within_half_again_the_time_of_one() {
 
 fn locks(plan: &serde_json::Value) -> u64 {
     let own = if plan["Node Type"] == "LockRows" {
-        plan["Actual Rows"].as_u64().unwrap() * plan["Actual Loops"].as_u64().unwrap()
+        // The server writes the average rows of a loop with decimals (`0.00`), which is no whole number.
+        let rows = plan["Actual Rows"].as_f64().unwrap() * plan["Actual Loops"].as_f64().unwrap();
+        #[allow(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "a count of rows is never negative and far below the range of a whole number"
+        )]
+        {
+            rows.round() as u64
+        }
     } else {
         0
     };
@@ -737,6 +746,55 @@ async fn a_resources_list_is_one_prepared_statement_whose_plan_its_connection_ke
     );
 }
 
+#[tokio::test]
+async fn a_resources_list_read_in_a_transaction_is_planned_once_for_its_connection() {
+    use orch_db::queries::everything as rows;
+    use sqlx::Connection as _;
+    let (world, reader, _) = fixture(1, true).await;
+    let mut conn = world.conn().await;
+    let kinds = vec!["provider".to_owned()];
+    let (projection, expected) = usable_providers(&world, &reader, &mut conn, &kinds).await;
+    let mut tx = conn.begin().await.unwrap();
+    for _ in 0..8 {
+        let listed = rows::level(
+            &mut tx,
+            &providers_list(&reader, &projection, &kinds, &world),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            listed.into_iter().map(|row| row.id).collect::<Vec<_>>(),
+            expected
+        );
+    }
+    let mode: String = sqlx::query_scalar("SELECT current_setting('plan_cache_mode')")
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap();
+    assert_eq!(
+        mode, "auto",
+        "the transaction's other statements are planned as before"
+    );
+    tx.commit().await.unwrap();
+    let plans: Vec<(i64, i64)> = sqlx::query_as(
+        "SELECT custom_plans, generic_plans FROM pg_prepared_statements
+          WHERE statement LIKE '%reader_projection AS MATERIALIZED%'
+            AND statement NOT LIKE '%pg_prepared_statements%'",
+    )
+    .persistent(false)
+    .fetch_all(&mut *conn)
+    .await
+    .unwrap();
+    let [(custom, generic)] = plans.as_slice() else {
+        panic!("expected one prepared Resources statement, found {plans:?}");
+    };
+    assert_eq!(
+        (*custom, *generic),
+        (0, 8),
+        "a connection plans the list once, not once for each of its first five calls"
+    );
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn restoring_the_team_members_session_with_the_shell_tree_and_a_resource_list_stays_within_the_servers_share()
  {
@@ -1111,6 +1169,53 @@ async fn an_org_chat_opening_judges_its_summaries_model_once_and_publishes_witho
         judgments, 1,
         "the opening resolves its model once and checks its sources directly at publication"
     );
+}
+
+#[tokio::test]
+async fn an_org_chat_opening_reads_its_default_models_candidates_together_once() {
+    use orch_api_contract::chats::{NodeChatOpeningGet, NodeChatOpeningGetQuery};
+    use orch_api_contract::nodes::NodeKind;
+    let (world, reader, [org, ..]) = fixture(1, true).await;
+    let (reply, work) = Statements::queries(
+        world
+            .app
+            .call(NodeChatOpeningGet, &[&org])
+            .token(&reader.token)
+            .query(&NodeChatOpeningGetQuery {
+                scope: Some(NodeKind::Thread),
+                limit: Some(100),
+                ..Default::default()
+            })
+            .send(),
+    )
+    .await;
+    let opening = reply.ok();
+    assert!(
+        !opening.summaries.is_empty(),
+        "the chat's summaries come with its opening"
+    );
+    let count = |fragment: &str| -> usize {
+        work.statements
+            .iter()
+            .filter(|(sql, _)| sql.contains(fragment))
+            .map(|(_, count)| count.statements)
+            .sum()
+    };
+    // The catch-up, the title and the place's summary each ask for a default model; every provider and model it
+    // judges is read with the others, once.
+    let endpoints = count("SELECT upstreams FROM providers WHERE id=$1");
+    let models = count("WHERE provider_id = $1 AND model_name = $2");
+    let batches = count("JOIN unnest($1::uuid[], $2::text[]) AS wanted(provider_id, model_name)");
+    eprintln!(
+        "org chat opening statements={} endpoint reads={endpoints} model reads={models} model batches={batches}",
+        work.totals.statements
+    );
+    assert_eq!(
+        endpoints, 0,
+        "endpoint defaults are read for every candidate together"
+    );
+    // The model reads by name that remain are the opening's other parts', which this case does not bound.
+    assert_eq!(batches, 1, "once for the opening's views");
 }
 
 #[tokio::test]

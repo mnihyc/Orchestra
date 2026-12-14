@@ -465,7 +465,7 @@ async fn a_thread_without_history_is_put_into_another_environment_that_its_calle
 }
 
 #[tokio::test]
-async fn a_thread_that_joins_an_environment_without_naming_a_directory_gets_the_directory_of_the_thread_it_joins()
+async fn a_thread_that_joins_an_environment_without_naming_a_directory_works_in_its_own_folder_as_one_made_there_does()
  {
     let s = Scene::new().await;
     let thread = s.thread().await.base.id;
@@ -492,10 +492,11 @@ async fn a_thread_that_joins_an_environment_without_naming_a_directory_gets_the_
         .ok()
         .into_full()
         .unwrap();
+    // The sibling's folder is not taken: left without a directory, a thread works in the environment's own folder.
     let put = place(&s, &s.ada, thread, EnvironmentChoice::Use(second), None)
         .await
         .ok();
-    assert_eq!(put.directory, "shared/dir");
+    assert_eq!(put.directory, "");
 }
 
 #[tokio::test]

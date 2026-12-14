@@ -10,15 +10,18 @@ use crate::registry::{Ctx, Registry};
 use crate::sign_in::session_restore;
 use crate::state::App;
 use axum::body::Body;
-use axum::extract::ConnectInfo;
+use axum::extract::{ConnectInfo, State};
 use axum::response::Response;
+use axum::routing::{MethodFilter, MethodRouter, on};
 use bytes::Bytes;
 use futures::stream::{self, StreamExt};
-use http::{HeaderMap, HeaderValue, Request, header};
+use http::{HeaderMap, HeaderValue, Request, StatusCode, header};
 use http_body_util::BodyExt;
-use orch_api_contract::auth::{AuthSessionOpen, AuthSessionOpenQuery};
+use orch_api_contract::auth::{AuthLogin, AuthSessionOpen, AuthSessionOpenQuery};
+use orch_api_contract::routes::Endpoint;
 use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};
+use std::sync::{Arc, OnceLock};
 use tokio::task::JoinSet;
 use tower::ServiceExt;
 use tracing::Instrument as _;
@@ -30,62 +33,94 @@ const CARRIED: [&str; 2] = ["x-orch-timezone", "x-orch-view"];
 
 pub(super) fn mount(registry: &mut Registry) {
     let routes = registry.take_page_reads();
+    // A sign-in that names reads is answered by the same code, with the session it has just made.
+    registry.share_page_reads(routes.clone());
     registry.on_raw(AuthSessionOpen, move |ctx, query, _| {
         open(ctx, query, routes.clone())
     });
 }
 
-async fn open(ctx: Ctx, query: AuthSessionOpenQuery, router: axum::Router) -> ApiResult<Response> {
-    let app = ctx.app.clone();
-    let remote = ctx.remote;
-    let opening = ctx.opening.to_string();
-    let mut carried = HeaderMap::new();
-    for name in CARRIED {
-        if let Some(value) = ctx.headers.get(name) {
-            carried.insert(name, value.clone());
-        }
-    }
-    let session = session_restore::restore(ctx).await?;
-    let mut first = br#"{"session":"#.to_vec();
-    serde_json::to_writer(&mut first, &session.body).map_err(ApiError::internal)?;
-    first.extend_from_slice(b"}\n");
-    // Each read is a task of its own, so that the server's threads answer a page's reads at the same time; the set
-    // ends the reads still running when the page stops listening.
-    let mut parts = JoinSet::new();
-    let mut positions = HashMap::new();
-    // A browser without a session reads nothing: the page it opens is for somebody signed in.
-    if let Some(reader) = &session.body {
-        let bearer = HeaderValue::from_str(&format!("Bearer {}", reader.access_token))
-            .map_err(ApiError::internal)?;
-        let opening = HeaderValue::from_str(&opening).map_err(ApiError::internal)?;
-        for (index, path) in query.read.into_iter().enumerate() {
-            let mut headers = carried.clone();
-            headers.insert(header::AUTHORIZATION, bearer.clone());
-            headers.insert("x-orch-opening", opening.clone());
-            let router = router.clone();
-            let app = app.clone();
-            let task = parts.spawn(
-                async move { line(index, read(router, app, &path, headers, remote).await).await }
-                    .in_current_span()
-                    .with_current_subscriber(),
-            );
-            positions.insert(task.id(), index);
-        }
-    }
-    let lines = stream::unfold((parts, positions), |(mut parts, positions)| async move {
-        let answer = match parts.join_next_with_id().await? {
-            Ok((_, answer)) => answer,
-            // A read that ended without its answer is still the line of its position.
-            Err(ended) => {
-                let index = positions.get(&ended.id()).copied().unwrap_or_default();
-                line(index, Err(ApiError::internal(ended))).await
+/// Where a page's reads come from and what of the page's own request they see as theirs.
+struct Page {
+    app: App,
+    remote: Option<IpAddr>,
+    carried: HeaderMap,
+    opening: String,
+    router: axum::Router,
+}
+
+impl Page {
+    fn of(
+        app: App,
+        remote: Option<IpAddr>,
+        headers: &HeaderMap,
+        opening: String,
+        router: axum::Router,
+    ) -> Self {
+        let mut carried = HeaderMap::new();
+        for name in CARRIED {
+            if let Some(value) = headers.get(name) {
+                carried.insert(name, value.clone());
             }
-        };
-        Some((Ok::<_, axum::Error>(answer), (parts, positions)))
-    });
-    let body = stream::once(async move { Ok::<_, axum::Error>(Bytes::from(first)) }).chain(lines);
-    let mut reply = Response::new(Body::from_stream(body));
-    reply.headers_mut().extend(session.headers);
+        }
+        Self {
+            app,
+            remote,
+            carried,
+            opening,
+            router,
+        }
+    }
+
+    /// The body of the opening: `first` (the session's line), then one line for each read as soon as it is ready. The
+    /// reads see the session whose access token is `access`; without one nothing is read, since the page it opens is for
+    /// somebody signed in.
+    fn lines(self, first: Vec<u8>, access: Option<&str>, reads: Vec<String>) -> ApiResult<Body> {
+        // Each read is a task of its own, so that the server's threads answer a page's reads at the same time; the set
+        // ends the reads still running when the page stops listening.
+        let mut parts = JoinSet::new();
+        let mut positions = HashMap::new();
+        if let Some(access) = access {
+            let bearer =
+                HeaderValue::from_str(&format!("Bearer {access}")).map_err(ApiError::internal)?;
+            let opening = HeaderValue::from_str(&self.opening).map_err(ApiError::internal)?;
+            for (index, path) in reads.into_iter().enumerate() {
+                let mut headers = self.carried.clone();
+                headers.insert(header::AUTHORIZATION, bearer.clone());
+                headers.insert("x-orch-opening", opening.clone());
+                let router = self.router.clone();
+                let app = self.app.clone();
+                let remote = self.remote;
+                let task =
+                    parts.spawn(
+                        async move {
+                            line(index, read(router, app, &path, headers, remote).await).await
+                        }
+                        .in_current_span()
+                        .with_current_subscriber(),
+                    );
+                positions.insert(task.id(), index);
+            }
+        }
+        let lines = stream::unfold((parts, positions), |(mut parts, positions)| async move {
+            let answer = match parts.join_next_with_id().await? {
+                Ok((_, answer)) => answer,
+                // A read that ended without its answer is still the line of its position.
+                Err(ended) => {
+                    let index = positions.get(&ended.id()).copied().unwrap_or_default();
+                    line(index, Err(ApiError::internal(ended))).await
+                }
+            };
+            Some((Ok::<_, axum::Error>(answer), (parts, positions)))
+        });
+        Ok(Body::from_stream(
+            stream::once(async move { Ok::<_, axum::Error>(Bytes::from(first)) }).chain(lines),
+        ))
+    }
+}
+
+/// The opening's answer: its lines, as lines of JSON that nobody keeps.
+fn lined(reply: &mut Response) {
     reply.headers_mut().insert(
         header::CONTENT_TYPE,
         HeaderValue::from_static("application/x-ndjson"),
@@ -93,7 +128,111 @@ async fn open(ctx: Ctx, query: AuthSessionOpenQuery, router: axum::Router) -> Ap
     reply
         .headers_mut()
         .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+}
+
+async fn open(ctx: Ctx, query: AuthSessionOpenQuery, router: axum::Router) -> ApiResult<Response> {
+    let page = Page::of(
+        ctx.app.clone(),
+        ctx.remote,
+        &ctx.headers,
+        ctx.opening.to_string(),
+        router,
+    );
+    let session = session_restore::restore(ctx).await?;
+    let mut first = br#"{"session":"#.to_vec();
+    serde_json::to_writer(&mut first, &session.body).map_err(ApiError::internal)?;
+    first.extend_from_slice(b"}\n");
+    // A browser without a session reads nothing: the page it opens is for somebody signed in.
+    let access = session
+        .body
+        .as_ref()
+        .map(|reader| reader.access_token.as_str());
+    let mut reply = Response::new(page.lines(first, access, query.read)?);
+    reply.headers_mut().extend(session.headers);
+    lined(&mut reply);
     Ok(reply)
+}
+
+/// A sign-in route that goes on with the page's reads when its query names some: its own answer is the session's line,
+/// and the reads follow as the page opening answers them, in the same response. A sign-in that does not succeed, and one
+/// that names no reads, is answered as the route itself answers.
+pub(crate) fn following(
+    route: MethodRouter<App>,
+    reads: Arc<OnceLock<axum::Router>>,
+) -> MethodRouter<App> {
+    on(
+        MethodFilter::POST,
+        move |State(app): State<App>, request: axum::extract::Request| {
+            let route = route.clone();
+            let reads = reads.clone();
+            async move {
+                let asked = crate::registry::read_query::<AuthSessionOpenQuery>(
+                    &AuthLogin::ROUTE,
+                    request.uri().query(),
+                )
+                .map(|query| query.read)
+                .unwrap_or_default();
+                let (parts, body) = request.into_parts();
+                let page = reads.get().filter(|_| !asked.is_empty()).map(|router| {
+                    Page::of(
+                        app.clone(),
+                        crate::registry::remote(&app, &parts),
+                        &parts.headers,
+                        orch_types::new_id().to_string(),
+                        router.clone(),
+                    )
+                });
+                let reply = route
+                    .with_state(app)
+                    .oneshot(Request::from_parts(parts, body))
+                    .await
+                    .unwrap_or_else(|never| match never {});
+                match page {
+                    Some(page) if reply.status() == StatusCode::OK => {
+                        continued(reply, page, asked).await
+                    }
+                    _ => reply,
+                }
+            }
+        },
+    )
+}
+
+/// The successful sign-in `reply` as the opening's lines: the session it answered, then the reads.
+async fn continued(reply: Response, page: Page, asked: Vec<String>) -> Response {
+    let (mut head, body) = reply.into_parts();
+    let bytes = match body.collect().await {
+        Ok(collected) => collected.to_bytes(),
+        Err(error) => {
+            return ApiError::internal(error).into_response_for(&orch_types::new_id().to_string());
+        }
+    };
+    let access = serde_json::from_slice::<serde_json::Value>(&bytes)
+        .ok()
+        .and_then(|session| Some(session.get("access_token")?.as_str()?.to_owned()));
+    let Some(access) = access else {
+        return Response::from_parts(head, Body::from(bytes));
+    };
+    // A line ends at its newline; the session's JSON has none but between its tokens.
+    let mut first = br#"{"session":"#.to_vec();
+    first.extend(bytes.iter().map(|byte| {
+        if matches!(byte, b'\n' | b'\r') {
+            b' '
+        } else {
+            *byte
+        }
+    }));
+    first.extend_from_slice(b"}\n");
+    match page.lines(first, Some(&access), asked) {
+        Ok(lines) => {
+            // Every header of the plain answer stays (the cookies, the request's identifier); its length does not.
+            head.headers.remove(header::CONTENT_LENGTH);
+            let mut reply = Response::from_parts(head, lines);
+            lined(&mut reply);
+            reply
+        }
+        Err(error) => error.into_response_for(&orch_types::new_id().to_string()),
+    }
 }
 
 /// One read, through the browser's own route for it.

@@ -33,7 +33,9 @@ import { ItemFrame } from '@/features/timeline/ItemActions';
 import { RawCall, useRawCall } from '@/features/timeline/RawCall';
 import { timelineUi, useThreadUi } from '@/features/timeline/state';
 import { describeStep, stepFailed, type ToolItem } from '@/features/timeline/titles';
+import { StepDecision } from '@/features/timeline/items/Approval';
 import { StepState } from '@/features/timeline/items/StepState';
+import { stepApprovals, stepRunMs } from '@/features/timeline/approvalSteps';
 import { SubagentRow } from '@/features/timeline/items/SubagentRow';
 import { CommandDisplay } from '@/features/timeline/tools/Command';
 import { FileChangeDisplay } from '@/features/timeline/tools/FileChange';
@@ -132,6 +134,8 @@ function ToolCallRowView({ item }: { item: ToolItem }) {
   const recorded = useRecordedItem(context.threadId, item);
   const thread = useThreadPart(context.threadId, (view) => view.thread);
   const ui = useThreadUi(context.threadId);
+  // What a person decided about this step's request is told here, in its opened detail, not as a card of its own.
+  const decided = useThreadPart(context.threadId, (view) => stepApprovals(view).approvalOf.get(item.id));
   const title = describeStep(item, t);
   const failed = stepFailed(item);
   const running = item.status === 'in_progress' && !recorded;
@@ -141,7 +145,8 @@ function ToolCallRowView({ item }: { item: ToolItem }) {
   const open = ui.steps.get(item.id) ?? (context.detail !== 'normal' && context.readOnly !== true && running);
   const raw = ui.raw.has(item.id);
   const copies = useRawCopies(item, open);
-  const tookMs = running ? Math.max(0, now - Date.parse(item.payload.started_at)) : item.payload.duration_ms;
+  // Its time is its run: the wait for its approval is told once, by the turn.
+  const tookMs = stepRunMs(item, decided, running ? now : null);
   const took = tookMs === null || tookMs < 1000 ? null : formatSpan(tookMs, format);
   const Icon = ICONS[tool.kind];
   const singleFile = tool.kind === 'file_change' && tool.changes.length === 1 ? tool.changes[0] : undefined;
@@ -201,6 +206,7 @@ function ToolCallRowView({ item }: { item: ToolItem }) {
         {copies.feedback}
         {open && (
           <div className="ml-4 flex flex-col gap-2 border-l border-border pl-3">
+            {decided !== undefined && <StepDecision item={decided} />}
             {raw ? <RawCall item={item} /> : <Display item={item} />}
           </div>
         )}

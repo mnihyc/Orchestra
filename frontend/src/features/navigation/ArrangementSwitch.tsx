@@ -22,7 +22,7 @@ export function ArrangementSwitch({ value, onChange, wide = false }: { value: Na
       return wide ? <Button key={choice} size="sm" variant="ghost" icon={icon} aria-pressed={selected} className={selected ? 'bg-surface shadow-sm' : undefined} onClick={() => onChange(choice)}>{t(`navigation.arrangement.${choice}View`)}</Button>
         : <IconButton key={choice} size="sm" label={t(`navigation.arrangement.${choice}`)} icon={icon} pressed={selected} className={selected ? 'bg-surface shadow-sm' : undefined} onClick={() => onChange(choice)} />;
     })}
-  </span><DeviceChoiceFacts observation={observation} current={t(`navigation.arrangement.${value}View`)} saved={saved === undefined ? undefined : t(`navigation.arrangement.${saved}View`)} />{wide && <Hint id="navigation-arrangements" popover />}</span>;
+  </span><DeviceChoiceFacts observation={observation} current={t(`navigation.arrangement.${value}View`)} saved={saved === undefined ? undefined : t(`navigation.arrangement.${saved}View`)} subject={t('navigation.arrangement.label')} />{wide && <Hint id="navigation-arrangements" popover />}</span>;
 }
 
 export function RecentOrderSelect({ value, onChange }: { value: RecentOrder; onChange: (value: RecentOrder) => void }) {

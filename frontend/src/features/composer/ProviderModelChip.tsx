@@ -127,9 +127,14 @@ export function ProviderModelChip({ providers, current, name, onModel, disabled,
     else modelsOff.push(kept);
   }
   groups.push({ id: 'ask', label: t('composer.pick.provider.ask'), always: true, rows: [...aside('ask'), ...modelsToAsk] }, { id: 'off', label: t('composer.pick.provider.off'), always: true, rows: [...aside('off'), ...modelsOff] });
+  // A model name that stands in more than one row is told apart by its provider, in the row's own words; a name that stands once stays as it is.
+  const times = new Map<string, number>();
+  for (const group of groups) for (const row of group.rows) times.set(row.name, (times.get(row.name) ?? 0) + 1);
+  const told: PickGroup[] = groups.map((group) => ({ ...group, rows: group.rows.map((row) => (row.place ?? '') === '' || (times.get(row.name) ?? 0) < 2 ? row
+    : { ...row, name: `${row.name}${t('resourceFacts.separator')}${row.place}`, place: undefined }) }));
   return <ChoiceChip what={what} value={name} control="model" disabled={disabled === true} reason={reason} title={name} searchLabel={searchLabel}
     {...(open === undefined ? {} : { open })} onOpenChange={(next) => { setHistoryOpen(next); onOpenChange?.(next); }}
-    groups={groups} above={above}
+    groups={told} above={above}
     below={<>
       <ReadFeedback reads={[history.read]} pending={history.read.isFetching && history.history === undefined} />
       {asking !== null && <AccessRequest key={JSON.stringify([asking.provider.id, asking.model])} fixed peopleAsChips objectId={asking.provider.id}

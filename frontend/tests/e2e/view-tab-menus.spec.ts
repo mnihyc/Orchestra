@@ -24,6 +24,13 @@ for (const width of [400, 1440]) for (const theme of ['light', 'dark'] as const)
       await expect(page.getByRole('tree', { name: 'Organizations, projects, topics and threads', exact: true, includeHidden: true })).toHaveCount(0);
       expect(requests.filter((request) => request === `GET /api/v1/orgs/${ACME.org}/tree`)).toEqual([]);
     }
+    if (width !== 400) {
+      // The bar loads the threads of a topic when the topic is opened, and a caption says where its thread lies only where another thread
+      // of the same name is known (bounded tree pages): open the topic that holds the second Main thread.
+      const other = page.getByRole('tree', { name: 'Organizations, projects, topics and threads', exact: true }).getByRole('treeitem', { name: /Upgrade deps/ }).first();
+      await other.focus(); await page.keyboard.press('ArrowRight');
+      await expect(page.getByRole('tree', { name: 'Organizations, projects, topics and threads', exact: true }).getByText('Main thread', { exact: true })).toHaveCount(2);
+    }
     await expect(selected).toHaveText(width === 400 ? 'Main thread' : qualifiedCaption);
     const longCaption = await selected.locator('[data-view-tab-title]').evaluate((element) => {
       const previous = element.textContent;

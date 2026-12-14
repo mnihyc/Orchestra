@@ -1,32 +1,31 @@
 /** Actual browser geometry for marked names, org marks, and complete words on the sign-in tiles. */
 import { expect, test } from '@playwright/test';
-import type { EverythingRowPage, Machine, MeBootstrapReply, Org } from '../../src/generated/api-types.ts';
-import { scenario, signIn } from './support.ts';
+import type { EverythingRowPage, Machine, MachineListRow, MeBootstrapReply, Org } from '../../src/generated/api-types.ts';
+import { changeReads, readChange, scenario, signIn } from './support.ts';
 import { signInForManagement } from './admin-mode-support.ts';
 
 test.beforeEach(async () => { await scenario(); });
 
 test('a marked machine keeps its whole short name at 1440 and 400 pixels', async ({ page }) => {
   // These are presentation projections of full fixture rows, not a second authority evaluator.
-  const marked = (machine: Machine): Machine => ({ ...machine, name: 'alice-laptop', access: { ...machine.access!,
+  const marked = <Row extends Machine | MachineListRow>(machine: Row): Row => ({ ...machine, name: 'alice-laptop', access: { ...machine.access!,
     permissions: machine.access?.permissions ?? [], administers: machine.access?.administers ?? false, admin_only: [], participating: false, admin_access: { place: 'system', private: false } } });
-  // Resource lists now read the native inventory; direct reads retain the same presentation fixture.
-  await page.route(/\/api\/v1\/everything(?:\?|$)/, async (route) => {
-    const response = await route.fetch();
-    const body = await response.json() as EverythingRowPage;
-    const first = body.items.find((row) => row.resource?.kind === 'machine');
-    if (first === undefined) throw new Error('The scenario needs a complete machine fixture');
-    await route.fulfill({ response, json: { ...body, items: body.items.map((row) => row.id === first.id && row.resource?.kind === 'machine'
-      ? { ...row, name: 'alice-laptop', resource: { kind: 'machine', value: marked(row.resource.value) } } : row) } });
-  });
-  await page.route(/\/api\/v1\/machines(?:\?|$)/, async (route) => {
-    const response = await route.fetch();
-    const body: unknown = await response.json();
-    if (!Array.isArray(body)) throw new Error('Expected the complete machines list');
-    const machine = (body as Machine[])[0];
-    if (machine === undefined) throw new Error('The scenario needs a complete machine fixture');
-    await route.fulfill({ json: [marked(machine)] });
-  });
+  // Resource lists now read the native inventory; direct reads retain the same presentation fixture. The page asks them by
+  // itself or as lines of its opening request: the change is made where either arrives.
+  await changeReads(page, [
+    readChange<EverythingRowPage>(/^\/everything$/, (body) => {
+      const first = body.items.find((row) => row.resource_row?.kind === 'machine');
+      if (first === undefined) throw new Error('The scenario needs a complete machine fixture');
+      return { ...body, items: body.items.map((row) => row.id === first.id && row.resource_row?.kind === 'machine'
+        ? { ...row, name: 'alice-laptop', resource_row: { kind: 'machine', value: marked(row.resource_row.value) } } : row) };
+    }),
+    readChange<Machine[]>(/^\/machines$/, (body) => {
+      if (!Array.isArray(body)) throw new Error('Expected the complete machines list');
+      const machine = body[0];
+      if (machine === undefined) throw new Error('The scenario needs a complete machine fixture');
+      return [marked(machine)];
+    }),
+  ]);
   await signInForManagement(page);
   await page.goto('/resources/machines');
   const name = page.getByRole('link', { name: 'alice-laptop', exact: true });
@@ -49,22 +48,14 @@ test('the actual org rail distinguishes a team from a personal space with the sa
   };
   // The shell receives its orgs in the joined bootstrap rather than a second org-list request; signing in at the
   // entrance takes the same shell inside its landing read.
-  await page.route(/\/api\/v1\/me\/bootstrap(?:\?|$)/, async (route) => {
-    const response = await route.fetch();
-    const body = await response.json() as MeBootstrapReply;
-    await route.fulfill({ response, json: { ...body, orgs: names(body.orgs) } });
-  });
-  await page.route(/\/api\/v1\/me\/landing(?:\?|$)/, async (route) => {
-    const response = await route.fetch();
-    const body = await response.json() as { shell: MeBootstrapReply };
-    await route.fulfill({ response, json: { ...body, shell: { ...body.shell, orgs: names(body.shell.orgs) } } });
-  });
-  await page.route(/\/api\/v1\/orgs(?:\?|$)/, async (route) => {
-    const response = await route.fetch();
-    const body: unknown = await response.json();
-    if (!Array.isArray(body)) throw new Error('Expected the complete org list');
-    await route.fulfill({ json: names(body as Org[]) });
-  });
+  await changeReads(page, [
+    readChange<MeBootstrapReply>(/^\/me\/bootstrap$/, (body) => ({ ...body, orgs: names(body.orgs) })),
+    readChange<{ shell: MeBootstrapReply }>(/^\/me\/landing$/, (body) => ({ ...body, shell: { ...body.shell, orgs: names(body.shell.orgs) } })),
+    readChange<Org[]>(/^\/orgs$/, (body) => {
+      if (!Array.isArray(body)) throw new Error('Expected the complete org list');
+      return names(body);
+    }),
+  ]);
   await signIn(page);
   const rail = page.getByRole('navigation', { name: 'Orgs and your own places', exact: true });
   await expect(rail.getByRole('link', { name: /Ben Barker/ })).toContainText('Bn');

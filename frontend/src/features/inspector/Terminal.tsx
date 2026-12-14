@@ -6,6 +6,7 @@
  * scrolled past above it. At as many shells as is allowed, "+" asks which to give up instead of refusing. Opening
  * is refused with the reason in words where the environment, a policy or the machine's owner forbids it.
  */
+import { machineShuts, ShutWords, shutParts, shutWords } from '@/features/files/machineDoors';
 import { useViewInstance } from '@/features/workbench/instance';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { Plus, SquareTerminal, TriangleAlert, X } from 'lucide-react';
@@ -155,8 +156,10 @@ export function TerminalPanel({ access, tab }: { access: EnvironmentWorkspaceAcc
   const others = environment === undefined ? 0 : environment.threads.filter((one) => one.thread.id !== door.threadId).length + environment.threads_hidden;
   // The reported environment switch is one definite gate; policies whose effective result is
   // not reported here remain the service's decision. Existing shells and recordings stay useful.
-  const reason = environment?.terminal === false ? 'environment_switch_off' : notAllowedReason(open.error);
-  const openingBlocked = environment?.terminal === false ? t('terminal.refused.environment_switch_off') : false;
+  // Where the machine's own policy is what keeps it off, the switch cannot help: the machine's own refusal says so.
+  const switchOff = environment?.terminal === false ? (machineShuts(environment, 'terminal') === null ? 'environment_switch_off' as const : 'machine_policy' as const) : null;
+  const reason = switchOff ?? notAllowedReason(open.error);
+  const openingBlocked = environment === undefined || switchOff === null ? false : switchOff === 'machine_policy' ? shutWords(t, environment, 'terminal') : t('terminal.refused.environment_switch_off');
 
   if (shells.error !== null && shells.data === undefined) return <ErrorState compact className="h-full" error={shells.error} onRetry={() => void shells.refetch()} />;
   if (shells.data === undefined) return <SkeletonRows read={shells} rows={3} />;
@@ -236,7 +239,7 @@ export function TerminalPanel({ access, tab }: { access: EnvironmentWorkspaceAcc
       </div>}
       {reason !== null && (
         <InlineAlert tone="warning" className="m-1" title={t('terminal.refused.title')}>
-          {t(`terminal.refused.${reason}`, { machine: environment?.machine?.name ?? access.environment.name })}
+          {reason === 'machine_policy' && environment !== undefined ? <ShutWords parts={shutParts(t, environment, 'terminal')} /> : t(`terminal.refused.${reason}`, { machine: environment?.machine?.name ?? access.environment.name })}
         </InlineAlert>
       )}
       {sessions.length > 0 && open.error !== null && reason === null && limit === null && <ErrorAlert error={open.error} className="m-1" />}

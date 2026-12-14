@@ -8,7 +8,7 @@
 import type { TFunction } from 'i18next';
 
 import { approvalSnapshot } from '@/features/approvals/snapshot';
-import type { Item } from '@/generated/api-types';
+import type { BackgroundWork, HarnessRequest, Item, SubagentState } from '@/generated/api-types';
 import type { ThreadView } from '@/realtime/stores/thread';
 import { firstSummaryLine } from './thinking';
 import { describeStep } from './titles';
@@ -16,6 +16,22 @@ import { describeStep } from './titles';
 type ToolItem = Extract<Item, { kind: 'tool_call' }>;
 type ApprovalItem = Extract<Item, { kind: 'approval' }>;
 export type SubagentTool = Extract<ToolItem['payload']['tool'], { kind: 'subagent' }>;
+
+/** How a sub-agent stands: its program's word for it, or what the thread's roster of background work says (`recorded`: its session ended while it ran). */
+export type SubagentStanding = SubagentState | 'lost' | 'recorded';
+
+/**
+ * The one place that says how a sub-agent stands, for its head, its foot, its row in the conversation and its entry in the agents list.
+ * Its program may close the step that started it while the sub-agent goes on (a call that was sent to the background), so the roster
+ * of background work, which is told as the work ends, has the last word; without it the step's own state stands. `archived` is a
+ * session that ended or a turn that is over: a sub-agent said to run there is not known to.
+ */
+export function subagentStanding(tool: SubagentTool, status: Item['status'], archived: boolean, task: Pick<BackgroundWork, 'state'> | undefined): SubagentStanding {
+  if (task !== undefined) return task.state === 'stopped' ? 'interrupted' : task.state;
+  const running = tool.state === 'running' || status === 'in_progress';
+  if (running) return archived ? 'recorded' : 'running';
+  return tool.state;
+}
 
 /** One line of a sub-agent: what it is doing now, or what it came to. */
 export interface SubagentLine { kind: 'activity' | 'result'; text: string }
@@ -75,20 +91,30 @@ export function approvalStream(view: Pick<ThreadView, 'items' | 'streams'>, item
   const approval = approvalSnapshot(item.payload.approval, item.payload.approval_id);
   if (approval?.kind !== 'harness') return null;
   const request = approval.request;
-  const about = (step: ToolItem): boolean => {
-    const tool = step.payload.tool;
-    if (request.request_kind === 'command') return tool.kind === 'command' && tool.command.trim() !== '' && tool.command === request.detail.command;
-    if (request.request_kind === 'file_change') return tool.kind === 'file_change' && request.detail.changes.some((asked) => tool.changes.some((change) => change.path === asked.path));
-    return false;
-  };
   for (const [stream, ids] of view.streams) {
     if (stream === 'main') continue;
     for (const id of ids) {
       const step = view.items.get(id);
-      if (step?.kind === 'tool_call' && step.turn_id === item.turn_id && about(step)) return stream;
+      if (step?.kind === 'tool_call' && step.turn_id === item.turn_id && approvalAbout(request, step)) return stream;
     }
   }
   return null;
+}
+
+/** Whether a request or an approval of its own waits for a person in the sub-agent whose own stream is `stream`. */
+export function subagentWaits(view: Pick<ThreadView, 'items' | 'streams'>, stream: string): boolean {
+  if (stream === '') return false;
+  if ((view.streams.get(stream) ?? []).some((id) => { const held = view.items.get(id); return held?.kind === 'approval' && held.status === 'pending'; })) return true;
+  for (const item of view.items.values()) if (item.kind === 'approval' && item.status === 'pending' && approvalStream(view, item) === stream) return true;
+  return false;
+}
+
+/** Whether a step is what a command or file-change request is about: the same command, or a change of one of the same files. */
+export function approvalAbout(request: HarnessRequest, step: ToolItem): boolean {
+  const tool = step.payload.tool;
+  if (request.request_kind === 'command') return tool.kind === 'command' && tool.command.trim() !== '' && tool.command === request.detail.command;
+  if (request.request_kind === 'file_change') return tool.kind === 'file_change' && request.detail.changes.some((asked) => tool.changes.some((change) => change.path === asked.path));
+  return false;
 }
 
 /** The step that started the sub-agent whose own stream is `stream`. */
