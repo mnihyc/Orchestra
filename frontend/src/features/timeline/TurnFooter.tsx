@@ -107,7 +107,7 @@ function TurnFailure({ threadId, turn, canInteract, live, manual, attempts, owne
   );
 }
 
-function TurnFooterView({ turnId, inputItemId, answered = false, lined = false }: { turnId: string; inputItemId?: string | undefined; answered?: boolean; lined?: boolean }) {
+function TurnFooterView({ turnId, inputItemId, answered = false, lined = false, runTurnIds }: { turnId: string; inputItemId?: string | undefined; answered?: boolean; lined?: boolean; runTurnIds?: readonly string[] | undefined }) {
   const { t, i18n } = useTranslation();
   const { threadId, canInteract, live, inspection, conversation, detail } = useTimelineContext();
   const turn = useConversationTurn(turnId);
@@ -121,7 +121,7 @@ function TurnFooterView({ turnId, inputItemId, answered = false, lined = false }
     }
     return before;
   });
-  const changed = useTurnChanges(threadId, turnId);
+  const changed = useTurnChanges(threadId, turnId, runTurnIds);
   if (turn === undefined) return null;
   // What stands under a turn: how it ended where no work line says so, what it ran with where that changed, the files it changed, and its acts where it has no answer to carry them.
   const facts: ReactNode[] = [];

@@ -7,11 +7,11 @@ import { type DuplicateAllowance } from '../../e2e/layout-rules-dom';
 import { inspectSettled, LAYOUT_INPUT } from '../../e2e/layout-rules-helpers';
 import { executionDisplay } from '../doubles/thread-display';
 import { RUNS_ON } from '../doubles/fixtures';
-import { ACME, bodySent, readsOneByOne, replySent, scenario, signIn, arrived } from './support';
+import { ACME, PEOPLE, bodySent, readsOneByOne, replySent, scenario, signIn, arrived } from './support';
 
 import { environmentReferenceAllowance } from './environment-reference-audit';
 
-const DOUBLE = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '41871'}`;
+const DOUBLE = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '31871'}`;
 const KEY = 'exec.version_overrides';
 const codex = { kind: 'codex', path: '/usr/local/bin/codex', version: '0.164.0', daemon: true };
 const claude = { kind: 'claude-code', path: '/usr/local/bin/claude', version: '2.1.296', daemon: false };
@@ -36,20 +36,21 @@ for (const width of [1440, 400]) for (const locale of ['en', 'zh-CN'] as const) 
     const words = locale === 'en' ? english : chinese;
     const requests: string[] = [];
     page.on('request', (request) => { const url = new URL(request.url()); if (url.pathname.startsWith('/api/v1/') && url.pathname !== '/api/v1/ws') requests.push(`${request.method()} ${url.pathname}${url.search}`); });
-    const snapshot = async (name: string, allowance?: DuplicateAllowance) => {
+    const snapshot = async (name: string, allowance?: DuplicateAllowance | DuplicateAllowance[]) => {
       await page.mouse.move(0, 0); await page.evaluate(async () => { await document.fonts.ready; });
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
-      const layout = await inspectSettled(page, { ...LAYOUT_INPUT, duplicateAllowList: allowance === undefined ? LAYOUT_INPUT.duplicateAllowList : [...LAYOUT_INPUT.duplicateAllowList, allowance] }); expect(layout.faults).toEqual([]);
+      const layout = await inspectSettled(page, { ...LAYOUT_INPUT, duplicateAllowList: allowance === undefined ? LAYOUT_INPUT.duplicateAllowList : [...LAYOUT_INPUT.duplicateAllowList, ...[allowance].flat()] }); expect(layout.faults).toEqual([]);
       const ax = await new AxeBuilder({ page }).analyze();
       expect(ax.violations.filter((row) => row.impact === 'serious' || row.impact === 'critical')).toEqual([]);
       await info.attach(name, { body: await page.screenshot({ fullPage: true, animations: 'disabled' }), contentType: 'image/png' });
     };
-    const cold = async (path: string, ready: () => Locator, name: string) => {
+    // `limit` is the requests of a page opening: eight, and a conversation's ninth is its summaries read (the stored summaries of the open places, batched since a21b7e4df4).
+    const cold = async (path: string, ready: () => Locator, name: string, limit = 8) => {
       // Retire the setup document before observing the cold target; cookies and current authority stay.
       await page.goto('about:blank'); const start = requests.length;
       await page.goto(path); await expect(ready()).toBeVisible(); await page.waitForLoadState('networkidle');
       await expect(page.locator('html')).toHaveAttribute('lang', locale); await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
-      const initial = requests.slice(start); expect(initial.length, initial.join('\n')).toBeLessThanOrEqual(8);
+      const initial = requests.slice(start); expect(initial.length, initial.join('\n')).toBeLessThanOrEqual(limit);
       await info.attach(`${name}-initial-requests`, { body: JSON.stringify({ count: initial.length, requests: initial }, null, 2), contentType: 'application/json' });
     };
     const region = () => page.getByRole('region', { name: words.machinePrograms.nativeTitle, exact: true });
@@ -102,7 +103,7 @@ for (const width of [1440, 400]) for (const locale of ['en', 'zh-CN'] as const) 
     let received!: (value: Record<string, unknown>) => void;
     const reopenedBootstrap = new Promise<Record<string, unknown>>((resolve) => { received = resolve; });
     const bootstrapPath = '**/api/v1/me/bootstrap';
-    await readsOneByOne(page);
+    const joinReads = await readsOneByOne(page);
     await page.route(bootstrapPath, async (route) => {
       const response = await route.fetch(); expect(response.status()).toBe(200);
       const startup = object(await response.json());
@@ -113,7 +114,7 @@ for (const width of [1440, 400]) for (const locale of ['en', 'zh-CN'] as const) 
       const startup = await reopenedBootstrap;
       expect(object(startup.person).id).toBe(by.id);
       expect(object(startup.admin_mode).as_admin).toBe(false);
-    } finally { await page.unroute(bootstrapPath); }
+    } finally { await page.unroute(bootstrapPath); await joinReads(); }
     await expect(consent()).toBeChecked(); await page.waitForLoadState('networkidle');
     await write(false); await expect(consent()).toHaveAccessibleName(words.environmentTools.anyVersion);
     await write(true);
@@ -124,8 +125,7 @@ for (const width of [1440, 400]) for (const locale of ['en', 'zh-CN'] as const) 
     const detail = "Codex on ada-laptop is unknown; this agent runs 0.165.0. An environment manager can allow it on the environment's page.";
     await control('/thread/emit', { thread: ACME.mainThread, rows: { thread: { state: 'blocked', blocked: { reason: 'binding_invalid', detail, sandbox: null }, display: executionDisplay('blocked') } } });
     const openEnvironment = () => page.getByRole('link', { name: words.resourceFacts.openEnvironment, exact: true });
-    const threadOpening = page.waitForResponse((response) => response.request().method() === 'GET' && new URL(response.url()).pathname === `/api/v1/threads/${ACME.mainThread}/opening`);
-    await cold(`/thread/${ACME.mainThread}`, openEnvironment, 'thread');
+    await cold(`/thread/${ACME.mainThread}`, openEnvironment, 'thread', 9);
     const line = words.environmentTools.versionMismatch.replace('{{machine}}', 'ada-laptop').replace('{{programVersion}}', words.environmentTools.unknownVersion).replace('{{agentVersion}}', '0.165.0');
     await expect(page.getByText(line, { exact: true })).toBeVisible();
     const mismatch = page.getByRole('alert').filter({ has: page.getByText(line, { exact: true }) });
@@ -134,8 +134,11 @@ for (const width of [1440, 400]) for (const locale of ['en', 'zh-CN'] as const) 
     let allowance: DuplicateAllowance | undefined;
     const status = page.locator('[data-status-place="bar"] [data-status-item="environment"] > button');
     if (await status.isVisible()) {
-      const nativeOpening = await threadOpening; expect(nativeOpening.status()).toBe(200);
-      const nativeThread = object(object(await replySent(nativeOpening)).sync).thread;
+      // The opening came with the page's session (a line of POST /auth/session/open); the native projection is read outside the page.
+      const login = await fetch(`${DOUBLE}/api/v1/auth/login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ login: PEOPLE.ada.login, password: PEOPLE.ada.password }) });
+      const token = object(await login.json()).access_token;
+      const nativeOpening = await fetch(`${DOUBLE}/api/v1/threads/${ACME.mainThread}/opening`, { headers: { Authorization: `Bearer ${String(token)}` } }); expect(nativeOpening.status).toBe(200);
+      const nativeThread = object(object(await nativeOpening.json()).sync).thread;
       const current = object(object(nativeThread).environment);
       if (typeof current.id !== 'string' || typeof current.name !== 'string' || current.id !== currentEnvironment.id) throw new Error('The current status and retained page must have one native Environment target');
       const tab = page.locator(`[role="tab"][id=${JSON.stringify(environmentTabId)}] > [data-view-tab-title]`);
@@ -153,7 +156,11 @@ for (const width of [1440, 400]) for (const locale of ['en', 'zh-CN'] as const) 
       await expect(page.locator('[data-resource-card="environment"]:visible')).toHaveCount(0);
       await info.attach('thread-reference-identity', { body: JSON.stringify({ environment: current, tabId: environmentTabId, tabUrl: environmentTabUrl, statusUrl: href, allowance }, null, 2), contentType: 'application/json' });
     }
-    await snapshot('thread-version-blocked', allowance);
+    // An empty conversation also names its Environment in the composer's where chip (the thread screen's own, since 1122492f4c);
+    // where the retained tab and the chip meet in one layer they name one Environment, the one the tab opens.
+    const withChip: DuplicateAllowance = { text: String(currentEnvironment.name), selectors: [`[role="tab"][id=${JSON.stringify(environmentTabId)}] [data-view-tab-title]`, '[data-where-chip] span[data-overflow-text]'],
+      reason: `The retained tab and the composer's where chip both name Environment ${String(currentEnvironment.id)}, as the thread screen does by design (1122492f4c).` };
+    await snapshot('thread-version-blocked', allowance === undefined ? withChip : [allowance, withChip]);
     await openEnvironment().click(); await expect(tools()).toBeVisible(); await expect(consent()).not.toBeChecked();
     await cold(`/resources/machines/${RUNS_ON.laptop}?tab=programs`, remove, 'machine-remove');
     await remove().click(); await expect(page.getByRole('alertdialog')).toBeVisible();

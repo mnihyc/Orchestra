@@ -250,7 +250,7 @@ forwarder, which adds the key where the key is kept. Credential-shared: the
 harness runs in the environment on a copy of the credential, which the provider
 issues and renews. Handed-over: the login itself moves to one environment until
 it is returned, and a failed return prevents stopping that environment.
-Together: one machine that is both places. An adapter declares the types its
+Together: one machine that is both places; the harness runs in the workspace with its own tools and sign-in, and an adapter declares it before separated, so a thread that names nothing takes it there and takes separated when the provider and the environment are two machines. An adapter declares the types its
 harness can run in, in its own order of preference; a provider's owner says in
 which of them the provider may be used, which is their consent to what each
 type puts into an environment; a policy may narrow and order them; and a

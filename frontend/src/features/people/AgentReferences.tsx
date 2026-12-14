@@ -6,7 +6,10 @@
  * agents write them, `id:<id>` with an optional part `#n`, is drawn the same way, as the reader may read what it names.
  * An address of the application or of the web stays a link.
  */
+import { useQuery } from '@tanstack/react-query';
 import { Children, isValidElement, type ReactNode, useCallback } from 'react';
+
+import { metaQuery } from '@/api/auth';
 
 import { IdChip, SharedPathChip, TypedChip } from '@/features/people/NamedChip';
 import { idReferenceOf, referenceOfAddress } from '@/features/people/references';
@@ -34,6 +37,9 @@ function sharedLabel(node: ReactNode): string {
 }
 
 export function AgentReferences({ threadId, children }: { threadId: string; children: ReactNode }) {
+  // Which addresses are this deployment's decides which links are references (`readOrchLink`): the links are drawn again when they are known.
+  const meta = useQuery({ ...metaQuery, enabled: false }).data;
+  const addresses = JSON.stringify([meta?.public_url, meta?.alternate_urls, meta?.link_endpoints]);
   const draw = useCallback((target: string, code: boolean, fallback: ReactNode): ReactNode | null => {
     const label = sharedLabel(fallback);
     // `id:<id>#n`, as agents write references, in a link or in backquotes: resolved by what the reader may read.
@@ -46,7 +52,8 @@ export function AgentReferences({ threadId, children }: { threadId: string; chil
     }
     if (code ? pathlike(target) : treePath(target)) return <SharedPathChip threadId={threadId} path={target} code={code} fallback={fallback} />;
     return null;
-  }, [threadId]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- `addresses` is read by `referenceOfAddress` through the cache, not here.
+  }, [threadId, addresses]);
   // Without a thread there is nothing to resolve from: the text stays as it was written.
   if (threadId === '') return children;
   return <ReferenceDrawer.Provider value={draw}>{children}</ReferenceDrawer.Provider>;

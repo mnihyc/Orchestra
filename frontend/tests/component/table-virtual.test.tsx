@@ -24,6 +24,14 @@ it('gives an ordinary growing table its own bounded scroll without discarding ro
   expect(screen.getAllByRole('textbox')).toHaveLength(11);
 });
 
+it('lets the main list of a page grow with the window, and never lower than an ordinary table', () => {
+  const rows = Array.from({ length: 3 }, (_, index) => ({ id: String(index), name: `Thread ${index}` }));
+  show(<Table tall label="Threads" rows={rows} rowKey={(row) => row.id} columns={[{ id: 'name', header: 'Name', cell: (row) => row.name }]} />);
+  const region = screen.getByRole('region', { name: 'Threads' });
+  expect(region).toHaveClass('max-h-[max(24rem,calc(100dvh-31rem))]', 'md:max-h-[max(24rem,calc(100dvh-22rem))]', 'overflow-y-auto');
+  expect(region).not.toHaveClass('max-h-96');
+});
+
 it('keeps the first and later rows reachable without mounting the whole list', () => {
   vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (this: HTMLElement) {
     return this.tagName === 'TR' ? 72 : 384;
