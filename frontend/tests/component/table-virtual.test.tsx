@@ -3,6 +3,7 @@ import { fireEvent, screen, within } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import { Table } from '@/ui/Table';
 import { CompleteCollection } from '@/ui/CompleteCollection';
+import { ScrollRegion } from '@/ui/ScrollRegion';
 import { show } from './support';
 
 it('windows a first server page that already overflows its viewport', () => {
@@ -22,6 +23,14 @@ it('gives an ordinary growing table its own bounded scroll without discarding ro
   show(<Table label="Editable report" rows={rows} rowKey={(row) => row.id} columns={[{ id: 'name', header: 'Name', cell: (row) => <input aria-label={row.name} defaultValue={row.name} /> }]} />);
   expect(screen.getByRole('region', { name: 'Editable report' })).toHaveClass('max-h-96', 'overflow-y-auto');
   expect(screen.getAllByRole('textbox')).toHaveLength(11);
+});
+
+it('lets the main list of a page grow with the window, and never lower than an ordinary table', () => {
+  const rows = Array.from({ length: 3 }, (_, index) => ({ id: String(index), name: `Thread ${index}` }));
+  show(<Table tall label="Threads" rows={rows} rowKey={(row) => row.id} columns={[{ id: 'name', header: 'Name', cell: (row) => row.name }]} />);
+  const region = screen.getByRole('region', { name: 'Threads' });
+  expect(region).toHaveClass('max-h-[max(24rem,calc(100dvh-31rem))]', 'md:max-h-[max(24rem,calc(100dvh-22rem))]', 'overflow-y-auto');
+  expect(region).not.toHaveClass('max-h-96');
 });
 
 it('keeps the first and later rows reachable without mounting the whole list', () => {
@@ -119,4 +128,32 @@ it('finds a late declaration without dropping the rest of its complete source', 
   expect(screen.getByText('Declaration 0')).toBeVisible();
   expect(screen.queryByText('Declaration 1000')).toBeNull();
   expect(items).toHaveLength(1_001);
+});
+
+it('lets a table on a page grow with the page, windowed against the page scroll, and keeps a box elsewhere', () => {
+  vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (this: HTMLElement) { return this.tagName === 'TR' ? 72 : 384; });
+  vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(600);
+  const rows = Array.from({ length: 200 }, (_, index) => ({ id: String(index), name: `Row ${index}` }));
+  const columns = [{ id: 'name', header: 'Item', cell: (row: { name: string }) => row.name }];
+  show(<>
+    <div data-testid="page" data-page-scroll style={{ overflowY: 'auto' }}><Table label="On page" rows={rows} rowKey={(row) => row.id} virtual columns={columns} /></div>
+    <div style={{ overflowY: 'auto' }}><Table label="In card" rows={rows.slice(0, 20)} rowKey={(row) => row.id} columns={columns} /></div>
+  </>);
+  const region = screen.getByRole('region', { name: 'On page' });
+  expect(region).not.toHaveClass('max-h-96', 'overflow-y-auto', 'overflow-x-auto');
+  expect(screen.getByRole('region', { name: 'In card' })).toHaveClass('max-h-96', 'overflow-y-auto');
+  const table = screen.getByRole('table', { name: 'On page' });
+  expect(within(table).getAllByRole('row').length).toBeLessThan(30);
+  fireEvent.scroll(screen.getByTestId('page'), { target: { scrollTop: 7_200 } });
+  expect(within(table).getByText('Row 100')).toBeVisible();
+  expect(within(table).queryByText('Row 0')).not.toBeInTheDocument();
+});
+
+it('draws a plain list region on a page without a box of its own, and keeps its bound elsewhere', () => {
+  show(<>
+    <div data-page-scroll style={{ overflowY: 'auto' }}><ScrollRegion kind="table" label="On page" className="max-h-96 overflow-y-auto"><ul><li>One</li></ul></ScrollRegion></div>
+    <div style={{ overflowY: 'auto' }}><ScrollRegion kind="table" label="In dialog" className="max-h-96 overflow-y-auto"><ul><li>Two</li></ul></ScrollRegion></div>
+  </>);
+  expect(screen.getByRole('region', { name: 'On page' }).className).not.toMatch(/max-h|overflow/u);
+  expect(screen.getByRole('region', { name: 'In dialog' })).toHaveClass('max-h-96', 'overflow-y-auto', 'overflow-x-auto');
 });

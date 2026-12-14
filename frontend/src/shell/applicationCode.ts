@@ -1,6 +1,5 @@
 /** Load the emitted application once its shell has painted, without fetching a redundant facade. */
 import { pageHtmlReads } from '@/api/htmlReads';
-import type { Locale } from '@/generated/api-types';
 import { applicationInitialization } from './applicationInitialization';
 
 const styles = new Map<string, Promise<void>>();
@@ -30,21 +29,6 @@ function stylesheet(href: string): Promise<void> {
   return pending;
 }
 
-// The sign-in document knows its two public catalogues. Start both in the device's language
-// while the application is loading, so neither rendering the shell nor entering the form needs another flight.
-export function preloadLoginWords(locale: Locale): void {
-  const words = document.querySelector<HTMLMetaElement>('meta[name="orch-login-words"]');
-  if (words === null) return;
-  for (const part of words.content.split(' ')) {
-    const link = document.createElement('link');
-    link.rel = 'preload';
-    link.as = 'fetch';
-    link.crossOrigin = 'anonymous';
-    link.href = ownUrl(`assets/words/${locale}-${part}.json`);
-    document.head.append(link);
-  }
-}
-
 /** Fonts cannot occupy the connections needed to paint the first shell or dispatch its code. */
 function preloadFonts(): void {
   for (const link of document.querySelectorAll<HTMLLinkElement>('link[data-orch-font]')) link.media = 'all';
@@ -59,7 +43,7 @@ export async function loadApplication(): Promise<unknown> {
     link.rel = 'modulepreload'; link.href = href; link.crossOrigin = 'anonymous';
     document.head.appendChild(link);
   }
-  const ready = Promise.all(application.styles.map((file) => stylesheet(ownUrl(file))));
+  const ready = Promise.all([...application.styles.map((file) => stylesheet(ownUrl(file))), pageHtmlReads()?.sheetsReady]);
   preloadFonts();
   await ready;
   return startApplication(href, application.initializers);
