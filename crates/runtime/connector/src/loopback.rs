@@ -1084,6 +1084,9 @@ mod reach {
         pub directory: String,
         /// Where the agent starts inside it.
         pub cwd: String,
+        /// The agent program's own working directory where it runs apart from its tools; `None` where it runs in
+        /// the thread's directory.
+        pub program_directory: Option<String>,
         /// The mounts that are attached.
         pub mounts: Vec<ReachMount>,
         /// The sandbox mode of the turn that runs, or of the session until a turn is started.
@@ -1109,6 +1112,7 @@ mod reach {
                 tool_set: open.exec.tool_set.clone(),
                 directory: open.directory.clone(),
                 cwd: open.cwd.clone(),
+                program_directory: None,
                 mounts: open
                     .mounts
                     .iter()

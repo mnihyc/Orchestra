@@ -128,6 +128,12 @@ async fn edge(world: &World) -> Edge {
     // The shipped entrypoint creates these empty includes when HTTPS is off.
     std::fs::write(directory.join("frontend-https.conf"), "").unwrap();
     std::fs::write(directory.join("ports-https.conf"), "").unwrap();
+    // ... the generation of the served files that `deploy/frontend.sh` writes before nginx starts,
+    std::fs::write(
+        directory.join("frontend-generation.conf"),
+        "map \"\" $orch_frontend_generation { default \"\"; }\n",
+    )
+    .unwrap();
     // ... and the room for a human check's service, empty where none is chosen.
     std::fs::write(
         directory.join("frontend-csp.conf"),
@@ -196,6 +202,10 @@ async fn edge(world: &World) -> Edge {
         )
         .replace("/tmp/frontend-https.conf", "/fixture/frontend-https.conf")
         .replace("/tmp/ports-https.conf", "/fixture/ports-https.conf")
+        .replace(
+            "/tmp/frontend-generation.conf",
+            "/fixture/frontend-generation.conf",
+        )
         .replace("/tmp/frontend-csp*.conf", "/fixture/frontend-csp.conf");
     std::fs::write(directory.join("nginx.conf"), nginx).unwrap();
     drop(front);

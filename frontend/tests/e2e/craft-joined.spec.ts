@@ -3,7 +3,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { RUNS_ON } from '../doubles/fixtures.ts';
 import { ACME, scenario, signIn, mainArea, screenAddress } from './support.ts';
 
-const DOUBLE = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '41871'}`;
+const DOUBLE = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '31871'}`;
 async function ports(path: string, body: unknown = {}) {
   const reply = await fetch(`${DOUBLE}/__double/ports${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
   if (!reply.ok) throw new Error(`ports fixture refused ${path}: ${reply.status}`);

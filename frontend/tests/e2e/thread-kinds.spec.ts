@@ -32,6 +32,15 @@ async function open(page: Page, height = WINDOW_HEIGHT): Promise<string[]> {
 
 const pendingApprovals = (page: Page) => page.getByRole('region', { name: 'Waiting for approval', exact: true });
 
+/** Waiting requests stand one at a time above the composer, the oldest first, with a pager: this pages on until the one named is shown. */
+async function waiting(page: Page, name: string) {
+  const card = pendingApprovals(page).getByRole('region', { name, exact: true });
+  const next = pendingApprovals(page).getByRole('button', { name: 'Next request', exact: true });
+  for (let step = 0; step < 12 && !(await card.isVisible()); step += 1) await next.click();
+  await expect(card).toBeVisible();
+  return card;
+}
+
 test('every kind of item and of step is drawn, says what it is, and breaks nothing', async ({ page }) => {
   const broken = await open(page);
   const log = conversation(page);
@@ -70,10 +79,13 @@ test('every kind of item and of step is drawn, says what it is, and breaks nothi
   await expect(log.locator('[data-item="err-1"]').getByRole('alert')).toContainText('The operation stopped before it finished. Retry it from its controls.');
 
   // Four requests that are a button wait, two that are more, and one was answered.
+  // They stand one at a time, the oldest first: the pager says how many wait and each one is paged to.
   const approvals = pendingApprovals(page);
-  await expect(approvals.getByRole('button', { name: /^Allow once · / })).toHaveCount(4);
+  await expect(approvals.getByText(/^1 of \d+$/)).toBeVisible();
   for (const target of ['rm -rf build && npm run build', 'Change src/login.ts', 'More permissions', 'Something else the harness asks']) {
-    await expect(approvals.getByRole('button', { name: `Allow once · ${target}`, exact: true })).toBeVisible();
+    const button = approvals.getByRole('button', { name: `Allow once · ${target}`, exact: true });
+    for (let step = 0; step < 12 && !(await button.isVisible()); step += 1) await approvals.getByRole('button', { name: 'Next request', exact: true }).click();
+    await expect(button).toBeVisible();
   }
   await expect(log.getByRole('button', { name: /^Run npm install Allow once by Grace Hopper\b/u })).toBeVisible();
 
@@ -109,7 +121,7 @@ test('a conversation shorter than its window is drawn whole, from its first row 
 
 test('questions of the agent are answered in place, one option, several, and words of one’s own', async ({ page }) => {
   await open(page);
-  const card = pendingApprovals(page).getByRole('region', { name: 'The agent asks you' });
+  const card = await waiting(page, 'The agent asks you');
   await expect(card).toBeVisible();
   // Nothing is sent before every question has its answer.
   await expect(card.getByRole('button', { name: 'Send answers' })).toBeDisabled();
@@ -125,7 +137,7 @@ test('questions of the agent are answered in place, one option, several, and wor
 
 test('a form an MCP server asks for is filled in place and accepted', async ({ page }) => {
   await open(page);
-  const card = pendingApprovals(page).getByRole('region', { name: 'The tracker asks for details' });
+  const card = await waiting(page, 'The tracker asks for details');
   await expect(card).toBeVisible();
   await expect(card.getByText('The tracker needs a few details to file the issue.')).toBeVisible();
   // What it needs comes first: the answer cannot be sent without it.
@@ -141,7 +153,7 @@ test('a form an MCP server asks for is filled in place and accepted', async ({ p
 
 test('a form an MCP server asks for can be declined', async ({ page }) => {
   await open(page);
-  const card = pendingApprovals(page).getByRole('region', { name: 'The tracker asks for details' });
+  const card = await waiting(page, 'The tracker asks for details');
   await card.getByRole('button', { name: 'Decline' }).click();
   await expect(card).toHaveCount(0);
   await expect(conversation(page).getByRole('button', { name: /^The tracker asks for details.*Denied/ })).toBeVisible();
@@ -149,13 +161,16 @@ test('a form an MCP server asks for can be declined', async ({ page }) => {
 
 test('a change to files and more permissions are decided with the options the harness gave', async ({ page }) => {
   await open(page);
-  const files = pendingApprovals(page).getByRole('region', { name: 'Change src/login.ts' });
+  const files = await waiting(page, 'Change src/login.ts');
   await expect(files).toBeVisible();
   await expect(files.getByRole('table', { name: /src\/login\.ts/ })).toContainText('return redirect(next ?? "/");');
   await files.getByRole('button', { name: 'Deny' }).click();
-  await expect(conversation(page).getByRole('button', { name: /^Change src\/login\.ts.*Deny by Ada Lovelace/ })).toBeVisible();
+  // A decided change is told by its own step, in the step's opened detail; the card leaves the dock.
+  const edited = conversation(page).getByRole('button', { name: /^Edited src\/login\.ts/ });
+  await edited.click();
+  await expect(conversation(page).locator('[data-step-decision]').filter({ hasText: /Denied.*Ada Lovelace/ })).toBeVisible();
 
-  const permissions = pendingApprovals(page).getByRole('region', { name: 'More permissions' });
+  const permissions = await waiting(page, 'More permissions');
   await expect(permissions).toBeVisible();
   await expect(permissions.getByText('To fetch packages')).toBeVisible();
   await permissions.getByRole('button', { name: 'Allow for this session' }).click();

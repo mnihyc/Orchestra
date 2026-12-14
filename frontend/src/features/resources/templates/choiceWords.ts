@@ -10,7 +10,9 @@ export function useTemplateChoiceWords(driver = 'docker') {
     const key = displayValue(value);
     const declared = record(record(schema['x-choices'])[key]);
     const fallbackName = typeof declared.name === 'string' && declared.name!=='' ? declared.name : key===''?'""':key;
-    const fallbackDescription = typeof declared.description === 'string' ? declared.description : typeof schema.description === 'string' ? schema.description : '';
+    // A choice says what is its own. What the whole field is about is said once, by the field (its help), and is not
+    // repeated under every choice, where one line cuts it.
+    const fallbackDescription = typeof declared.description === 'string' ? declared.description : '';
     const prefix = `templates.choices.${fieldPath(parts)}.${key}`;
     const nameKey = `${prefix}.name`;
     const descriptionKey = `${prefix}.description`;

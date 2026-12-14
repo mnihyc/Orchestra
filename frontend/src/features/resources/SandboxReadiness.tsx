@@ -23,28 +23,45 @@ function needed(value:EnvironmentSandboxReadiness) {
   return usable.reduce<Mode|null>((lowest,mode)=>lowest===null || ORDER[mode]<ORDER[lowest]?mode:lowest,null);
 }
 
-/** The same words appear in the machine's readiness and the blocked thread's status. */
-export function sandboxWords(value:EnvironmentSandboxReadiness,t:TFunction):string {
-  const report=value.sandbox;
-  const name=value.machine?.name ?? value.environment.name;
+/** What the tools that carry out a turn's commands can enforce on `name`, the machine or the environment, in one
+ * sentence: the agent's own tools, or the executor's that run them instead. */
+export function sandboxCapability(report:SandboxReadiness,name:string,t:TFunction):string {
   const reference='executor_ref' in report?report.executor_ref:null;
   const executor=report.executor===null?t('sandboxReadiness.nativeTools'):executorTitle(reference,currentLocale()) ?? t('sandboxReadiness.executorUnknown');
   const mode=(mode:Mode)=>t(`sandboxReadiness.modes.${mode}.name`);
-  const capability=report.enforceable.length===0?t('sandboxReadiness.unreported',{name,executor}):
+  return report.enforceable.length===0?t('sandboxReadiness.unreported',{name,executor}):
     report.enforceable.length===1 && report.enforceable[0]==='open'?t('sandboxReadiness.unconfined',{name,executor}):
       t('sandboxReadiness.enforces',{name,executor,modes:report.enforceable.map(mode).join(', ')});
-  const limit=t('sandboxReadiness.limit',{requested:mode(report.requested),widest:mode(report.widest),source:t(`sandboxReadiness.sources.${report.source}.name`)});
-  const templateLimit=report.template_limit;
-  const template=templateLimit===null?'':t('sandboxReadiness.templateLimit',{mode:mode(templateLimit)});
-  if (report.ready) return `${capability} ${limit} ${template}`.trim();
+}
+
+/** Why a level cannot be had, as a clause: the program's own sentence, or what the tools that carry out the commands report. */
+export function sandboxCause(report:SandboxReadiness,name:string,t:TFunction):string {
+  const own=report.reason?.trim();
+  return (own!==undefined && own!=='' ? own : sandboxCapability(report,name,t)).replace(/\.$/,'');
+}
+
+/** The same words appear in the machine's readiness and the blocked thread's status: where the level cannot be had, two short
+ * sentences, what cannot be had and why as a fact, then the one act. */
+export function sandboxWords(value:EnvironmentSandboxReadiness,t:TFunction):string {
+  const report=value.sandbox;
+  const name=value.machine?.name ?? value.environment.name;
+  const mode=(mode:Mode)=>t(`sandboxReadiness.modes.${mode}.name`);
+  if (report.ready) {
+    const capability=sandboxCapability(report,name,t);
+    const limit=t('sandboxReadiness.limit',{requested:mode(report.requested),widest:mode(report.widest),source:t(`sandboxReadiness.sources.${report.source}.name`)});
+    const templateLimit=report.template_limit;
+    const template=templateLimit===null?'':t('sandboxReadiness.templateLimit',{mode:mode(templateLimit)});
+    return `${capability} ${limit} ${template}`.trim();
+  }
+  const said=t('sandboxReadiness.cannot',{mode:mode(report.requested),place:value.environment.name,machine:name,cause:sandboxCause(report,name,t)});
   const target=needed(value);
-  if (target===null) return `${capability} ${limit} ${t(report.enforceable.length===0?'sandboxReadiness.probe':'sandboxReadiness.changeAgent')}`;
-  const acts:string[]=[];
-  if (ORDER[report.requested]<ORDER[target]) acts.push(t('sandboxReadiness.changePlace',{mode:mode(target)}));
-  if (ORDER[report.machine_limit]<ORDER[target]) acts.push(t('sandboxReadiness.changeMachine',{mode:mode(target)}));
-  if (templateLimit!==null && ORDER[templateLimit]<ORDER[target]) acts.push(t('sandboxReadiness.changeTemplate',{mode:mode(target)}));
-  acts.push(t('sandboxReadiness.alternative',{mode:mode(report.requested)}));
-  return `${capability} ${limit} ${template} ${acts.join(' ')}`.trim();
+  const templateLimit=report.template_limit;
+  const act=target===null?t(report.enforceable.length===0?'sandboxReadiness.probe':'sandboxReadiness.changeAgent')
+    :ORDER[report.requested]<ORDER[target]?t('sandboxReadiness.changePlace',{mode:mode(target)})
+      :ORDER[report.machine_limit]<ORDER[target]?t('sandboxReadiness.changeMachine',{mode:mode(target)})
+        :templateLimit!==null && ORDER[templateLimit]<ORDER[target]?t('sandboxReadiness.changeTemplate',{mode:mode(target)})
+          :t('sandboxReadiness.alternative',{mode:mode(report.requested)});
+  return `${said} ${act}`;
 }
 
 /** Links only offer machine management when the server grants that authority. */
@@ -64,14 +81,16 @@ export function SandboxReadinessNotice({value,here=false,onRecover}:{value:Envir
   const {t}=useTranslation();
   const title=t(value.sandbox.ready?'sandboxReadiness.ready':'sandboxReadiness.blocked',{name:value.environment.name});
   return <InlineAlert tone={value.sandbox.ready?'success':'warning'} title={t(value.sandbox.ready?'sandboxReadiness.ready':'sandboxReadiness.blocked',{name:value.environment.name})}
-    action={<div className="flex flex-wrap items-center gap-2"><HelpHint term={title} what={<>{sandboxWords(value,t)}{value.sandbox.reason===null?null:<p>{value.sandbox.reason}</p>}</>} />
+    action={<div className="flex flex-wrap items-center gap-2"><HelpHint term={title} what={<>{sandboxWords(value,t)}{value.sandbox.reason===null||!value.sandbox.ready?null:<p>{value.sandbox.reason}</p>}</>} />
       <SandboxActions value={value} here={here} />{onRecover!==undefined && <Button size="sm" onClick={onRecover}>{t('change.env.menu.move')}</Button>}</div>} />;
 }
 
-/** The individual environment uses the native comparison, without another read or a self-link. */
+/** The individual environment uses the native comparison, without another read or a self-link. While the environment is
+ * still being made nothing in it could have reported its tools yet, so nothing is said to need attention (it said so,
+ * with "Move to another machine", for the seconds a new environment takes). */
 export function EnvironmentReadinessNotice({environment}:{environment:Environment}) {
   const value=environment.sandbox_readiness;
-  if(value===undefined || value===null || value.sandbox.ready) return null;
+  if(value===undefined || value===null || value.sandbox.ready || environment.status==='provisioning') return null;
   const manage=holds(environment.access,'environment.manage');
   return <SandboxReadinessNotice value={value} here {...(manage ? {
     onRecover:()=>openChange({kind:'environment',id:environment.id,name:environment.name},{kind:'move'}),
@@ -97,7 +116,7 @@ export function MachineSandboxReadiness({ values }: { values: EnvironmentSandbox
     {visible.map(({ value, signature }) => <li key={value.environment.id} className="flex items-center gap-2">
       <Link to="/resources/environments/$id" params={{ id: value.environment.id }} className="min-w-0 flex-1 truncate text-accent underline">{value.environment.name}</Link>
       <span className={value.sandbox.ready ? 'shrink-0 whitespace-nowrap text-text-muted' : 'shrink-0 whitespace-nowrap text-warning-text'}>{t(value.sandbox.ready ? 'sandboxReadiness.modeReady' : 'sandboxReadiness.modeBlocked', { mode: t(`sandboxReadiness.modes.${value.sandbox.requested}.name`) })}</span>
-      <HelpHint term={value.environment.name} what={<>{sandboxWords(value, t)}{value.sandbox.reason === null ? null : <p>{value.sandbox.reason}</p>}</>} where={value.sandbox.ready ? undefined : <SandboxActions value={value} />} />
+      <HelpHint term={value.environment.name} what={<>{sandboxWords(value, t)}{value.sandbox.reason === null || !value.sandbox.ready ? null : <p>{value.sandbox.reason}</p>}</>} where={value.sandbox.ready ? undefined : <SandboxActions value={value} />} />
       <IconButton size="sm" icon={<X aria-hidden />} label={t('sandboxReadiness.dismiss', { name: value.environment.name })} onClick={() => setDismissed((previous) => ({ ...previous, [value.environment.id]: signature }))} />
     </li>)}
   </ul>;

@@ -5,10 +5,11 @@ import { ACME, bodySent, PEOPLE, scenario, screenAddress, signIn } from './suppo
 import { change } from './change-support.ts';
 
 type Locale = 'en' | 'zh-CN';
-/** The choices an address carries are those of the controls on the screen it names: here, only the audit list's own. */
+/** The choices an address carries are those of the controls on the screen it names: here, only the audit list's own. A list at its
+ * defaults keeps the address quiet (38ae3a28b7), so no choices at all is the ordinary reading. */
 function carriesOnly(url: URL, listPrefix: string): boolean {
   const list = url.searchParams.get('list');
-  if (list === null) return false;
+  if (list === null) return true;
   const choices: unknown = JSON.parse(list);
   return typeof choices === 'object' && choices !== null && Object.keys(choices).length > 0 && Object.keys(choices).every((name) => name.startsWith(listPrefix));
 }
@@ -64,11 +65,12 @@ for (const width of [1440, 400]) for (const theme of ['light', 'dark'] as const)
     await page.getByRole('dialog').getByRole('button', { name: caption('@common.cancel', locale), exact: true }).click();
 
     await act(page, locale, locale === 'en' ? '> settings audit' : '> 设置 审计', 'go.place-settings.audit');
-    // The audit list puts its own choices into the address once it is on screen, in the one order, with the marker; the
+    // The audit list puts its own choices into the address when they differ from its defaults, in the one order, with the marker; the
     // usage board's choices, which the topic page only reads, and those of any other screen are not there.
     await expect(page).toHaveURL((url) => screenAddress(`/topic/${ACME.fixLogin}`, { tab: 'settings', section: 'audit' }).test(url.href) && carriesOnly(url, 'trace.'));
     if (width === 1440) {
-      // The tab's Copy link gives the address that the bar shows.
+      // The tab's Copy link gives the address that the bar shows: the strip takes the opened view in as a tab a moment after the address changed.
+      await expect(page.locator('[data-main-area] [data-navigation-strip="views"] [role="tab"]')).toHaveCount(3);
       await page.locator('[data-main-area] [data-navigation-strip="views"] [role="tab"][aria-selected="true"]').press('Shift+F10');
       await page.getByRole('menuitem', { name: caption('@actions.copyLink.label', locale), exact: true }).click();
       expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(page.url());

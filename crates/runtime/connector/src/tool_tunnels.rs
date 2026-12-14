@@ -147,6 +147,10 @@ pub struct ExecScope {
     /// Where the agent starts inside it.
     #[serde(default)]
     pub cwd: Option<String>,
+    /// The agent program's own working directory where it runs apart from the tools: the executor takes a path
+    /// under it as the same path under the thread's directory.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub program_directory: Option<String>,
     /// The mode the turn runs in: `read_only`, `workspace` or `open`.
     pub sandbox_mode: SandboxMode,
     /// The mounts that are attached.
@@ -1050,6 +1054,7 @@ mod tests {
             tool_set: "plain".to_owned(),
             directory: "/w/ünï".to_owned(),
             cwd: None,
+            program_directory: Some("/h/sessions/k/work".to_owned()),
             sandbox_mode: SandboxMode::ReadOnly,
             mounts: vec![ExecMount {
                 name: "src".to_owned(),

@@ -4,6 +4,12 @@
 
 mod commands;
 
+/// The static Linux build replaces musl's allocator, which is slow under many threads and large heaps (the first record
+/// of a large directory took 36.5 s with it and 14.8 s with this one).
+#[cfg(target_env = "musl")]
+#[global_allocator]
+static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 use clap::{Parser, Subcommand};
 use commands::bootstrap::{self, Options, Outcome};
 use commands::{checksum, doctor};
