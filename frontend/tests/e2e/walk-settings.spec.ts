@@ -7,10 +7,10 @@ import { inventoryRow } from '../doubles/everything-row';
 import { id, RUNS_ON } from '../doubles/fixtures';
 import { installImportFixture } from './import-support';
 import { approvalsMade, askAccess, inboxHeld, notify } from './inbox-support';
-import { ACME, replySent, scenario, signIn, screenAddress } from './support';
+import { ACME, PEOPLE, changeReads, readChange, scenario, signIn, screenAddress } from './support';
 import { requestsOf } from './start-support';
 
-const DOUBLE = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '41871'}`;
+const DOUBLE = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '31871'}`;
 
 async function language(page: Page, locale: 'en' | 'zh-CN') {
   if (locale === 'zh-CN') {
@@ -27,11 +27,10 @@ for (const locale of ['en', 'zh-CN'] as const) for (const width of [400, 1440]) 
   test(`thread opening supplies pending continuation and cancellation ${locale}/${width}/${theme}`, async ({ page }, info) => {
     await scenario(); await page.setViewportSize({ width, height: 900 }); await page.emulateMedia({ colorScheme: theme });
     await signIn(page); await language(page, locale); await page.goto('about:blank');
-    const [native] = await Promise.all([
-      page.waitForResponse((response) => new URL(response.url()).pathname === `/api/v1/threads/${ACME.mainThread}/opening`)
-        .then(replySent),
-      page.goto(`/thread/${ACME.mainThread}`),
-    ]);
+    // The page's own opening comes joined to its session (POST /auth/session/thread/{id}); the native projection is read outside the page.
+    const login = await fetch(`${DOUBLE}/api/v1/auth/login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ login: PEOPLE.ada.login, password: PEOPLE.ada.password }) });
+    const token = ((await login.json()) as { access_token: string }).access_token;
+    const native: unknown = await (await fetch(`${DOUBLE}/api/v1/threads/${ACME.mainThread}/opening`, { headers: { Authorization: `Bearer ${token}` } })).json();
     if (native === null || typeof native !== 'object' || Array.isArray(native)
       || !('pending_agent_schedules' in native)) throw new Error('Expected the native opening projection');
     const part = native.pending_agent_schedules;
@@ -52,11 +51,12 @@ for (const locale of ['en', 'zh-CN'] as const) for (const width of [400, 1440]) 
     });
     // The backend deciding case exercises native scheduling/admission; here the browser consumes
     // exactly its public four-field projection, without installing a full topic snapshot.
-    await page.route(`**/threads/${ACME.mainThread}/opening**`, async (route) => {
-      await route.fulfill({ status: 200, json: { ...native, pending_agent_schedules: { status: 'ready', data: {
-        seq, items: cancelled ? [] : [{ id: schedule, name: 'Check the CI run', state: 'active', next_run_at: '2030-01-01T21:30:00Z' }],
-      } } } });
-    });
+    const pendingPart = () => ({ status: 'ready', data: {
+      seq, items: cancelled ? [] : [{ id: schedule, name: 'Check the CI run', state: 'active', next_run_at: '2030-01-01T21:30:00Z' }],
+    } });
+    // The first paint takes it from the opening that comes with the page's session (a line of POST /auth/session/open); a later
+    // read of the opening (the refresh after Cancel) takes it from the native reader: both carry the same pending part.
+    await changeReads(page, [readChange<Record<string, unknown>>(/^\/threads\/[^/]+\/opening$/, (opening) => ({ ...opening, pending_agent_schedules: pendingPart() }))]);
     await page.route(`**/input-schedules/${schedule}`, async (route) => {
       if (route.request().method() !== 'DELETE') { await route.continue(); return; }
       cancellations.push(route.request().method()); cancelled = true; await route.fulfill({ status: 204 });
@@ -66,9 +66,11 @@ for (const locale of ['en', 'zh-CN'] as const) for (const width of [400, 1440]) 
     await expect(pending.getByText('Check the CI run', { exact: true })).toBeVisible();
     await expect(pending.getByText(words.agentSchedules.continueAt, { exact: true })).toBeVisible();
     await page.waitForLoadState('networkidle');
-    expect(reads.filter((path) => path.startsWith(`/api/v1/threads/${ACME.mainThread}/opening`))).toHaveLength(1);
+    // The opening came with the session: no separate read of it.
+    expect(reads.filter((path) => path.startsWith(`/api/v1/threads/${ACME.mainThread}/opening`))).toHaveLength(0);
     expect(reads.filter((path) => path.startsWith(`/api/v1/topics/${ACME.fixLogin}/sync`))).toEqual([]);
-    expect(traffic.length, traffic.join('\n')).toBeLessThanOrEqual(8);
+    // Eight requests open a page, and a conversation's ninth is its summaries read (batched since a21b7e4df4).
+    expect(traffic.length, traffic.join('\n')).toBeLessThanOrEqual(9);
     await info.attach('native-pending-continuation', { body: await page.screenshot(), contentType: 'image/png' });
     const refreshed = page.waitForResponse((response) => {
       const url = new URL(response.url());
@@ -86,18 +88,25 @@ for (const locale of ['en', 'zh-CN'] as const) for (const width of [400, 1440]) 
     expect((await page.request.post(`${DOUBLE}/__double/request-feeds/fixtures`)).ok()).toBe(true);
     await signIn(page); await language(page, locale); await page.goto('about:blank');
     const words = locale === 'en' ? english : chinese;
-    const trees: string[] = [];
-    page.on('request', (request) => { const path = new URL(request.url()).pathname; if (/\/orgs\/[^/]+\/tree$/.test(path)) trees.push(path); });
+    // The destination picker reads its own bounded page of places (a names page, or a searched page of a single root's
+    // tree) when it opens; the left bar's tree reads only the bounded pages of its own open branches beside it.
+    const choices: string[] = [];
+    page.on('request', (request) => {
+      const url = new URL(request.url());
+      if (url.pathname === '/api/v1/search/names' && url.searchParams.get('picker') === 'true'
+        || /\/orgs\/[^/]+\/tree$/.test(url.pathname) && url.searchParams.has('q')) choices.push(url.pathname + url.search);
+    });
     await page.goto(`/resources/mcp/${id(0x31, 1)}`);
     const picker = page.getByRole('combobox', { name: words.mcpSwitch.place, exact: true });
     await expect(picker).toBeVisible(); await page.waitForLoadState('networkidle');
-    const acme = `/api/v1/orgs/${ACME.org}/tree`, first = trees.filter((path) => path === acme).length;
-    expect(first).toBeLessThanOrEqual(1);
+    expect(choices).toEqual([]);
     await picker.click();
     const path = 'Acme / Research / Web / Fix login';
-    await page.getByRole('option', { name: path, exact: true }).click();
+    const place = page.getByRole('tree', { name: words.mcpSwitch.place, exact: true }).getByRole('treeitem', { name: path, exact: true });
+    await expect(place).toBeVisible();
+    await place.click();
     await expect(page.getByRole('button', { name: words.settings.place.clear.replace('{{path}}', path), exact: true })).toBeVisible();
-    expect(trees.filter((read) => read === acme)).toHaveLength(1);
+    expect(choices).toHaveLength(1);
     await info.attach('mcp-destination-choice', { body: await page.screenshot(), contentType: 'image/png' });
   });
 
@@ -157,9 +166,11 @@ for (const locale of ['en', 'zh-CN'] as const) for (const width of [400, 1440]) 
       if (url.pathname.endsWith(`/nodes/${ACME.fixLogin}/overview`)) metadataReads.push(url);
       if (url.pathname === '/api/v1/usage' && url.searchParams.get('scope') === `node:${ACME.fixLogin}`) usageReads.push(url);
     });
-    page.on('requestfailed', (request) => {
+    page.on('requestfailed', async (request) => {
       const url = new URL(request.url());
-      if (url.pathname.endsWith(`/nodes/${ACME.fixLogin}/binding/options`)) failed.push(request.url());
+      // A read the page gave up has no answer. Chromium also reports a routed read as aborted a few milliseconds after its answer
+      // came and was taken (the dialog shows what it carried); that is no read the page gave up.
+      if (url.pathname.endsWith(`/nodes/${ACME.fixLogin}/binding/options`) && await request.response() === null) failed.push(request.url());
       if (url.pathname === '/api/v1/usage' && url.searchParams.get('scope') === `node:${ACME.fixLogin}`) usageFailed.push(request.url());
     });
     await page.route(`**/nodes/${ACME.fixLogin}/overview**`, async (route) => {
@@ -207,11 +218,20 @@ for (const locale of ['en', 'zh-CN'] as const) for (const width of [400, 1440]) 
       await expect(draft).toHaveValue('Keep the first paint and this draft');
       await expect(dialog.getByRole('button', { name: words.start.create, exact: true })).toBeDisabled();
       await info.attach('topic-binding-change', { body: await page.screenshot(), contentType: 'image/png' });
+      // The other place is read as the dialog reads any place: its choice form, then the chosen provider in full, once each.
+      const provider = page.waitForResponse((response) => {
+        const url = new URL(response.url());
+        return url.pathname.endsWith(`/nodes/${ACME.fixLogin}/binding/options`) && url.searchParams.has('provider_id');
+      });
       releaseChanged();
       await expect(dialog.getByRole('button', { name: words.start.create, exact: true })).toBeEnabled();
+      await provider;
       await dialog.getByRole('button', { name: words.common.cancel, exact: true }).click();
       await expect(composer.getByRole('textbox')).toHaveValue('Keep the first paint and this draft');
-      expect(reads).toHaveLength(2); expect(failed).toEqual([]);
+      expect(reads).toHaveLength(3); expect(failed).toEqual([]);
+      expect(reads[1]?.searchParams.get('detail')).toBe('choice');
+      expect(reads[2]?.searchParams.get('environment_id')).toBe(RUNS_ON.sandbox);
+      expect(reads[2]?.searchParams.get('provider_id')).not.toBeNull();
       expect(metadataReads).toHaveLength(1); expect(usageReads.length).toBeLessThanOrEqual(1); expect(usageFailed).toEqual([]);
       await info.attach('topic-request-counts', { body: JSON.stringify({
         metadata: metadataReads.length, bindingEnvironments: reads.map((url) => url.searchParams.get('environment_id')),
@@ -276,7 +296,8 @@ for (const locale of ['en', 'zh-CN'] as const) for (const width of [400, 1440]) 
     const agent = dialog.getByRole('button', { name: new RegExp(`^${words.composer.row.agentName}`) });
     await expect(agent).toContainText('Codex');
     await agent.click();
-    await expect(page.getByRole('menuitemradio', { name: /^Codex/ })).toBeEnabled();
+    // The reported agent by its whole name: the fake world also offers the agent profile "Codex on ada-laptop".
+    await expect(page.getByRole('menuitemradio', { name: 'Codex', exact: true })).toBeEnabled();
     await page.keyboard.press('Escape');
     await expect(agent).toContainText('Codex');
     expect(judged).toContain(RUNS_ON.workspace);

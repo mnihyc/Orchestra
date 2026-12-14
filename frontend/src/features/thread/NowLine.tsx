@@ -85,12 +85,13 @@ export function ThreadNowProvider({ threadId, children }: { threadId: string; ch
 }
 
 /** Stop, for the turn that runs: its words and failures are the composer's, which stands beside it. */
-export function NowStop() {
+/** `says` is the tooltip of an act whose name alone does not say how far it reaches (a sub-agent's own view stops the whole turn). */
+export function NowStop({ name, says }: { name?: string; says?: string }) {
   const { t } = useTranslation();
   const context = useProvidedThreadNow();
   if (context === null) return null;
   const { now, stop, mayStop } = context;
   if (!stop.may) return null;
   const reason = !mayStop ? t(now.live ? 'composer.row.readOnly' : 'approvals.waitForLine') : null;
-  return <Tooltip content={reason}><span><StopControl stop={stop} disabled={!mayStop} inlineFeedback={false} /></span></Tooltip>;
+  return <Tooltip content={reason ?? says ?? null}><span><StopControl stop={stop} disabled={!mayStop} inlineFeedback={false} {...(name === undefined ? {} : { name })} /></span></Tooltip>;
 }

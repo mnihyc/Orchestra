@@ -143,6 +143,9 @@ pub mod recordings;
 #[path = "registry.rs"]
 pub mod registry;
 
+#[path = "request_memo.rs"]
+pub mod request_memo;
+
 #[path = "response_body.rs"]
 pub mod response_body;
 
@@ -157,6 +160,9 @@ pub mod server;
 
 #[path = "sign_in.rs"]
 pub mod sign_in;
+
+#[path = "sign_in_provider.rs"]
+pub mod sign_in_provider;
 
 #[path = "state.rs"]
 pub mod state;

@@ -31,7 +31,7 @@ import { Button } from '@/ui/Button';
 import { copyText } from '@/ui/clipboard';
 import { Hint } from '@/features/help/Hint';
 import { placeStyle, useLayerRoom } from '@/ui/layerRoom';
-import { cardClasses, floatingAttachment, floatingClasses } from '@/ui/Popover';
+import { cardClasses, floatingAttachment, floatingClasses, keptAttachment } from '@/ui/Popover';
 import { usePromptCovered } from '@/ui/PromptScope';
 import { RelativeTime } from '@/ui/RelativeTime';
 import { Skeleton } from '@/ui/Skeleton';
@@ -125,7 +125,7 @@ export function ReferenceCard({ reference, source, label, children, presentation
         </HoverCard.Portal>
       </HoverCard.Root>
       <Popover.Portal>
-        <Popover.Content ref={attachCard} side={keptPlace.side} tabIndex={-1} data-reference-card={kept ? '' : undefined} aria-hidden={kept ? undefined : true} style={covered ? { display: 'none' } : placeStyle(keptPlace)} sideOffset={6} collisionPadding={8} {...floatingAttachment} aria-label={label}
+        <Popover.Content ref={attachCard} side={keptPlace.side} tabIndex={-1} data-reference-card={kept ? '' : undefined} aria-hidden={kept ? undefined : true} style={covered ? { display: 'none' } : placeStyle(keptPlace)} sideOffset={6} collisionPadding={8} {...keptAttachment} aria-label={label}
           onOpenAutoFocus={(event) => { event.preventDefault(); card.current?.focus(); }}
           onInteractOutside={(event) => {
             if (event.target instanceof Node && chip.current?.contains(event.target)) event.preventDefault();

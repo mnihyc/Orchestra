@@ -245,7 +245,8 @@ async fn window_page(
         .await?
         .pop()
         .ok_or_else(ApiError::not_found)?;
-    let (facts, _) = super::providers::facts_shown(&row.facts, &row.facts_overrides)?;
+    let (facts, _) =
+        super::providers::facts_shown(&row.facts, &row.facts_overrides, row.listed_models)?;
     let from = date("from", &query.from)?;
     let to = date("to", &query.to)?
         .checked_add_signed(Duration::days(1))
@@ -421,7 +422,8 @@ async fn credits(
             "credits",
             source_revision,
             row.facts_at,
-            row.revision,
+            // A reading of the source moves this count; the revision of the provider's configuration does not.
+            row.observation_revision,
             &query.from,
             &query.to,
             bucket,

@@ -14,13 +14,14 @@ import tailwindcss from '@tailwindcss/vite';
 import { tanstackRouter } from '@tanstack/router-plugin/vite';
 import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vitest/config';
-import { firstWavePlugin, threadShellWorkerPlugin } from './build/first-wave';
+import { firstWavePlugin, shellWorkerPlugin } from './build/first-wave';
 import { staticChunkGroup } from './build/frame-chunks';
 import { assetFileName, inlineAsset } from './build/fonts';
 import { vocabularyPlugin } from './build/vocabulary';
 import { helpContentPlugin } from './build/help-content';
 import { releaseNoticesPlugin } from './build/release-notices';
 import { servingProxyConfig } from './build/serving-proxy';
+import { precompressPlugin } from './build/precompress';
 
 const upstreams = servingProxyConfig(process.env);
 const vocabulary = vocabularyPlugin();
@@ -31,7 +32,7 @@ export default defineConfig({
     helpContentPlugin(),
     releaseNoticesPlugin(),
     // The frame is known before the verified reader selects the first vocabulary.
-    firstWavePlugin(),
+    firstWavePlugin(vocabulary.api.loginWordParts, vocabulary.api.routeWordParts, vocabulary.api.moduleWordParts),
     {
       name: 'preview-built-assets',
       configurePreviewServer(server) {
@@ -53,7 +54,9 @@ export default defineConfig({
         });
       },
     },
-    threadShellWorkerPlugin(vocabulary.api.loginWordParts),
+    shellWorkerPlugin(vocabulary.api.loginWordParts),
+    // The edge sends each built file in brotli when the browser takes it: made once here, with the release.
+    precompressPlugin(),
     // The route tree is generated from the files under `src/routes`; every route is its own chunk.
     tanstackRouter({
       target: 'react',
@@ -112,7 +115,8 @@ export default defineConfig({
     // Everything but the first page is named by its content, under `/assets/`, and kept by the browser.
     assetsDir: 'assets',
     assetsInlineLimit: inlineAsset,
-    sourcemap: false,
+    sourcemap: 'hidden',
+    minify: false,
     rolldownOptions: {
       preserveEntrySignatures: false,
       output: {
@@ -133,7 +137,7 @@ export default defineConfig({
             staticChunkGroup('application', fileURLToPath(new URL('./src/application.tsx', import.meta.url)), 2),
             // Match every static frame dependency directly, even one also used by another lazy entry.
             // The earlier phase owns shared modules once; optional viewers remain outside this closure.
-            staticChunkGroup('frame', fileURLToPath(new URL('./src/shell/Shell.tsx', import.meta.url)), 1),
+            staticChunkGroup('frame', ['./src/shell/Shell.tsx', './src/shell/pageFirstReads.ts', './src/features/files/indexWords.ts', './src/features/timeline/ConversationRow.tsx'].map((file) => fileURLToPath(new URL(file, import.meta.url))), 1),
           ],
         },
       },

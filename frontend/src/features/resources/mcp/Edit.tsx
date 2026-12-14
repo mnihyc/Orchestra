@@ -52,6 +52,10 @@ export function EditMcp({ server: offered, onClose, onCreated }: { server?: McpS
   const changed = name !== saved.name || description !== saved.description || enabled !== saved.enabled || (!imported && (specChanged || Object.keys(secrets).length > 0));
   const runtimeChanged=server!==undefined&&(name.trim()!==server.name||enabled!==server.enabled||!imported&&(specChanged||Object.keys(secrets).length>0));
   const valid = nameValid && (server !== undefined || home !== '') && (imported || spec !== null && (!specChanged && server !== undefined || issue === null) && !needsValue && !namesMissing);
+  const waits = !nameValid ? t('resourceDetails.mcp.waitsName') : server === undefined && home === '' ? t('resources.edit.waitsHome')
+    : imported ? undefined : spec === null ? t('resourceDetails.mcp.waitsDefinition')
+      : (specChanged || server === undefined) && issue !== null ? (issue.field === 'url' ? t('resourceDetails.mcp.waitsUrl') : issue.field === 'command' ? t('resourceDetails.mcp.waitsCommand') : t('resourceDetails.mcp.waitsDefinition'))
+        : needsValue ? t('resourceDetails.mcp.form.secretRequired') : namesMissing ? t('resourceDetails.mcp.form.variablesRequired') : undefined;
   const save = useMutation({ mutationFn: () => {
     if (!valid || spec === null) throw new Error(t('resourceDetails.mcp.form.invalidDefinition'));
     const credentials = Object.keys(secrets).length === 0 ? {} : { secrets };
@@ -77,7 +81,7 @@ export function EditMcp({ server: offered, onClose, onCreated }: { server?: McpS
     onValueChange={(value) => { setValues((before) => ({ ...before, [key]: value })); save.reset(); }} onBlur={() => touch('secret:' + key)}
     error={touched.has('secret:' + key) && !retained.has(key) && (values[key] ?? '').trim() === '' ? t('resourceDetails.mcp.form.secretRequired') : undefined} />;
   return <EditDialog admin={adminSpec(server, server?.environment === null ? 'mcp.manage' : 'environment.manage')} title={server === undefined ? t('resourceDetails.mcp.add') : t('resources.edit.title', { name: server.name })}
-    submitLabel={server === undefined ? t('common.add') : undefined} changed={changed} valid={valid} pending={save.isPending} error={unplaced ? save.error : null} onSave={() => save.mutate()} onClose={onClose}>
+    submitLabel={server === undefined ? t('common.add') : undefined} changed={changed} valid={valid} waits={waits} pending={save.isPending} error={unplaced ? save.error : null} onSave={() => save.mutate()} onClose={onClose}>
     <Input label={t('resources.edit.name')} value={name} disabled={save.isPending} maxLength={32} onChange={(event) => { setName(event.target.value); save.reset(); }} onBlur={() => touch('name')}
       error={fieldError('name') ?? (touched.has('name') && !nameValid ? t('resourceDetails.mcp.form.nameInvalid') : undefined)} data-autofocus />
     {server === undefined && <HomePicker value={home} onChange={setHome} disabled={save.isPending} />}
