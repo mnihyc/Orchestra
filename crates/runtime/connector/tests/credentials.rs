@@ -237,19 +237,8 @@ async fn a_copy_is_issued_under_a_shared_lease_sealed_to_the_machine_it_goes_to_
         )
         .await;
 
-    // Not again at once, whatever the engine asks.
-    let too_soon = p
-        .rig
-        .send(
-            &p.provider_key(),
-            &issue_body(&p, lease, "fake_token", &machine(&p)),
-        )
-        .await;
-    assert!(
-        matches!(&too_soon, orch_link::commands::Progress::Failed(error) if error.code == "conflict" && error.retryable),
-        "{too_soon:?}"
-    );
-    p.rig.manual.advance(chrono::Duration::seconds(31));
+    // Renewed when the engine asks, even at once: how often is the engine's policy, while the lease's custody and
+    // recipient checks stay the connector's.
     let renewed = p
         .rig
         .succeed(

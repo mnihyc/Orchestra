@@ -47,6 +47,8 @@ import {
   othersFolded,
   placeAbove,
   projectOf,
+  FIRST_VISIT_KINDS,
+  openAheadOf,
   readBeginning,
   readOpen,
   useTreeActs,
@@ -102,7 +104,7 @@ import { useAppearance } from '@/lib/appearance';
 import { readViewChoice, writeViewChoice, useViewChoice } from '@/lib/viewChoices';
 import { holds } from '@/lib/permissions';
 import { useNavigationReadsReady } from '@/shell/useThreadOpeningPaint';
-import { reloadOrgTree, useOrgTreeFeed, useScopedTreeBranches, loadMoreTree } from '@/realtime/live';
+import { openOrgTreeAhead, reloadOrgTree, useOrgTreeFeed, useScopedTreeBranches, loadMoreTree } from '@/realtime/live';
 import { useChatStates } from '@/realtime/stores/chat';
 import { pathTo, useOrgTree } from '@/realtime/stores/tree';
 import { useActionKeys, useKeyAction } from '@/shell/keys';
@@ -297,6 +299,7 @@ const OVER_THE_PAGE = '[role="dialog"], [role="alertdialog"], [role="menu"]';
 
 const NO_NEEDS: SectionNeeds = { unread: false, waiting: 0, mentions: 0 };
 const NO_GROUPS: readonly GroupChat[] = [];
+const NO_KINDS: readonly string[] = [];
 
 interface Shortcut {
   place: PlaceRef;
@@ -355,7 +358,8 @@ function NavigationBody({ orgId }: { orgId: string | null }) {
   const locale = useAppearance((state) => state.locale);
   const orgs = useQuery(orgsQuery);
   const person = useQuery(meQuery).data;
-  const ownOrgs = railOrgs(orgs.data ?? [], person);
+  // The same list while the orgs and the person are the same: the org switcher is not drawn again for a change of the tree.
+  const ownOrgs = useMemo(() => railOrgs(orgs.data ?? [], person), [orgs.data, person]);
   const selected = useSelectedOrg((state) => state.orgId);
   const heading = useCurrentHeading(true, ({ nodeId, path }) => ({ nodeId, path }));
   const preferences = useSidebarPreferences();
@@ -391,6 +395,14 @@ function NavigationBody({ orgId }: { orgId: string | null }) {
     if (orgId !== null && orgId !== selected) selectOrg(userId, orgId);
   }, [orgId, selected, userId]);
 
+  // Before the tree's first read starts: the places on the way to what the page shows, and the places this device
+  // keeps open or a first visit's kinds, come with it.
+  const wayAhead = (heading?.path ?? []).filter((place) => !place.redacted && place.id !== orgId && place.id !== heading?.nodeId).map((place) => place.id).join(',');
+  useEffect(() => {
+    if (!shown || orgId === null) return;
+    const open = openAheadOf(userId, orgId);
+    openOrgTreeAhead(orgId, { places: [...new Set([...wayAhead.split(',').filter((id) => id !== ''), ...open.places])], kinds: open.kinds });
+  }, [shown, orgId, userId, wayAhead]);
   useOrgTreeFeed(shown ? orgId : null,treeOrder.revision);
   useAttentionFeed(shown ? orgId : null);
   const tree = useOrgTree(orgId);
@@ -459,13 +471,17 @@ function NavigationBody({ orgId }: { orgId: string | null }) {
   // An unchosen way is revealed on arrival; a deliberate fold waits for the person to open it.
   const [revealed, setRevealed] = useState<string | null>(null);
   const arrived = orgId === null || here === null || !tree.loaded ? null : `${orgId}:${here}:${besideInView ? 'beside' : ''}`;
-  if (arrived !== null && arrived !== revealed && orgId !== null && here !== null) {
-    setRevealed(arrived);
-    const next = wayOpened(tree, expanded, here, besideInView);
+  // The one rule of a reveal: the way to the place is opened, except where the person folded a place on purpose.
+  const revealWay = useCallback((nodeId: string, itself: boolean) => {
+    const next = wayOpened(tree, expanded, nodeId, itself);
     for (const id of next) {
       if (!expanded.has(id) && !readViewChoice<boolean>(userId, 'navigation', 'treeExpanded', true, `${orgId}:${id}`)) next.delete(id);
     }
-    if (next.size !== expanded.size) setOpened({ orgId, ids: next });
+    if (orgId !== null && next.size !== expanded.size) setOpened({ orgId, ids: next });
+  }, [tree, expanded, userId, orgId]);
+  if (arrived !== null && arrived !== revealed && orgId !== null && here !== null) {
+    setRevealed(arrived);
+    revealWay(here, besideInView);
   }
 
   // ---------------------------------------------------------------- where the tree begins
@@ -546,14 +562,21 @@ function NavigationBody({ orgId }: { orgId: string | null }) {
       if (ancestor.id !== orgId) addressBranches.push(ancestor.id);
     }
   }
-  useScopedTreeBranches(shown?orgId:null,expanded,currentId??currentThread,filter,addressBranches);
+  // A first visit (nothing kept on this device, nothing opened here yet) opens a small tree's orgs and projects: the
+  // tree's first read brings their pages at once.
+  useScopedTreeBranches(shown?orgId:null,expanded,currentId??currentThread,filter,addressBranches,keptOpen===null&&opened?.orgId!==orgId?FIRST_VISIT_KINDS:NO_KINDS);
 
   const filterField = useRef<HTMLInputElement>(null);
   // Once the rows are drawn again, the tree's own row takes the keyboard.
   const toFirstRow = () => requestAnimationFrame(() => bar.current?.querySelector<HTMLElement>('[role="treeitem"][tabindex="0"]')?.focus());
 
   // The documents beside the places that are open, asked for only where documents stand in the tree.
-  const showsDocs = shown && arrangement === 'tree' && show.documents && !projectsFolded;
+  // An address that names a conversation opens the way to it (its own place and the places above), so the documents beside
+  // those places are asked once the way is known, in one batch, and not once for the places open before it and again for
+  // the ones it opens.
+  const awaitsWay = currentThread !== null && currentThread === currentId && orgId !== null && !tree.nodes.has(currentThread)
+    && !tree.hidden?.has(currentThread) && tree.error === null && heading?.path?.at(-1)?.id === currentId;
+  const showsDocs = shown && arrangement === 'tree' && show.documents && !projectsFolded && !awaitsWay;
   const docs = useTreeDocsOf(
     useMemo(() => (showsDocs && rootId !== null ? placesWithDocs(tree, rootId, expanded, show.threads) : ''), [showsDocs, tree, rootId, expanded, show.threads]),
   );
@@ -775,7 +798,12 @@ function NavigationBody({ orgId }: { orgId: string | null }) {
       const target = unread ? candidates[(next + candidates.length) % candidates.length] : candidates[next];
       if (target === undefined || target.id === from) return false;
       if (target.kind === 'chat') openPath(chatPath(target.node));
-      else void navigate({ to: '/thread/$threadId', params: { threadId: target.id } });
+      else {
+        // The way to the thread is opened as the key goes to it, so that its places are not let go before the screen's own reveal
+        // arrives and the next key finds the threads that were passed.
+        revealWay(target.id, false);
+        void navigate({ to: '/thread/$threadId', params: { threadId: target.id } });
+      }
       return true;
     };
     only.current = () => {
@@ -787,7 +815,7 @@ function NavigationBody({ orgId }: { orgId: string | null }) {
       else begin(row);
       return true;
     };
-  }, [tree, orgId, rootId, locale, view, show.chats, chatInView, currentId, currentThread, navigate, openPath, showArchived.value, beginning, begin, projectsFolded, setFolded]);
+  }, [tree, orgId, rootId, locale, view, show.chats, chatInView, currentId, currentThread, navigate, revealWay, openPath, showArchived.value, beginning, begin, projectsFolded, setFolded]);
   const previousThread = useCallback(() => walk.current(-1, false), []);
   const nextThread = useCallback(() => walk.current(1, false), []);
   const previousUnread = useCallback(() => walk.current(-1, true), []);

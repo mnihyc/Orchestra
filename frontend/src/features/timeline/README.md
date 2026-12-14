@@ -4,12 +4,12 @@ Built: the conversation of a thread as a list that draws what is in view, so tha
 at their end and scroll as ten do. Every kind of item has its row. A turn reads as the person's message (a tinted block
 at the right; the sender's name above it only where more than one person wrote), the work of the agent as one group,
 the answer as plain text, and what stands under it. The group holds everything between the message and the answer:
-steps, thought, decided approvals and the sentences the agent says between them. A turn that is over shows it as one thin
+steps, thought and the sentences the agent says between them; what a person decided about a command or a change of files is told in the opened detail of that step (`approvalSteps.ts` matches the two), and the note that somebody allowed an action for the thread stands in no row. A turn that is over shows it as one thin
 rule with its label ("Worked for 1m 31s · 29 commands · 3 files edited"), which opens to the steps in place; while the
 turn runs the group is open as a preview of the latest steps in a box of bounded height that follows its own end and
 folds to the line when the turn is over. The line says failed or stopped only when the turn did, and names the agent only
-where it is not the one of the turn before. A question or an approval that waits for a person, an error and a message
-steered into the turn stand outside the group, where they came. The reader reads in one of three ways, kept for each
+where it is not the one of the turn before. A question that waits for a person, an error and a message
+steered into the turn stand outside the group, where they came; an approval that waits is one compact card docked above the composer (`thread/PinnedApprovals.tsx`, the oldest first, "1 of 3" with previous and next) and has no row. The "New" line stands where a turn begins, never inside it. The reader reads in one of three ways, kept for each
 thread: Normal (this), Verbose (every step a row, a running tool's output open as it prints) and Diagnostics (Verbose, and
 the program's own state). Every
 tool begins as one compact row and expands in place on click, including the most recent edit and a
