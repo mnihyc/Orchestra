@@ -3,7 +3,7 @@ import { expect, type Page, test } from '@playwright/test';
 import english from '../../src/i18n/en.json' with { type: 'json' };
 import chinese from '../../src/i18n/zh-CN.json' with { type: 'json' };
 import { RUNS_ON } from '../doubles/fixtures';
-import { deny, DOUBLE, PEOPLE, scenario, signIn } from './support';
+import { deny, DOUBLE, PEOPLE, readsOneByOne, scenario, signIn } from './support';
 
 async function enter(page: Page, locale: 'en' | 'zh-CN', theme: 'light' | 'dark') {
   await scenario(); await page.emulateMedia({ colorScheme: theme }); await signIn(page);
@@ -45,6 +45,7 @@ for (const locale of ['en', 'zh-CN'] as const) for (const theme of ['light', 'da
     for (const width of [1280, 400]) {
       failing = true;
       await page.setViewportSize({ width, height: 1000 });
+      await readsOneByOne(page); // the case's routes answer reads that a page's opening request would carry past them
       await page.goto(`/resources/environments/${RUNS_ON.sandbox}?tab=ports`);
       const panel = page.getByTestId('ports-panel');
       const failure = panel.getByRole('alert').filter({ has: page.getByRole('button', { name: words.common.tryAgain, exact: true }) });

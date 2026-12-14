@@ -404,6 +404,7 @@ async fn claim(app: &AppState, id: Id) -> ApiResult<bool> {
                 accepted_input = Some(taken);
             }
             Err(error) => {
+                orch_db::pool::discard_attempt();
                 trial.rollback().await.map_err(DbError::from)?;
                 if error.problem.code == ErrorCode::Internal {
                     return Err(error);

@@ -43,6 +43,8 @@ export function ForecastLine({ forecast, usedPercent, resetsAt, lastAt, cap = fa
   const last = lastAt === undefined || lastAt === null ? null : Date.parse(lastAt);
   const stale = last !== null && now - last > PLAN_READING_MAX_AGE;
   const reached = limitReachedNow(usedPercent, resetsAt, lastAt, now) && reset !== null;
+  // A limit row already says when it starts again: a reached limit does not say it a second time as "resets in".
+  if (cap && reached) return null;
   const usable = !stale && reset !== null && reset > now ? forecast ?? null : null;
   const warning = reached || usable!==null && usable.runs_out_at!==null;
   const text = stale

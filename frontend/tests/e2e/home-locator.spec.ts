@@ -6,7 +6,7 @@ import english from '../../src/i18n/en.json' with { type: 'json' };
 import chinese from '../../src/i18n/zh-CN.json' with { type: 'json' };
 import { PEOPLE, scenario, signIn } from './support';
 
-const DOUBLE = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '41871'}`;
+const DOUBLE = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '31871'}`;
 // Match the component proof's24 owned roots and choose the final one, beyond a short dropdown's first ten.
 const HOMES = 24;
 
@@ -44,18 +44,25 @@ for (const [locale, theme, width] of [['en', 'light', 1440], ['zh-CN', 'dark', 4
   const department = ['Acme', 'Research', 'ML'].join(t('resources.home.pathJoin'));
   await expect(page.getByRole('option', { name: department, exact: true })).toBeAttached();
   const initial = [...reads];
+  // A search looks through the places of every eligible home, a bounded page of each home's tree; only those are read for it.
+  const searchedOnly = () => reads.slice(initial.length).every((path) => /^\/orgs\/[^/]+\/tree$/.test(path));
   await field.fill('__no_such_home__'); await expect(page.getByText(t('ui.combobox.empty'), { exact: true })).toBeVisible();
-  await field.press('Enter'); expect(writes).toEqual([]); expect(reads).toEqual(initial); await expect(dialog).toBeVisible();
+  expect(searchedOnly()).toBe(true);
+  // Enter on nothing matched makes nothing and reads nothing more.
+  const searched = [...reads];
+  await field.press('Enter'); expect(writes).toEqual([]); expect(reads).toEqual(searched); await expect(dialog).toBeVisible();
   await field.press('Escape'); await expect(field).toHaveValue('Acme'); await expect(page.getByRole('listbox')).toHaveCount(0);
   await field.press('ArrowDown');
   for (const home of homes) await expect(page.getByRole('option', { name: home.name, exact: true })).toBeAttached();
   await field.fill(late.name); await expect(page.getByRole('option')).toHaveCount(1);
   const option = page.getByRole('option', { name: late.name, exact: true });
   await expect(option).toHaveAccessibleDescription(t('choiceCatalog.resourceHome.org.description', { name: late.name }));
-  expect(reads).toEqual(initial); expect(writes).toEqual([]);
+  expect(searchedOnly()).toBe(true); expect(writes).toEqual([]);
   await page.screenshot({ path: info.outputPath(`home-search-${locale}.png`), animations: 'disabled' });
+  const beforeChoice = reads.length;
   await field.press('Enter'); await expect(field).toHaveValue(late.name);
-  await expect.poll(() => reads.slice(initial.length)).toEqual([`/orgs/${late.id}/tree`]);
+  // The chosen home's places are read for it (unless its search has read them already), and nothing else.
+  await expect.poll(() => reads.slice(beforeChoice).every((path) => path === `/orgs/${late.id}/tree`) && reads.includes(`/orgs/${late.id}/tree`)).toBe(true);
   const afterChoice = [...reads];
   await dialog.getByRole('button', { name: t('help.hint.label', { term: t('help.hints.home.title') }), exact: true }).click();
   await expect(page.getByText(t('help.hints.home.what'), { exact: true })).toBeVisible();

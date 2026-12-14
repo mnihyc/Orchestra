@@ -21,7 +21,7 @@ import { UserChip } from '@/ui/UserChip';
 import { ResourceHint, ResourceName } from '@/features/resource-facts/ResourceFacts';
 import { Badge } from '@/ui/Badge';
 import { ConfigurationFacts } from './ConfigurationFacts';
-import { isolationToolWords } from '@/features/resources/executorNames';
+import { isolationToolWords, leavesCredential } from '@/features/resources/executorNames';
 
 export function EnvironmentChip({ thread }: { thread: Thread }) {
   const { t } = useTranslation();
@@ -32,7 +32,7 @@ export function EnvironmentChip({ thread }: { thread: Thread }) {
   }
   const others = thread.directory_threads;
   return (
-      <span className="inline-flex max-w-(--chip-width-wide) items-center gap-1 rounded-md px-1 text-text-muted" data-environment>
+      <span className="inline-flex max-w-[min(var(--chip-width-wide),100%)] items-center gap-1 rounded-md px-1 text-text-muted" data-environment>
         <EnvironmentDot status={environment.status} />
         <ResourceName subject={{ kind: 'environment', environment }} asChild><Link to="/resources/environments/$id" params={{ id: environment.id }} className="truncate text-text hover:underline">
           {environment.name}
@@ -53,7 +53,7 @@ export function IsolationBadge({ thread }: { thread: Thread }) {
   const isolation = binding.isolation;
   const tools = isolationToolWords(isolation, t, i18n.resolvedLanguage ?? i18n.language, binding.agent.name);
   const noShared = !isolation.orch_tools.offered;
-  const warn = ['credential_shared', 'handed_over', 'together'].includes(isolation.type) || noShared;
+  const warn = leavesCredential(isolation.type) || noShared;
   const reason = isolation.orch_tools.reason;
   const why = [
     isolation.harness_runs_in === 'provider' ? t('thread.isolation.harnessProvider') : t('thread.isolation.harnessEnvironment'),
@@ -82,24 +82,27 @@ export function IsolationBadge({ thread }: { thread: Thread }) {
   );
 }
 
+/** Each line keeps to the width it is given: a long name is cut inside its chip, never past the screen's edge. */
+const SUMMARY = 'flex min-w-0 max-w-full flex-col items-center gap-1 text-sm text-text-muted';
+
 /** What the thread runs on, in a few lines: for an empty conversation. */
 export function BindingSummary({ thread }: { thread: Thread }) {
   const { t } = useTranslation();
-  if (thread.program?.id === 'orch') return <ul className="flex flex-col items-center gap-1 text-sm text-text-muted">
-    <li>{t('ask.threadProgram')}</li>
-    <li>{t('ask.threadProgramDescription')}</li>
-    <li><EnvironmentChip thread={thread} /></li>
+  if (thread.program?.id === 'orch') return <ul className={SUMMARY} data-binding-summary>
+    <li className="max-w-full">{t('ask.threadProgram')}</li>
+    <li className="max-w-full">{t('ask.threadProgramDescription')}</li>
+    <li className="max-w-full"><EnvironmentChip thread={thread} /></li>
   </ul>;
   const binding = thread.binding;
   if (binding === null) return null;
   return (
-    <ul className="flex flex-col items-center gap-1 text-sm text-text-muted">
-      <li className="inline-flex min-w-0 flex-wrap items-center gap-2">
+    <ul className={SUMMARY} data-binding-summary>
+      <li className="inline-flex min-w-0 max-w-full flex-wrap items-center justify-center gap-2">
         <ResourceName subject={{ kind: 'agent', agent: binding.agent }} hint={false} />
         <ResourceName subject={{ kind: 'provider', provider: binding.provider }} />
         <ConfigurationFacts application={binding.configuration_application} />
       </li>
-      <li>{thread.environment === null ? t('thread.environment.none') : <ResourceName subject={{ kind: 'environment', environment: thread.environment }} />}</li>
+      <li className="max-w-full">{thread.environment === null ? t('thread.environment.none') : <ResourceName subject={{ kind: 'environment', environment: thread.environment }} />}</li>
     </ul>
   );
 }

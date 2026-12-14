@@ -70,7 +70,7 @@ export function PoolDialog({ initial, pool: offered, copy: copied, onClose, onCr
     onCreated?.(receipt.id); onClose();
   } });
   return <EditDialog admin={copy !== undefined ? adminSpec(copy,'pool.view') : pool === undefined ? undefined : adminSpec(pool, 'pool.manage')} title={copy === undefined ? t(pool === undefined ? 'pools.new' : 'pools.edit') : t('duplicate.title',{name:copy.name})} submitLabel={t(accepted ? 'pools.readAgain' : copy !== undefined ? 'duplicate.now' : pool === undefined ? 'pools.create' : 'common.save')}
-    changed valid={valid} pending={save.isPending} error={save.error} onSave={() => save.mutate()} onClose={onClose}>
+    changed valid={valid} waits={name.trim() === '' ? t('pools.waitsName') : pool === undefined && home === '' ? t('resources.edit.waitsHome') : undefined} pending={save.isPending} error={save.error} onSave={() => save.mutate()} onClose={onClose}>
     <Input label={t('pools.name')} value={name} onChange={(event) => setName(event.target.value)} disabled={save.isPending || accepted} />
     {pool === undefined && <HomePicker compact value={home} onChange={setHome} disabled={save.isPending || accepted}
       places={initial?.home !== undefined ? [initial.home] : copy?.home?.name ? [{id:copy.home.id,name:copy.home.name}] : []} />}

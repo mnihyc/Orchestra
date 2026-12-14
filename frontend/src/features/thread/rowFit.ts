@@ -1,4 +1,4 @@
-/** One row that never wraps: the acts that do not fit leave it, the last first, and the title keeps its room.
+/** One row of acts that never wrap: the acts that do not fit leave it, the last first, and the title keeps its room (a title that needs more than half the row wraps to a second line).
  *
  * The row marks what may leave with `data-fold="<id>"` (in the order they are to stay, first to last) and what
  * always stays with `data-fold-fixed`. What leaves is hidden, never moved, so that its width is still known when the
@@ -21,6 +21,17 @@ const NOTHING: ReadonlySet<string> = new Set();
 
 /** The mark beside a title that a click renames takes this much room, shown or not. */
 const RENAME_MARK_PX = 28;
+
+let measuring: CanvasRenderingContext2D | null | undefined;
+
+/** The width the heading's words take on one line, whatever room it has now: a title that wraps cannot be measured by its box. */
+function oneLineWidth(heading: HTMLElement): number {
+  measuring ??= document.createElement('canvas').getContext('2d');
+  if (measuring === null) return heading.scrollWidth;
+  const style = getComputedStyle(heading);
+  measuring.font = `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+  return Math.ceil(measuring.measureText(heading.textContent).width);
+}
 
 const pixels = (value: string): number => {
   const parsed = Number.parseFloat(value);
@@ -63,9 +74,9 @@ export function useRowFit(row: RefObject<HTMLElement | null>, ids: readonly stri
       for (const item of fixedItems) {
         fixed += item.getBoundingClientRect().width;
       }
-      // The title keeps the room its name needs, up to half of the row, and never less than its own least width.
+      // The title keeps the room its name needs on one line, up to half of the row (so that two lines hold it), and never less than its own least width.
       const heading = title === null ? null : title.querySelector('h1');
-      const natural = heading === null ? 0 : heading.scrollWidth + RENAME_MARK_PX;
+      const natural = heading === null ? 0 : oneLineWidth(heading) + RENAME_MARK_PX;
       const least = title === null ? 0 : Math.max(pixels(getComputedStyle(title).minWidth), Math.min(natural, available / 2));
       // The row's own padding is outside what `clientWidth` offers to children.
       const room = available - pixels(style.paddingLeft) - pixels(style.paddingRight) - fixed - least - (fixedItems.size + 1) * gap;

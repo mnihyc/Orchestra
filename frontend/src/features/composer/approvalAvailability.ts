@@ -6,7 +6,6 @@ const WORDS: Readonly<Record<string, TranslationKey | undefined>> = {
   reviewer_unavailable: 'composer.approvalUnavailable.reviewer',
   reviewer_access_required: 'composer.approvalUnavailable.reviewerAccess',
   not_allowed_here: 'composer.approvalUnavailable.policy',
-  required_isolation_unavailable: 'composer.approvalUnavailable.isolation',
   not_supported_by_build: 'composer.approvalUnavailable.build',
   auto_not_proven: 'composer.approvalUnavailable.autoNotProven',
   auto_check_needs_host: 'composer.approvalUnavailable.autoNeedsHost',

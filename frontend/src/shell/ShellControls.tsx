@@ -20,7 +20,7 @@ import { useChatDraftGuard } from '@/features/chat/draft';
 import { useComposerDraftGuard } from '@/features/composer/Draft';
 import { whenContentShown } from '@/lib/marks';
 
-const Finder = lazyPart<{ ready?: boolean }>(() => import('@/features/finder/Finder').then((module) => ({ default: module.Finder })));
+const Finder = lazyPart<{ ready?: boolean }>(() => import(/* first-screen */ '@/features/finder/Finder').then((module) => ({ default: module.Finder })));
 
 /** How long after first content the finder's code becomes eligible for an idle fetch, unless opened sooner. */
 export const FINDER_IDLE_MS = 3000;

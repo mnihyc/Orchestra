@@ -1210,6 +1210,10 @@ async fn rule_2_a_private_unit_carries_loopback_tcp_and_udp_without_an_independe
             .args([
                 "--env",
                 "ORCH_PORTS_RESTRICTED_FIXTURE=1",
+                // The same stack the test program was given here (a debug test's futures outgrow the default one);
+                // docker passes it on only when it is set.
+                "--env",
+                "RUST_MIN_STACK",
                 "--entrypoint",
                 "/ports-test",
                 "python:3.13-slim-trixie@sha256:70729b46c69b4f1e97c4822c1af3df53a1476cf5ddc6c087c0c10bc3a5678c2f",

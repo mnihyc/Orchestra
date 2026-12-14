@@ -311,8 +311,19 @@ async fn a_real_native_session_keeps_working_when_its_access_copy_is_replaced_du
     rig.mock.set_credential(Some(original.credential.expose()));
     let base = rig.mock.responses_base_url();
     // Both native account traffic and model traffic stay on the disposable scripted server.
-    std::fs::write(rig.home_path().join("config.toml"),format!("model_provider = \"copy_test\"\nmodel = \"mock-large\"\nchatgpt_base_url = {base:?}\n[model_providers.copy_test]\nname = \"Scripted native subscription\"\nbase_url = {base:?}\nwire_api = \"responses\"\nrequires_openai_auth = true\nsupports_websockets = false\n")).unwrap();
-    rig.boot_subscription().await;
+    rig.boot_subscription_with_config(serde_json::json!({
+        "model_provider": "copy_test",
+        "model": "mock-large",
+        "chatgpt_base_url": base,
+        "model_providers": {"copy_test": {
+            "name": "Scripted native subscription",
+            "base_url": base,
+            "wire_api": "responses",
+            "requires_openai_auth": true,
+            "supports_websockets": false,
+        }},
+    }))
+    .await;
     rig.adapter.set_credential(original).await.unwrap();
     assert!(!rig.home_path().join("auth.json").exists());
     let thread = orch_types::new_id();
