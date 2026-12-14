@@ -3,7 +3,7 @@ import { expect, test } from '@playwright/test';
 import type { Entry, PermissionPage, ThreadOpening, UserRef } from '../../src/generated/api-types';
 import english from '../../src/i18n/en.json' with { type: 'json' };
 import chinese from '../../src/i18n/zh-CN.json' with { type: 'json' };
-import { ACME, scenario, signIn } from './support';
+import { ACME, changeReads, readChange, scenario, signIn } from './support';
 import { showWorkbenchView } from './workbench-support';
 
 const reader: UserRef = { id: '00000000-0000-4000-8001-000000000090', kind: 'human', username: 'grace', display_name: 'Grace Hopper', avatar: { text: 'GH', color: 2 } };
@@ -22,14 +22,15 @@ for (const locale of ['en', 'zh-CN'] as const) for (const width of [400, 1440]) 
     const audience = { reads: 0, extra: false, personal: true, release: null as (() => void) | null };
     const waiting = new Promise<void>((resolve) => { audience.release = resolve; });
     // The first screen carries the compact personal-read flag used by this notice.
-    await page.route(new RegExp(`/api/v1/threads/${ACME.mainThread}/opening(?:\\?|$)`), async (route) => {
-      if (route.request().method() !== 'GET') { await route.fallback(); return; }
-      const response = await route.fetch(); expect(response.status()).toBe(200);
-      const native = await response.json() as ThreadOpening;
+    // A page remembers its reads and sends them with the session at its next load; forgetting them before every load keeps
+    // the permission read below an ordinary read that this case answers, also after its reloads.
+    await page.addInitScript(() => { try { localStorage.removeItem('orch.openings'); } catch { /* storage may be unavailable */ } });
+    // The thread's opening, asked by itself or as a line of the one request that opens the page: the same first screen.
+    await changeReads(page, [readChange<ThreadOpening>(new RegExp(`^/threads/${ACME.mainThread}/opening$`), (native) => {
       if (native.parameters?.composer === undefined || native.parameters.composer === null) throw new Error('The composer facts are supplied by the opening.');
       native.parameters.composer.owner_reads = audience.personal;
-      await route.fulfill({ json: native });
-    });
+      return native;
+    })]);
     await page.route(`**/api/v1/nodes/${ACME.mainThread}/permissions`, async (route) => {
       if (route.request().method() !== 'GET') { await route.fallback(); return; }
       audience.reads += 1;

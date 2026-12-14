@@ -42,6 +42,7 @@ export function EditHost({ host, onClose }: EditHostProps) {
       title={t('resources.edit.renameTitle', { name: host.name })}
       changed={nameChanged}
       valid={name.trim() !== ''}
+      waits={t('resources.edit.waitsName')}
       pending={save.isPending}
       error={save.error}
       onSave={() => save.mutate()}

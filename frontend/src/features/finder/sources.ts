@@ -14,7 +14,7 @@ import { useTranslation } from 'react-i18next';
 import { orgsQuery } from '@/api/nodes';
 import { permissionsQuery } from '@/api/access';
 import { ALL_NAME_KINDS, namesQuery, PEOPLE_KINDS, PLACE_KINDS, RESOURCE_KINDS, settingRegistryQuery } from '@/api/search';
-import { useFinder } from '@/features/finder/store';
+import { rowTargetOfOpening, useFinder } from '@/features/finder/store';
 import { settingsQuery } from '@/api/settings';
 import { type OpenHow, useCommands } from '@/features/finder/commands';
 import { type Destination, pathOf } from '@/features/finder/destinations';
@@ -156,7 +156,7 @@ export function useAnswers({ active, mode, query, env, searchRow, helpForScreen,
   // A setting is found by its name and words in the reader's language, as the settings editor shows it.
   const language = i18n.resolvedLanguage;
   const settingList = useMemo(() => settingEntries((registry ?? []).map((def) => localizedSetting(def, i18n, language))), [registry, i18n, language]);
-  const openRow = useRowOpener(active);
+  const openRow = useRowOpener(active, rowTargetOfOpening());
   const permissionList = useMemo(() => {
     if (openRow === null) return [];
     const supported = openRow.permissions;

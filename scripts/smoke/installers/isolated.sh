@@ -83,16 +83,31 @@ test -x /usr/local/bin/orch-node
 grep -q 'enroll --url wss://gateway.invalid:9443' /work/node-calls
 grep -q '__record-installation' /work/node-calls
 printf 'PASS: the node installer verifies the system download and enrolls\n'
+# The directories environments may use: the whole home where the flag says so, the folder alone otherwise.
+sh /input/install.sh --url http://127.0.0.1:41727 --token fixture --folder /work/orch --folders home --no-service > /work/folders.log 2>&1
+grep -q ' env add-root /work/orch$' /work/connector-calls
+grep -q ' env add-root /root$' /work/connector-calls
+grep -q 'The home directory /root is a directory for environments on this machine' /work/folders.log
+sh /input/install.sh --url http://127.0.0.1:41727 --token fixture --folder /work/other --no-service > /work/folder-only.log 2>&1
+grep -q ' env add-root /work/other$' /work/connector-calls
+test "$(grep -c ' env add-root /root$' /work/connector-calls)" -eq 1
+if sh /input/install.sh --url http://127.0.0.1:41727 --token fixture --folders everything --no-service > /work/folders-bad.log 2>&1; then
+  printf 'a directories choice that is none was accepted\n' >&2
+  exit 1
+fi
+grep -q -- '--folders takes home or folder' /work/folders-bad.log
+printf 'PASS: the installer allows the whole home as the directories only when asked\n'
 # A bad hash must leave the installed program alone and never reach enrollment.
 sed "s/$connector_sha/0000000000000000000000000000000000000000000000000000000000000000/" "$manifest" > /work/bad-manifest
 cp /work/bad-manifest "$manifest"
+calls_before=$(wc -l < /work/connector-calls)
 if sh /input/install.sh --url http://127.0.0.1:41727 --token fixture --no-service > /work/bad.log 2>&1; then
   printf 'a connector with the wrong hash was accepted\n' >&2
   exit 1
 fi
 grep -q 'does not have the SHA-256' /work/bad.log
 test "$(sha256sum /root/.local/bin/orch-connector | cut -d ' ' -f 1)" = "$connector_sha"
-test "$(wc -l < /work/connector-calls)" -eq 2
+test "$(wc -l < /work/connector-calls)" -eq "$calls_before"
 printf 'PASS: a wrong connector checksum is refused before enrollment\n'
 # BusyBox wget cannot enforce the installers' redirect rule. Check the error
 # before any download with curl absent from PATH.

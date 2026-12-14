@@ -88,6 +88,13 @@ async fn call(
 /// with the same genuine admitted source and retained answer, rather than manufacturing a read grant.
 async fn publish(scene: &rig::Scene, thread: Id, reference: &str, body: Json) -> Json {
     let id = orch_engine::ids::tool_result(thread, reference);
+    // The rig's transport stored this answer when the engine issued it, and a stored command is not stored again:
+    // the production publisher is exercised on the answer as the engine first issues it, so the rig's copy goes.
+    sqlx::query("DELETE FROM commands WHERE id=$1 AND kind='orch.tool_result'")
+        .bind(id)
+        .execute(scene.rig.db.pool())
+        .await
+        .unwrap();
     scene
         .rig
         .world

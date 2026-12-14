@@ -6,6 +6,7 @@
  * person may not use is shown disabled with the reason: a menu that changes shape teaches nothing.
  * The acts that need a word from the person (a name, a place, a yes) open a small dialog of their own.
  */
+import { noFilesReason } from './machineDoors';
 import { linkTo } from '@/lib/links';
 import { environmentFileReference } from '@/features/people/references';
 import { Copy, Download, ExternalLink, FilePlus, FolderPlus, FolderSearch, Link2, MessageSquarePlus, Pencil, RefreshCw, Scissors, Trash2, Upload, ClipboardPaste, CopyPlus, FolderInput, ChevronsDownUp } from 'lucide-react';
@@ -141,10 +142,7 @@ export function whyNoWrite(access: EnvironmentWorkspaceAccess, environment: Envi
   if (!access.mayManage) return workspaceDenial(t, 'files.manage', access.environment);
   if (environment === undefined) return t('common.loading');
   if (isAway(environment)) return t('files.menu.why.away', { name: access.environment.name });
-  if (!environment.remote_write) {
-    return environment.machine === null ? t('files.menu.why.noWritesHere') : t('files.menu.why.noWrites', { machine: environment.machine.name });
-  }
-  return false;
+  return noFilesReason(t, environment) ?? false;
 }
 
 export function useFileActions({ access, environment, policy, open, collapseAll, search, entries }: FileActionOptions): FileActions {

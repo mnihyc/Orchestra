@@ -54,7 +54,7 @@ for (const [group, sections] of Object.entries(SECTIONS)) {
 
 test('the Overview with a part that has stopped answering, with its table of values open, and the span of a year', async ({ page }) => {
   test.setTimeout(240_000);
-  await fetch(`http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '41871'}/__double/admin/state`, {
+  await fetch(`http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '31871'}/__double/admin/state`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ component: { name: 'gateway', ok: false, detail: 'No heartbeat for 3 minutes', seen_at: null } }),
