@@ -133,6 +133,8 @@ export class WorkspaceWorld implements Part {
   archives = new Map<string, { format: 'zip' | 'tar'; compression: 'gzip' | null; encrypted: boolean; entries: Map<string, Buffer | null> }>();
   /** Files whose first fetch answers `fetching` once, to look at the wait. */
   slow = new Set<string>();
+  /** How many slices the live search by name answers in, by environment: the first ones find nothing and give a cursor, as a big tree does. */
+  searchSlices = new Map<string, number>();
   /** Every request a test may want to count, by kind. */
   seen: string[] = [];
   readonly terminals: Terminals;
@@ -472,8 +474,14 @@ export class WorkspaceWorld implements Part {
       const item = query.get('item_id');
       const list = (this.changes.get(environment) ?? []).filter((change) => (all || change.thread_id === thread)
         && (turn === null || this.world.threads.changeTurn(change.thread_id, change.item_id) === turn) && (item === null || change.item_id === item));
+      const oldestFirst = [...list].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+      // The turns' account: every edit, and the paths the turns observed that no tool reported.
+      if (query.get('account') === 'true') {
+        const reported = new Set(oldestFirst.map((change) => change.path));
+        return { status: 200, body: { changes: oldestFirst, observed: this.world.threads.observedPaths(all ? null : thread, turn).filter((path) => !reported.has(path)) } };
+      }
       const latest = new Map<string, EnvironmentChange>();
-      for (const change of [...list].sort((a, b) => Date.parse(a.at) - Date.parse(b.at))) latest.set(change.path, change);
+      for (const change of oldestFirst) latest.set(change.path, change);
       return { status: 200, body: { changes: [...latest.values()] } };
     }
     if ((found = /^GET \/environments\/([^/]+)\/git\/status$/.exec(route))) {
@@ -761,7 +769,16 @@ export class WorkspaceWorld implements Part {
     const lower = text.toLowerCase();
     const found: DirEntry[] = [];
     for (const [path, node] of tree) if (path.toLowerCase().includes(lower)) found.push(this.entryOf(environment, path, node));
-    return { status: 200, body: found.slice(0, 200) };
+    // One page of the selected search, as the server answers it (`FileSearchNames`): the whole tree was looked at live, so
+    // nothing follows.
+    const now = new Date().toISOString();
+    const slices = this.searchSlices.get(environment) ?? 0;
+    if (slices > 0) {
+      const at = Number((query.get('cursor') ?? 'slice:0').replace('slice:', ''));
+      const more = at + 1 < slices;
+      return { status: 200, body: { as_of: now, entries: more ? [] : found.slice(0, 200), next_cursor: more ? `slice:${at + 1}` : null, observed_from: now, searched: (at + 1) * 12_300, source: 'live' } };
+    }
+    return { status: 200, body: { as_of: now, entries: found.slice(0, 200), next_cursor: null, observed_from: now, searched: tree.size, source: 'live' } };
   }
 
   private archive(person: Person, environment: string, query: URLSearchParams): Answer {
@@ -904,6 +921,7 @@ export class WorkspaceWorld implements Part {
         return { status: 204 };
       }
       case '/reset':
+        this.searchSlices.clear();
         this.seed();
         return { status: 204 };
       case '/put': {
@@ -963,6 +981,9 @@ export class WorkspaceWorld implements Part {
       }
       case '/feeds':
         this.feeds = body.on !== false;
+        return { status: 204 };
+      case '/search-slices':
+        this.searchSlices.set(environment, Number(body.count ?? 1));
         return { status: 204 };
       case '/slow':
         this.slow.add(`${environment}\u0000${String(body.path)}`);

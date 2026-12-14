@@ -46,7 +46,10 @@ for (const locale of ['en', 'zh-CN'] as const) for (const theme of ['light', 'da
     for (const width of [1280, 400]) {
       await page.setViewportSize({ width, height: 1000 });
       await page.goto(`/thread/${MAIN}`);
-      await page.getByRole('button', { name: words.change.menu.switch, exact: true }).click();
+      // Switch stands in the thread's menu since its head is one row that never wraps (d6eb142c5f), first among the acts
+      // the head once held beside the title.
+      await page.locator('[data-thread-header] [data-thread-more]').click();
+      await page.getByRole('menuitem', { name: words.change.menu.switch, exact: true }).click();
       const form = page.getByRole('dialog').filter({ has: page.locator('[data-thread-change-pickers]') });
       // The provider is the model's: the model of the other provider is chosen, from its group of the list.
       const model = form.getByRole('button', { name: new RegExp(`^${words.composer.model.chip}`) });
@@ -100,6 +103,9 @@ for (const locale of ['en', 'zh-CN'] as const) for (const theme of ['light', 'da
     await scenario();
     await page.emulateMedia({ colorScheme: theme });
     let keeperName: string | undefined;
+    // A returning page asks the reads it remembers in one opening request (POST /auth/session/open?read=…, fed6bdafc0),
+    // which this route never sees: every load starts without that plan, so the setup read is the one supplied here.
+    await page.addInitScript(() => { try { localStorage.removeItem('orch.openings'); } catch { /* storage refused */ } });
     await page.route('**/api/v1/provider-setup?*', async (route) => {
       const response = await route.fetch();
       const data = await response.json() as ProviderSetup;

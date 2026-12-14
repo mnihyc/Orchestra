@@ -7,7 +7,8 @@ import { mark } from '@/lib/marks';
 import { readShellGeometry, useCover } from './keptShell';
 import { ShellPicture } from './ShellPicture';
 
-export function FirstShell({ locale, load }: { locale: Locale; load: () => Promise<unknown> }) {
+/** `plain`: the address is a screen outside the workbench's frame (sign-in, registration), where a picture of the frame would be wrong. */
+export function FirstShell({ locale, load, plain = false }: { locale: Locale; load: () => Promise<unknown>; plain?: boolean }) {
   const covering = useCover((state) => state.covering);
   const geometry = useMemo(() => readShellGeometry(), []);
   const [failed, setFailed] = useState(false);
@@ -28,6 +29,6 @@ export function FirstShell({ locale, load }: { locale: Locale; load: () => Promi
   return <div data-first-shell>
     {failed ? <div role="alert" className="fixed inset-0 z-50 flex items-center justify-center gap-3 bg-bg p-4 text-sm text-text">
       <span>{words[locale].failed}</span><button type="button" className="rounded-md border border-border px-3 py-1.5" onClick={() => { setFailed(false); start(); }}>{words[locale].retry}</button>
-    </div> : <ShellPicture kept={null} geometry={geometry} />}
+    </div> : plain ? null : <ShellPicture kept={null} geometry={geometry} />}
   </div>;
 }

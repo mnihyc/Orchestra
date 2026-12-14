@@ -11,7 +11,7 @@ test('a deleted row has its name, person, day and independently guarded content 
   await signIn(page); await page.goto('/org/acme/settings/audit?kind=deleted');
   const row = page.locator(`[data-trace-row][data-trace-object="${TRACE.thread}"]`); await expect(row).toHaveCount(1); await expect(row).toContainText('Deleted by Dora Developer'); await expect(row.getByRole('link', { name: 'Look at it', exact: true })).toBeVisible(); await expect(row.getByRole('button', { name: 'Bring it back', exact: true })).toBeVisible();
   const gone = page.locator('[data-trace-row]:visible').filter({ hasText: 'Purged draft' }); await expect(gone).toContainText('Gone on'); await expect(gone.getByRole('link', { name: 'Look at it' })).toHaveCount(0); await expect(gone.getByRole('button', { name: 'Bring it back' })).toHaveCount(0);
-  await deny('ada', [`topic.manage@${ACME.fixLogin}`]); await page.getByRole('button', { name: 'Refresh', exact: true }).click(); await expect(row.getByRole('link', { name: 'Look at it' })).toHaveCount(0); await expect(row).toContainText('restoration authority');
+  await deny('ada', [`topic.manage@${ACME.fixLogin}`]); await page.getByRole('button', { name: 'Refresh', exact: true }).click(); await expect(row.getByRole('link', { name: 'Look at it' })).toHaveCount(0); await expect(row).toContainText('need your current permission to restore it');
 });
 
 test('retained conversation reuses the timeline and sends no read, notification, subscription, input or environment act', async ({ page }) => {

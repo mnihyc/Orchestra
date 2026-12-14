@@ -384,7 +384,8 @@ export class ExportWorld implements Part {
         rate_bps: null,
       },
       provider_id: null,
-      result: job.endedAs === 'succeeded' ? { export_id: job.archive } : null,
+      // What the server reports of a finished archive: the archive and how many things it left out, as the plan said (`ExportJobResult`).
+      result: job.endedAs === 'succeeded' ? { export_id: job.archive, omitted_items: (archive?.leftOut ?? []).reduce((total, item) => total + item.count, 0) } : null,
       started_at: iso(job.startedAt),
       state,
     };

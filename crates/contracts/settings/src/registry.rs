@@ -2399,7 +2399,7 @@ registry! {
     APPROVAL_ALLOWED_MODES = "approval.allowed_modes", Confinement, Policy, SYSTEM_TO_TOPIC, Intersect, value("[\"ask\",\"on_request\",\"auto\",\"bypass\"]"), set(&APPROVAL_MODE),
         "Allowed approval modes", "The approval modes that may be chosen here.";
     SANDBOX_MODE = "sandbox.mode", Confinement, Parameter, ORG_TO_THREAD, Replace, FROM_ENVIRONMENT, choice(&["read_only", "workspace", "open"]),
-        "Sandbox", "What the harness's own sandbox lets an agent's commands do: read, write in the workspace, or anything.";
+        "Tool access", "What the harness's own sandbox lets an agent's commands do: read, write in the workspace, or anything.";
     AGENT_MESSAGES = "agent.messages", Agent, Parameter, SYSTEM_TO_TOPIC, Map, EMPTY_MAP, map(&TEXT),
         "Messages to agents", "Texts that replace what Orch itself says to agents, by message.";
     MODELS_ALLOWED = "models.allowed", Models, Policy, SYSTEM_TO_TOPIC, Intersect, UNSET, list(&TEXT),
@@ -2565,7 +2565,7 @@ registry! {
         "File search rows", "Default rows in one page; an explicit window can differ and continuation keeps the rest.";
     WORKSPACE_ARCHIVE_RESULTS = "workspace.archive_results", Workspace, Parameter, ORG_TO_TOPIC_ENV, Replace, value("1000"), int(1, Unit::Count),
         "Archive rows", "Default rows in one page; an explicit window can differ and continuation keeps the rest.";
-    WORKSPACE_SEARCH_SLICE_SECS = "workspace.search_slice_secs", Workspace, Parameter, ORG_TO_TOPIC_ENV, Replace, value("20"), int(1, Unit::Seconds),
+    WORKSPACE_SEARCH_SLICE_SECS = "workspace.search_slice_secs", Workspace, Parameter, ORG_TO_TOPIC_ENV, Replace, value("2"), int(1, Unit::Seconds),
         "File search slice", "Seconds of work in one file-search page; continuation resumes the remaining search.";
     WORKSPACE_GIT_DIFF_BYTES = "workspace.git_diff_bytes", Workspace, Parameter, ORG_TO_TOPIC_ENV, Replace, value("2097152"), int(1, Unit::Bytes),
         "Diff bytes", "Default bytes in one diff read; continuation retains the rest of the selected diff.";
