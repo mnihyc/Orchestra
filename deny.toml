@@ -4,6 +4,15 @@ all-features = true
 [advisories]
 unmaintained = "all"
 yanked = "deny"
+# Notices that name no fixed version. Each has its reason and the day it is read again; a vulnerability is never
+# listed here, it is fixed by an update.
+ignore = [
+    # Every timestamp of the product is a chrono value, and the notice names no successor to move to. Read again
+    # by 2027-01-31: move to the successor the maintainers of the ecosystem settle on, or keep with a new date.
+    { id = "RUSTSEC-2026-0543", reason = "chrono is unmaintained; no fixed version exists and no successor is named; reviewed 2026-12-04, read again by 2027-01-31" },
+    # Time zone data for schedules; it follows chrono and moves with it.
+    { id = "RUSTSEC-2026-0555", reason = "chrono-tz is unmaintained; it moves when chrono does; reviewed 2026-12-04, read again by 2027-01-31" },
+]
 
 [licenses]
 # These permissive terms can accompany Apache-2.0 code. Release packaging
@@ -66,8 +75,8 @@ skip = [
     { crate = "hkdf@0.12.4", reason = "ece 2.4.2 (^0.12) and elliptic-curve 0.14.1 (^0.13) require different version ranges." },
     { crate = "hmac@0.12.1", reason = "hkdf 0.12.4 (^0.12.1) and hkdf 0.13.0 (^0.13) require different version ranges." },
     { crate = "nix@0.28.0", reason = "portable-pty 0.9.0 (^0.28) and zip 9.0.1 (^0.31.3) require different version ranges." },
-    { crate = "nom@7.1.3", reason = "asn1-rs 0.7.2 (^7.0) and lettre 0.11.23 (^8) require different version ranges." },
-    { crate = "pem@3.0.6", reason = "kube-client 4.2.0 (^3.0.1) and rcgen 0.14.10 (^4) require different version ranges." },
+    { crate = "nom@7.1.3", reason = "asn1-rs 0.7.2 (^7.0) and lettre 0.11.25 (^8) require different version ranges." },
+    { crate = "pem@3.0.6", reason = "kube-client 4.2.1 (^3.0.1) and rcgen 0.14.10 (^4) require different version ranges." },
     { crate = "r-efi@5.3.0", reason = "getrandom 0.3.4 (^5.1) and getrandom 0.4.3 (^6) require different version ranges." },
     { crate = "rand@0.9.5", reason = "metrics-util 0.20.4 (^0.9) and quinn-proto 0.11.19 (^0.10.1) require different version ranges." },
     { crate = "rand_core@0.9.5", reason = "rand 0.9.5 (^0.9.0) and chacha20 0.10.2 (^0.10) require different version ranges." },

@@ -59,10 +59,10 @@ const line = () => screen.getByRole('status');
 
 it('streams the answer without redrawing the approval state and file counts', () => {
   vi.useFakeTimers();
-  const { id, current, thread } = running((turnId) => [agentMessage('answer', '', { turn: turnId, status: 'in_progress' })]);
+  const { id, thread } = running((turnId) => [agentMessage('answer', '', { turn: turnId, status: 'in_progress' })]);
   const commits = vi.fn();
   show(<Profiler id="turn-facts" onRender={commits}><StateFact thread={thread} compact />
-    <ChangesButton threadId={id} turnId={current.id} onOpen={() => undefined} /><PinnedApprovals threadId={id} /></Profiler>);
+    <ChangesButton threadId={id} onOpen={() => undefined} /><PinnedApprovals threadId={id} /></Profiler>);
   commits.mockClear();
   act(() => {
     threadWriter.delta(id, { item_id: 'answer', field: 'text', offset: 0, len: 4, data: 'text' });
@@ -81,13 +81,16 @@ it.each(['en', 'zh-CN'] as const)('keeps the admitted start deadline on the curr
   } };
   threadWriter.reset(id, { ...source, thread: { ...source.thread, state: 'starting', display: executionDisplay('starting'), current_turn_id: current.id, starting_step: 'turn' }, turns: [current] }, false);
   const page = show(<StatusLine threadId={id} />);
-  expect(line()).toHaveTextContent(locale === 'en' ? 'Waiting for acceptance · Until' : '等待接收 · 截止');
-  expect(page.container.querySelector('[data-start-wait] time')).toHaveAttribute('dateTime', deadline);
+  expect(line()).toHaveTextContent(locale === 'en' ? 'Waiting for the agent to take it' : '等待智能体接收');
+  expect(line()).not.toHaveTextContent(/Until|截止/);
+  // The limit is in the tooltip, as a time of day.
+  await userEvent.hover(page.container.querySelector('[data-start-wait] [data-fact-disclosure-fragment] span')!);
+  expect(await screen.findByRole('tooltip')).toHaveTextContent(locale === 'en' ? 'Gives up at' : '放弃时间');
   await userEvent.click(screen.getByRole('button', { name: i18n.t('common.details') }));
   expect(await screen.findByRole('dialog', { name: i18n.t('common.details') })).toHaveTextContent(locale === 'en' ? 'Stage began' : '阶段开始时间');
   await userEvent.keyboard('{Escape}');
   act(() => { threadWriter.apply(id, { turns: [{ ...current, start_wait: undefined, seq_updated: source.seq + 5 }] }); });
-  expect(screen.queryByText(locale === 'en' ? 'Waiting for acceptance · Until' : '等待接收 · 截止')).toBeNull();
+  expect(screen.queryByText(locale === 'en' ? 'Waiting for the agent to take it' : '等待智能体接收')).toBeNull();
   await userEvent.click(screen.getByRole('button', { name: i18n.t('common.details') }));
   expect(await screen.findByRole('dialog', { name: i18n.t('common.details') })).toHaveTextContent(i18n.t('factDisclosure.notReported'));
 });

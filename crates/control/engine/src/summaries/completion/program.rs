@@ -1030,6 +1030,7 @@ mod tests {
             .map_err(DbError::from)?;
         let inner = ReadFence::capture(&mut nested).await?;
         assert!(inner.held(&mut nested).await?);
+        orch_db::pool::discard_attempt();
         nested.rollback().await.map_err(DbError::from)?;
         assert!(!inner.held(&mut tx).await?);
         assert!(outer.held(&mut tx).await?);

@@ -121,14 +121,12 @@ pub async fn already_held(
     )
     .await?;
     let mut wanted = HashSet::new();
-    for holder in selected {
-        // Everyone contributes to consequences, but is never a directory of names behind a page chip.
-        if *holder == Holder::Everyone {
-            wanted.extend(access::all_active_users(conn).await?);
-        } else {
-            wanted.extend(holders::people_of(conn, &frame, &site, holder).await?);
-        }
+    // Everyone contributes to consequences, but is never a directory of names behind a page chip.
+    if selected.contains(&Holder::Everyone) {
+        wanted.extend(access::all_active_users(conn).await?);
     }
+    // The other holders are asked together: the people behind all of them are wanted, not who is behind which.
+    wanted.extend(holders::people_of_all(conn, &frame, &site, selected).await?);
     let everyone: Vec<_> = wanted.iter().copied().collect();
     let active: HashSet<_> = access::active_among(conn, &everyone, &[])
         .await?

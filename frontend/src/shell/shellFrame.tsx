@@ -6,7 +6,7 @@ import type { Shell } from './Shell';
 let prepared: typeof Shell | undefined;
 
 export async function loadShellFrame() {
-  const module = await import('./Shell');
+  const module = await import('./frameEntry');
   prepared = module.Shell;
   return module;
 }
