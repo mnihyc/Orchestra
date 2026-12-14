@@ -6,7 +6,7 @@ import {id,me,userRef} from '../doubles/fixtures.ts';
 import {threadInput} from '../doubles/thread-rows.ts';
 import type {Approval,ThreadInput} from '../../src/generated/api-types';
 
-const DOUBLE=`http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT??'41871'}`;
+const DOUBLE=`http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT??'31871'}`;
 const DAY_MS=24*60*60*1000;
 async function profile(request:APIRequestContext,theme:'light'|'dark') {
  const changed=await request.post(`${DOUBLE}/__double/notifications/me`,{data:{user:'ada',locale:'en',theme}});

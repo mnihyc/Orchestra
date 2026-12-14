@@ -54,7 +54,8 @@ export async function expectOrdinaryWizardControls(dialog: Locator, stage: strin
 
 /** A reason gets its own row; two ordinary actions that fit at 400px stay beside one another. */
 export async function expectSameActionRow(actions: Locator): Promise<void> {
-  const buttons=await actions.getByRole('button').evaluateAll((elements) => elements.map((element) => {
+  // The facts of the setup keep a disclosure at the start of the row (3483af03fc); it is no action of the dialog.
+  const buttons=await actions.getByRole('button').evaluateAll((elements) => elements.filter((element) => element.getAttribute('aria-haspopup')!=='dialog').map((element) => {
     const rect=element.getBoundingClientRect();
     return {top:rect.top,bottom:rect.bottom};
   }));

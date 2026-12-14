@@ -43,6 +43,8 @@ import {
 } from '@dnd-kit/core';
 import { PanelBottomClose, PanelLeftClose, PanelRightClose, Pin, SquareDashedMousePointer } from 'lucide-react';
 import { type ReactNode, Fragment, memo, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useRouterState } from '@tanstack/react-router';
+import { pageHtmlReads } from '@/api/htmlReads';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 
@@ -171,8 +173,26 @@ export function ViewHost({ layout }: { layout: Layout }) {
     }
   }, [keys]);
 
-  return <><CachedTabNames layout={layout} /><FocusedContentMetadata />{placed.filter(({ tab }) => viewOf(tab.view)?.window === true).map(({ tab }) => <ViewWindowLease key={tab.id} tab={tab} />)}{retained.map(({ tab, area, covered }) =>
+  const frontPages = placed.filter(({ tab, area, covered }) => area === 'main' && !covered && tab.view === 'page').map(({ tab }) => tab.of?.href ?? '').join('\n');
+  return <><AddressedElsewhere frontPages={frontPages} /><CachedTabNames layout={layout} /><FocusedContentMetadata />{placed.filter(({ tab }) => viewOf(tab.view)?.window === true).map(({ tab }) => <ViewWindowLease key={tab.id} tab={tab} />)}{retained.map(({ tab, area, covered }) =>
     <HostedView key={viewKey(tab)} tab={tab} area={area} covered={covered} hold={unsaved.has(tab.id)} />)}</>;
+}
+
+/** A document opened at a thread's address holds its background shell read until that thread first paints. Where the content in
+ * front of the main area is another page (a kept Chat stands there), the thread is not drawn and nothing would end the hold: it
+ * ends two frames after the layout shows another page in front, which also leaves the address's own focusing those frames. */
+function AddressedElsewhere({ frontPages }: { frontPages: string }) {
+  const address = useRouterState({ select: (state) => state.location.pathname });
+  useEffect(() => {
+    const startup = pageHtmlReads();
+    if (startup?.afterThreadContent === undefined || !address.startsWith('/thread/')) return;
+    const path = (href: string) => new URL(href, window.location.origin).pathname.replace(/\/$/, '');
+    if (frontPages.split('\n').some((href) => href !== '' && path(href) === address.replace(/\/$/, ''))) return;
+    let painted = 0;
+    const committed = requestAnimationFrame(() => { painted = requestAnimationFrame(() => startup.contentShown?.()); });
+    return () => { cancelAnimationFrame(committed); cancelAnimationFrame(painted); };
+  }, [address, frontPages]);
+  return null;
 }
 
 const HostedView = memo(function HostedView({ tab, area, covered, hold }: ViewProps & { covered: boolean; hold: boolean }) {
@@ -276,7 +296,7 @@ function ViewBody({ tab, area }: { tab: Tab; area: AreaId }) {
   const contentBody = <ViewInstanceProvider value={instance}><ViewShapeContext.Provider value={shape}><ViewCompactContext.Provider value={compact}>
     {target?.workspace !== undefined ? <WorkspaceContext source={target.workspace} location={content ? location : null} />
       : fixed && target !== null ? <InspectorContext target={target} continuation={panelContinuation(tab)} /> : null}
-    {definition !== undefined && <InstanceName id={tab.id} content={content} fixed={fixed} target={target} location={content ? location : null} title={t(definition.title)} />}
+    {definition !== undefined && tab.view !== 'changes' && <InstanceName id={tab.id} content={content} fixed={fixed} target={target} location={content ? location : null} title={t(definition.title)} />}
     <Suspense fallback={<SkeletonRows rows={5} />}>
       {Body === undefined ? <EmptyState compact icon={<SquareDashedMousePointer aria-hidden />} title={t('workbench.view.unknown')} /> : <RegisteredViewBody body={Body} tab={tab} area={area} />}
     </Suspense>

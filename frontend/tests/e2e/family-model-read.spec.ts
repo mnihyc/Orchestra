@@ -54,10 +54,11 @@ for (const locale of ['en', 'zh-CN'] as const) for (const theme of ['light', 'da
       const surface = page.locator('[data-family-limit]');
       const picker = surface.getByRole('combobox', { name: words.thread.blocked.familyChoose, exact: true });
       await expect(picker).toBeDisabled();
-      await expect(picker).toContainText(words.thread.blocked.familyChecking);
+      // The picker is the shared searchable field since 10bc6c20bf: what it waits for is its placeholder, not its text.
+      await expect(picker).toHaveAttribute('placeholder', words.thread.blocked.familyChecking);
       await page.screenshot({ path: info.outputPath(`model-read-checking-${locale}-${theme}-${width}.png`), fullPage: true });
       gate.release?.();
-      await expect(picker).toContainText(words.thread.blocked.familyReadFailed);
+      await expect(picker).toHaveAttribute('placeholder', words.thread.blocked.familyReadFailed);
       await expect(surface.getByRole('alert')).toBeVisible();
       await expect(surface).not.toContainText('Hidden provider or model');
       expect(modelWrites).toBe(0);

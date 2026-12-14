@@ -4,7 +4,7 @@ import type { NameSearchPage } from '../../src/generated/api-types';
 import { id } from '../doubles/fixtures.ts';
 import { ACME, PEOPLE, scenario, signIn } from './support.ts';
 
-const DOUBLE = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '41871'}`;
+const DOUBLE = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '31871'}`;
 const finder = (page: Page) => page.getByRole('dialog',{name:'Find',exact:true});
 async function find(page: Page, text: string) {
   await expect(page.getByRole('button',{name:'Find anything',exact:true,includeHidden:true})).toBeEnabled();

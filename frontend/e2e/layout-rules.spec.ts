@@ -7,7 +7,7 @@ import { asAdmin } from '../tests/e2e/admin-mode-support.ts';
 import { replySent, scenario, signIn } from '../tests/e2e/support.ts';
 import { openLayoutRoute, prepareLayoutRoute, resourceFixtures } from './layout-fixtures.ts';
 import { layoutRouteName, SIGNED_IN_ROUTES, SIGNED_OUT_ROUTES, type LayoutRoute } from './layout-routes.ts';
-import { auditHighlightedOptions, auditHoverIcons, auditOpenMenus, auditPage, DUPLICATE_ALLOW_LIST, FULL_VALUE_DISCLOSURE, screenReady } from './layout-rules-helpers.ts';
+import { auditHighlightedOptions, auditHoverIcons, auditOpenMenus, auditPage, crashedSections, DUPLICATE_ALLOW_LIST, FULL_VALUE_DISCLOSURE, screenReady } from './layout-rules-helpers.ts';
 import { caption } from './capture/open.ts';
 
 const normalize = (path: string) => path.replace(/\/$/, '') || '/';
@@ -77,6 +77,7 @@ async function inspect(page: Page, row: LayoutRoute, locale: string, theme: stri
   // Read-only pickers expose descriptions, labels and boundaries that are absent while closed.
   const menus = result.menus.filter((_, index) => index % parts === menuPart);
   result.faults.push(...await test.step(`Open every menu in part ${menuPart + 1}/${parts} and check every option`, () => auditOpenMenus(page, menus)));
+  result.faults.push(...await test.step('Look for a section that crashed', () => crashedSections(page, locale)));
   const faults = [...new Map(result.faults.map((fault) => [JSON.stringify(fault), fault])).values()];
   await info.attach('layout-rules', { body: JSON.stringify({ route: row.pattern, url: row.url, actualUrl: page.url(), note: row.note, locale, theme,
     viewport: page.viewportSize(), faults, menuPart: menuPart + 1, menuParts: parts, menusChecked: menus, totalMenus: result.menus.length,

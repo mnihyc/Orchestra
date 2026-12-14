@@ -405,6 +405,38 @@ async fn environment_manager(
         .is_allowed())
 }
 
+/// Whether the person may put another thread in the environment: what starting a thread there asks (`environment.use`).
+async fn environment_user(
+    conn: &mut orch_db::Conn,
+    access: &dyn crate::access::ResourceAccess,
+    principal: &Principal,
+    environment: Id,
+    work: Option<Id>,
+) -> Result<bool, Stop> {
+    if !principal.caller().permits(Permission::EnvironmentUse) {
+        return Ok(false);
+    }
+    if principal.caller().grant().is_some() {
+        let path: Option<Vec<Id>> = sqlx::query_scalar(
+            "SELECT n.path FROM environments e JOIN nodes n
+            ON n.id=COALESCE($2,e.home_node_id) WHERE e.id=$1",
+        )
+        .bind(environment)
+        .bind(work)
+        .fetch_optional(&mut *conn)
+        .await
+        .map_err(orch_db::DbError::from)?;
+        if !principal.caller().reaches(path.as_deref()) {
+            return Ok(false);
+        }
+    }
+    Ok(access
+        .environment_place(conn, principal.user(), environment)
+        .await
+        .map_err(EngineError::from)?
+        .is_allowed())
+}
+
 pub(super) async fn lock_operation_actor(
     conn: &mut orch_db::Conn,
     id: Id,
@@ -937,7 +969,7 @@ pub(super) async fn authorize_on(
         let directory_changes = recipe.forkplan.to.directory != thread.workspace_dir;
         if recipe.result != ForkResult::Replace
             && !moving
-            && !environment_manager(
+            && !environment_user(
                 conn,
                 access,
                 principal,

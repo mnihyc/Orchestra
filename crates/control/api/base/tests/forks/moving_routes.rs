@@ -390,10 +390,18 @@ type NoticeRow = (Option<Id>, Option<Id>, Option<Id>, Json);
 
 async fn over(w: &Forks, id: Id) -> orch_db::queries::jobs::JobRow {
     eventually("native Thread Move finishes", || async {
-        orch_db::queries::jobs::job(&mut w.s.rig.db.acquire().await.unwrap(), id)
+        let row = orch_db::queries::jobs::job(&mut w.s.rig.db.acquire().await.unwrap(), id)
             .await
-            .unwrap()
-            .is_some_and(|row| !row.is_open())
+            .unwrap();
+        // A phase that failed on the system under it is asked again after a pause counted on the engine's
+        // clock, which this world holds still: let that pause pass, as it does on a running server.
+        if let Some(row) = &row
+            && row.is_open()
+            && row.plan.pointer("/lifecycle_wait/waiting") == Some(&Json::Bool(true))
+        {
+            w.s.rig.world.advance(chrono::Duration::seconds(1));
+        }
+        row.is_some_and(|row| !row.is_open())
     })
     .await;
     orch_db::queries::jobs::job(&mut w.s.rig.db.acquire().await.unwrap(), id)
