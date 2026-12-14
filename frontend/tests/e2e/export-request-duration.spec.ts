@@ -3,7 +3,7 @@ import { expect, test } from '@playwright/test';
 import type { AccessRequestCreateBody, AccessRequestCreateReply } from '../../src/generated/api-types';
 import { ACME, PEOPLE, bodySent, replySent, scenario, signIn } from './support.ts';
 
-const DOUBLE = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '41871'}`;
+const DOUBLE = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '31871'}`;
 
 for (const width of [400, 1440]) for (const theme of ['light', 'dark'] as const) {
   test(`an export request carries a duration at ${width}px in ${theme}`, async ({ page, request }) => {
@@ -49,7 +49,10 @@ for (const width of [400, 1440]) for (const theme of ['light', 'dark'] as const)
     expect(approval.request.permissions).toEqual(['thread.export']);
     expect(approval.request.expires_at).toBe(body.expires_at);
     const end = Date.parse(approval.request.expires_at ?? '');
-    expect(end).toBeGreaterThanOrEqual(before + 7 * 24 * 60 * 60 * 1000);
+    // A requested end has minute precision (90328d4123): one week from the send, cut down to its whole minute.
+    const MINUTE = 60 * 1000;
+    expect(end % MINUTE).toBe(0);
+    expect(end).toBeGreaterThanOrEqual(Math.floor((before + 7 * 24 * 60 * 60 * 1000) / MINUTE) * MINUTE);
     expect(end).toBeLessThanOrEqual(Date.now() + 7 * 24 * 60 * 60 * 1000);
   });
 }

@@ -19,7 +19,7 @@ import { useAppearance } from '@/lib/appearance';
 import { useDebounced } from '@/lib/debounce';
 import { useActKey } from '@/lib/forms';
 import { holds } from '@/lib/permissions';
-import { useOrgTreeFeed } from '@/realtime/live';
+import { useOrgTreeFeed, useTreeBelow } from '@/realtime/live';
 import { useOrgTree } from '@/realtime/stores/tree';
 import { Button } from '@/ui/Button';
 import { Dialog } from '@/ui/Dialog';
@@ -57,7 +57,9 @@ export function PlaceExport({ target, open, onClose }: FileDialogProps) {
   const orgId = node.data?.org_id ?? null;
   useOrgTreeFeed(orgId);
   const tree = useOrgTree(orgId);
-  const ready = node.isSuccess && tree.loaded && tree.nodes.has(target.id);
+  // Everything under the place is read for the dialog itself: the left bar holds only the branches it has open.
+  const treeBelow = useTreeBelow(orgId, target.id);
+  const ready = node.isSuccess && treeBelow.loaded && tree.nodes.has(target.id);
 
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set([target.id]));
   const [ticks, setTicks] = useState<Ticks>(() => new Map());
@@ -207,6 +209,7 @@ export function PlaceExport({ target, open, onClose }: FileDialogProps) {
 
   let body: ReactNode;
   if (node.isError) body = <ErrorState compact error={node.error} retrying={node.isRefetching} onRetry={() => void node.refetch()} />;
+  else if (treeBelow.error !== null && !treeBelow.loaded) body = <ErrorState compact error={treeBelow.error} />;
   else if (!ready) body = <SkeletonRows read={node} rows={5} />;
   else body = <PlaceTree rows={rows} onExpandedChange={onExpandedChange} onTick={onTick} className="py-1" />;
 
@@ -232,7 +235,7 @@ export function PlaceExport({ target, open, onClose }: FileDialogProps) {
       <div className="flex flex-col gap-4">
         <Group label={t('export.what.label')} help={<Hint id="export-what" />} lead="box">
           <div className="max-h-[16rem] min-h-[6rem] overflow-y-auto rounded-lg border border-border bg-surface">{body}</div>
-          {ready && !scanComplete && scanPages >= SCAN_PAGES_MAX && <p className="mt-1 text-xs text-text-muted">{t('export.what.documentsCut')}</p>}
+          {ready && (!treeBelow.complete || !scanComplete && scanPages >= SCAN_PAGES_MAX) && <p className="mt-1 text-xs text-text-muted">{t('export.what.documentsCut')}</p>}
         </Group>
         <PlaceOptions choices={choices} onChange={change} />
         {ready && mentionsWorkspace(node.data) && <WorkspaceNote target={target} onClose={onClose} />}

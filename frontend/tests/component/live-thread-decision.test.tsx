@@ -98,7 +98,7 @@ describe.each([['en', 'light'], ['en', 'dark'], ['zh-CN', 'light'], ['zh-CN', 'd
     expect(screen.queryByRole('button', { name: i18n.t('composer.stop') })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: i18n.t('timeline.failure.continue') })).toBeEnabled();
   });
-  it.each([false, true])('takes another page’s committed decision and completion, keeping the human wait out (question: %s)', async (input) => {
+  it.each([false, true])('takes another page’s committed decision and completion, with the clock of the wait and then of the work (question: %s)', async (input) => {
     vi.useFakeTimers(); vi.setSystemTime(START + 607_000);
     const pending = question(input);
     const started = turn('turn-1', { ordinal: 1, state: 'running', inputId: 'input-1', startedAt: at(0), waitingSince: at(7_000) });
@@ -107,9 +107,9 @@ describe.each([['en', 'light'], ['en', 'dark'], ['zh-CN', 'light'], ['zh-CN', 'd
     await act(async () => { await vi.advanceTimersByTimeAsync(0); });
     const clock = (ms: number) => formatSpan(ms, { locale: language, timeZone: 'UTC' });
     expect(within(screen.getByTestId('thread-state')).getByText(i18n.t('composer.row.waitingForYou'))).toBeVisible();
-    // The line names the request that waits for a person, and its one clock is the turn's working time, which the wait does not run.
+    // The line names the request that waits for a person, and its one clock is how long the oldest request has waited.
     expect(document.querySelector('[data-status-line]')).toHaveTextContent(i18n.t('thread.now.needsInput'));
-    expect(document.querySelector('[data-status-item="elapsed"]')).toHaveTextContent(clock(7_000));
+    expect(document.querySelector('[data-status-item="elapsed"]')).toHaveTextContent(clock(600_000));
     // The work line of a turn that is still at it names no clock of its own: the live line has the one.
     expect(document.querySelector('[data-fold="turn-1"]')).toHaveTextContent(i18n.t('timeline.group.steps'));
     expect(document.querySelector('[data-fold="turn-1"]')).not.toHaveTextContent(clock(7_000));
@@ -126,13 +126,14 @@ describe.each([['en', 'light'], ['en', 'dark'], ['zh-CN', 'light'], ['zh-CN', 'd
     expect(screen.getByRole('button', { name: new RegExp(pending.title) })).toHaveTextContent(outcome);
     expect(screen.getByRole('button', { name: new RegExp(pending.title) })).toHaveTextContent('Grace');
     expect(within(screen.getByTestId('thread-state')).getByText(i18n.t('state.running'))).toBeVisible();
-    expect(liveElapsed().textContent).toBe(clock(7_000));
+    // Working again, the clock counts the time since the turn started.
+    expect(liveElapsed().textContent).toBe(clock(667_000));
     act(() => threadWriter.apply(THREAD, { thread, turns: [started], items: [item(pending)] }));
     expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
     expect(within(screen.getByTestId('thread-state')).getByText(i18n.t('state.running'))).toBeVisible();
     await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
-    expect(screen.getByTestId('state-clock')).toHaveTextContent('0:12');
-    expect(liveElapsed().textContent).toBe(clock(12_000));
+    expect(screen.getByTestId('state-clock')).toHaveTextContent('11:12');
+    expect(liveElapsed().textContent).toBe(clock(672_000));
     act(() => threadWriter.apply(THREAD, { thread: { ...thread, seq: 5, state: 'idle', display: display('idle', { seq: 5, read_seq: 5 }), pending_approvals: 0 },
       turns: [{ ...started, state: 'completed', completed_at: at(672_000), waiting_since: null, waited_ms: 660_000, seq_updated: 5 }] }));
     expect(within(screen.getByTestId('thread-state')).getByText(i18n.t('state.idle'))).toBeVisible();

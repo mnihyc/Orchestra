@@ -5,9 +5,9 @@ import { useTranslation } from 'react-i18next';
 import { Box } from 'lucide-react';
 import { THREAD_GLYPHS } from '@/ui/ThreadState';
 import { NODE_GLYPHS } from '@/ui/NodeIcon';
-import { placedOfRow } from '@/features/navigation/placeLabels';
+import { placedOfRow, useNameTrees } from '@/features/navigation/placeLabels';
 import { knownPlaces, placeLabels, type KnownPlaces } from '@/lib/placeLabel';
-import { pathTo, useTreeStore, type OrgTree } from '@/realtime/stores/tree';
+import { pathTo, type OrgTree } from '@/realtime/stores/tree';
 import type { TreeNode } from '@/generated/api-types';
 import { allTabs, type Layout, type Tab } from './layout';
 import { pageAddress, pageResource, parsePageAddress } from './PageView';
@@ -41,7 +41,8 @@ export function useTabCaptions(tabs: readonly Tab[]): Map<string, string> {
 
 export function CachedTabNames({ layout }: { layout: Layout }) {
   const { t } = useTranslation();
-  const trees = useTreeStore((state) => state.byOrg);
+  // A cached tab is named from names and places alone: what a thread does elsewhere in the tree does not name it again.
+  const trees = useNameTrees();
   useEffect(() => {
     const before = useWorkbench.getState().named;
     const next = new Map(before);
@@ -74,7 +75,9 @@ export function CachedTabNames({ layout }: { layout: Layout }) {
       }
       const path = found === undefined ? before.get(tab.id)?.path : pathTo(found.tree, found.node.id).map((node) => node.name).join(' / ');
       const display = found?.node.thread?.display??before.get(tab.id)?.thread?.display;
-      const rootId=found?.rootId??before.get(tab.id)?.thread?.rootId;
+      const said=before.get(tab.id)?.thread?.rootId;
+      // A thread that said its own organization is hidden keeps saying so, whichever tree it later turns up in.
+      const rootId=said===null?null:found?.rootId??said;
       const icon = target.kind === 'thread' && display !== undefined ? THREAD_GLYPHS[display.state] : target.kind === 'environment' ? Box : NODE_GLYPHS[target.kind];
       if (before.get(tab.id)?.title !== title || before.get(tab.id)?.path !== path || before.get(tab.id)?.icon !== icon) next.set(tab.id, { title, icon, path, source: 'cache', ...(target.kind === 'thread' && display !== undefined ? { thread: { id: target.id, display,...(rootId===undefined?{}:{rootId}) } } : {}) });
     }

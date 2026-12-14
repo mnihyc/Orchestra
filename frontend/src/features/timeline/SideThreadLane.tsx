@@ -154,14 +154,22 @@ function SideConversationBody({ parentId, sideId, panel = false, by, at, readOwn
   const readOnly = threadReadOnly(view);
   const scope = view.read?.controller ?? null;
   const ready = view.read?.ready === true && view.loaded !== 'none' && view.closed === null;
+  // The lane's read is let go only when the lane is gone: an effect that runs again at once (a development remount, a changed
+  // dependency that leaves the same read) must not forget the read its replacement has just started to follow.
+  const following = useRef<ThreadReadRef | null>(null);
   useEffect(() => {
     const owner = readOwner ?? (parentRead.key.kind === 'result' ? parentRead.key.owner : null);
     if (owner === null) return;
-    return () => { queueMicrotask(() => {
-      const tab = allTabs(useWorkbench.getState().layout).find((one) => one.id === owner);
-      const retained = tab !== undefined && (readOwner === undefined ? tab.of?.id === parentId : tab.of?.side === sideId);
-      if (!retained) { forgetThreadRead(read); timelineUi.forget(read); }
-    }); };
+    following.current = read;
+    return () => {
+      following.current = null;
+      queueMicrotask(() => {
+        if (following.current !== null && sameThreadRead(following.current, read)) return;
+        const tab = allTabs(useWorkbench.getState().layout).find((one) => one.id === owner);
+        const retained = tab !== undefined && (readOwner === undefined ? tab.of?.id === parentId : tab.of?.side === sideId);
+        if (!retained) { forgetThreadRead(read); timelineUi.forget(read); }
+      });
+    };
   }, [parentId, parentRead, read, readOwner, sideId]);
   const meId = useStore(client.session, (state) => state.userId);
   const live = useSocketStatus().phase === 'ready';

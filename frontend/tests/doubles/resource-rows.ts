@@ -33,7 +33,10 @@ export function resourceListRow(resource: EverythingResource): ResourceListRow {
     case 'environment': {
       const row = resource.value;
       const value = { ...pick(row, ["activity", "ports_exposed", "id", "name", "owner", "address", "placement", "status", "machine", "home", "threads_hidden", "workspace_root", "template", "host", "updates", "update_required", "status_detail", "job", "temporary", "connector_update", "removal", "remove_at", "last_activity_at", "can_declare_lost", "access", "revision", "org_id"]), list_row: true };
-      return { kind: resource.kind, value: { ...value, threads_count: row.threads.length, topics_count: new Set(row.threads.map((entry) => entry.topic.id)).size,
+      // The driver's observed lifecycle, as the server's row says it (`EnvironmentListRow::observed_lifecycle`): Start and Stop read it without the facts.
+      const declared = object(object(row.facts).environment_descriptor).lifecycle;
+      const lifecycle = declared === 'unit' || declared === 'attach' ? declared : row.template === null ? null : 'unit';
+      return { kind: resource.kind, value: { ...value, ...(lifecycle === null ? {} : { lifecycle }), threads_count: row.threads.length, topics_count: new Set(row.threads.map((entry) => entry.topic.id)).size,
         start_allowed: !(row.network.required_mode === 'restricted' && row.network.mode === 'open') } };
     }
     case 'host': {
