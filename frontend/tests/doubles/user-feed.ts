@@ -30,6 +30,8 @@ export class UserFeed implements Part {
   inbox: InboxView | null = null;
   /** Capture native row baselines before an admitted connection can observe later writes. */
   onJoin?: (listener: Listening) => void;
+  /** Told of every event of a person before their connections are: the world cuts the person's hierarchy again where the server does (realtime/sync.rs, `hierarchy_readers_changed`). */
+  onTell?: (username: string, data: Record<string, unknown>) => void;
 
   /** A native shell cut is captured before projecting its fields, even with no live reader. */
   revision(username: string): PersonalRevision {
@@ -39,6 +41,7 @@ export class UserFeed implements Part {
   /** An event for the person's own feed. */
   tell(username: string, data: Record<string, unknown>): void {
     this.changes.set(username, (this.changes.get(username) ?? 0) + 1);
+    this.onTell?.(username, data);
     for (const feed of this.listening) {
       if (feed.username === username) feed.subscriber.send({ op: 'event', id: feed.id, feed: 'user', data });
     }

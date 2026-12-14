@@ -6,7 +6,7 @@ use crate::error::{HostError, Result};
 use crate::files::{DirectoryLocation, Files};
 use crate::git::GitTool;
 use crate::index::Index;
-use crate::paths::{Locate, RelPath};
+use crate::paths::RelPath;
 use crate::search::{self, SearchRequest};
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -1184,8 +1184,7 @@ fn traverse(
             if entry.name == ".git" {
                 continue;
             }
-            let located = files.root().locate(&path, Locate::ENTRY)?;
-            if git.leaves_out(&path, entry.kind == DirEntryKind::Dir, &located.parent)
+            if git.leaves_out(&path, entry.kind == DirEntryKind::Dir, stream.dir())
                 && (entry.kind == DirEntryKind::Dir || request.glob.is_none())
             {
                 continue;
@@ -1202,13 +1201,17 @@ fn traverse(
             && entry.kind == DirEntryKind::File
         {
             seen.fetch_add(1, Ordering::AcqRel);
-            search::stream_file(
+            search::Lookup {
                 files,
-                &path,
-                &start,
+                start: &start,
                 pattern,
-                glob.as_ref(),
+                glob: glob.as_ref(),
                 cancel,
+            }
+            .stream_file_in(
+                stream.dir(),
+                std::ffi::OsStr::new(&entry.name),
+                &path,
                 &mut |hit| send(resources, output, Hit::Line(hit), cancel),
             )?;
         }

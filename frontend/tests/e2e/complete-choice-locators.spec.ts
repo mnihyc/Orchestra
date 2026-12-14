@@ -9,7 +9,7 @@ import { harnessApproval } from '../doubles/thread-rows.ts';
 import { ADA } from '../doubles/thread-scenes.ts';
 import { ACME, addApproval, scenario, signIn, arrived } from './support.ts';
 
-const DOUBLE = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '41871'}`;
+const DOUBLE = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '31871'}`;
 const MODES = [{ locale: 'en', theme: 'light' }, { locale: 'zh-CN', theme: 'dark' }] as const;
 type Mode = (typeof MODES)[number];
 // Two existing 250 ms search-debounce intervals expose an accidental delayed search/write.

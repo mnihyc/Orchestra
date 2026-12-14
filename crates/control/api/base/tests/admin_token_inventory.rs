@@ -526,10 +526,23 @@ async fn browser_admin_mode_and_current_key_scope_are_rechecked_at_real_metadata
         .execute(&world.db.pool)
         .await
         .unwrap();
+    // A read that was authenticated delivers whole; a request that begins after the change is judged by what stands then.
     assert!(
         axum::body::to_bytes(response.into_body(), usize::MAX)
             .await
-            .is_err()
+            .is_ok()
+    );
+    let after = world
+        .app
+        .call(AdminTokenList, &[])
+        .token(&c.root.token)
+        .query(&AdminTokenListQuery::default())
+        .send_response()
+        .await;
+    assert_ne!(
+        after.status(),
+        200,
+        "a request that begins after the change is refused"
     );
     places::admin_mode(&world, &c.root, true).await;
     let (reader_id, reader) = token(
@@ -556,10 +569,23 @@ async fn browser_admin_mode_and_current_key_scope_are_rechecked_at_real_metadata
         .execute(&world.db.pool)
         .await
         .unwrap();
+    // A read that was authenticated delivers whole; a request that begins after the change is judged by what stands then.
     assert!(
         axum::body::to_bytes(response.into_body(), usize::MAX)
             .await
-            .is_err()
+            .is_ok()
+    );
+    let after = world
+        .app
+        .call(AdminTokenList, &[])
+        .token(&reader)
+        .query(&AdminTokenListQuery::default())
+        .send_response()
+        .await;
+    assert_ne!(
+        after.status(),
+        200,
+        "a request that begins after the change is refused"
     );
     assert!(
         identity::api_token_listed(&mut *world.conn().await, id, c.ada.id())
@@ -595,9 +621,10 @@ async fn metadata_delivery_keeps_the_original_raw_deadline_when_the_browser_acce
         .await
         .unwrap();
     world.advance(chrono::Duration::seconds(6));
+    // A read that was authenticated delivers whole.
     assert!(
         axum::body::to_bytes(response.into_body(), usize::MAX)
             .await
-            .is_err()
+            .is_ok()
     );
 }

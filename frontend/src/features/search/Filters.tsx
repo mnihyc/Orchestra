@@ -17,8 +17,8 @@ import { DateField } from '@/ui/DateField';
 import { Select } from '@/ui/Select';
 import { cx } from '@/ui/cx';
 import { deviceChoiceOf } from '@/lib/viewChoiceFacts';
-import { useDeviceChoiceGroups } from '@/ui/DeviceChoiceFacts';
-import { FactDisclosure, FactDisclosureBody } from '@/ui/FactDisclosure';
+import { DeviceChoiceNotice, useDeviceChoiceGroups } from '@/ui/DeviceChoiceFacts';
+import { FactDisclosureBody } from '@/ui/FactDisclosure';
 
 export interface FiltersProps {
   params: SearchParams;
@@ -140,6 +140,6 @@ export function Filters({ params, onParams, values, inlineFacts = false }: Filte
     </>)}
     {group('advanced', t('search.filters.advancedGroup'), <Checkbox label={t('search.filters.regex')}
       checked={params.regex === 'true'} onCheckedChange={(on) => set({ regex: on ? 'true' : undefined })} />)}
-    {inlineFacts ? <>{fragment !== undefined && <span className="text-sm text-text-muted">{fragment}</span>}<FactDisclosureBody groups={groups} /></> : <FactDisclosure fragment={fragment} groups={groups} />}
+    {inlineFacts ? <>{fragment !== undefined && <span className="text-sm text-text-muted">{fragment}</span>}<FactDisclosureBody groups={groups} /></> : <DeviceChoiceNotice fragment={fragment} groups={groups} subject={t('search.filters.title')} />}
   </div>;
 }

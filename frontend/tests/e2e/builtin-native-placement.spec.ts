@@ -27,7 +27,9 @@ for (const locale of ['en', 'zh-CN'] as const) for (const kind of ['switch', 'fo
         || path === `/api/v1/ask/conversations/${ACME.mainThread}/keep`)) submissions.push(path);
     });
     await page.goto(`/thread/${ACME.mainThread}`);
-    await page.getByRole('button', {name: t(kind === 'switch' ? 'change.menu.switch' : 'duplicate.to'), exact: true}).click();
+    // The head is one row; its change acts keep their producers in its menu (d6eb142c5f).
+    await page.locator('[data-thread-header] [data-thread-more]').click();
+    await page.getByRole('menuitem', {name: t(kind === 'switch' ? 'change.menu.switch' : 'duplicate.to'), exact: true}).click();
     const dialog = page.getByRole('dialog').filter({has: page.locator('[data-thread-change-pickers]')});
     await expect(dialog.getByRole('button', {name: new RegExp(`^${t('composer.model.chip')}`)})).toBeVisible();
     const where = dialog.getByRole('combobox', {name: t('change.where.label'), exact: true});
@@ -64,7 +66,9 @@ for (const locale of ['en', 'zh-CN'] as const) test(`reviews an actual program s
   }}})).ok()).toBe(true);
   const t = await language(page, request, locale, 'light');
   await page.goto(`/thread/${ACME.mainThread}`);
-  await page.getByRole('button', {name: t('change.menu.switch'), exact: true}).click();
+  // The head is one row; its change acts keep their producers in its menu (d6eb142c5f).
+  await page.locator('[data-thread-header] [data-thread-more]').click();
+  await page.getByRole('menuitem', {name: t('change.menu.switch'), exact: true}).click();
   const dialog = page.getByRole('dialog').filter({has: page.locator('[data-thread-change-pickers]')});
   const chooseFirst = async (label: string) => {
     await dialog.getByRole('combobox', {name: label, exact: true}).click();

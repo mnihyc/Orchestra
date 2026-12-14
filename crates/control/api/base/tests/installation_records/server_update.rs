@@ -142,7 +142,7 @@ async fn management_names_a_missing_bundled_node_or_its_missing_docker_access_an
         .ok();
     assert_eq!(
         denied.availability,
-        ServerUpdateAvailability::DockerUnavailable
+        ServerUpdateAvailability::UpdaterUnavailable
     );
     let body = ServerUpdateStart {
         release: "1.2.3".into(),

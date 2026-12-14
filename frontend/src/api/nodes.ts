@@ -304,6 +304,19 @@ export interface TreeSelection {
   cursor?: string;
   limit?: number;
   since?: number;
+  /** With `parent_id`: other places whose first pages come in the same answer, comma-separated (`TreeReply.open`). */
+  open?: string;
+  /** With the root's first page: the kinds a first visit of a small tree opens, comma-separated; their pages come in `open`. */
+  open_kinds?: string;
+}
+
+type RawTreeReply = OrgTreeGetReply;
+
+/** A page as a listing holds it: readable rows and minimal ones apart, for the page and the places it brought. */
+function treeReplyOf(reply: RawTreeReply): TreeReply {
+  const ancestry=splitListed(reply.ancestors ?? []);
+  return { ...reply,...splitListed(reply.nodes),ancestors:ancestry.nodes,ancestorHidden:ancestry.hidden,
+    open:(reply.open ?? []).map((one)=>({parent_id:one.parent_id,page:treeReplyOf(one.page)})) };
 }
 
 export async function fetchTreePage(orgId: string, selection: TreeSelection, signal?: AbortSignal): Promise<TreeReply> {
@@ -313,8 +326,7 @@ export async function fetchTreePage(orgId: string, selection: TreeSelection, sig
   signal?.throwIfAborted();
   if (reader!==client.session.getState().readerVersion) throw new DOMException('The tree reader changed','AbortError');
   if (reply.settings!==undefined && reply.settings!==null && queryClient.getQueryData(settingsKey(orgId))===undefined) queryClient.setQueryData(settingsKey(orgId),reply.settings);
-  const ancestry=splitListed(reply.ancestors ?? []);
-  return { ...reply,...splitListed(reply.nodes),ancestors:ancestry.nodes,ancestorHidden:ancestry.hidden };
+  return treeReplyOf(reply);
 }
 
 /** The first level is one page. A continuation is read only when its screen requests it. */
@@ -323,7 +335,9 @@ export function fetchTree(orgId: string, since: number | null, signal?: AbortSig
 }
 
 export const treePageKey = (orgId:string,selection:TreeSelection,reader=client.session.getState().readerVersion) => ['tree-places',orgId,selection,reader] as const;
-export type TreeReply = Omit<OrgTreeGetReply,'nodes'|'ancestors'> & TreeRows & {ancestors?:TreeNode[];ancestorHidden?:HiddenItem[]};
+export type TreeReply = Omit<OrgTreeGetReply,'nodes'|'ancestors'|'open'> & TreeRows & {ancestors?:TreeNode[];ancestorHidden?:HiddenItem[];
+  /** The first pages of the places the read named in `open`, each as its own read answers. */
+  open?:{parent_id:string;page:TreeReply}[]};
 
 export interface TreeRows {
   nodes: TreeNode[];

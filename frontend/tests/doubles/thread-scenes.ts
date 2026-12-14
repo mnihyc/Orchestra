@@ -15,6 +15,7 @@ import {
   approvalItem,
   change,
   command,
+  commandThreadOptions,
   errorItem,
   fileChange,
   fileRead,
@@ -177,6 +178,67 @@ export function waiting(threadId: string, now: number = Date.now()): Scene {
   return { steps: [...base.steps, third], approvals: [approval], outputs: {} };
 }
 
+/** An item of an approval that carries its request, as the live feed gives it. */
+const withApproval = (item: Item, approval: Approval): Item => (item.kind === 'approval' ? { ...item, payload: { approval_id: approval.id, approval } } : item);
+
+/**
+ * The history, and a third turn with two sub-agents at work: three requests wait (a command of the main agent, a Write with a long
+ * difference asked by one sub-agent, a command asked by the other), and two were decided before, one for once and one for the thread.
+ */
+export function approvals(threadId: string, now: number = Date.now()): Scene {
+  const base = history();
+  const began = new Date(now - 300_000).toISOString();
+  const opts = { turn: 't3', at: began } as const;
+  const diff = ['@@ -0,0 +1,44 @@', ...Array.from({ length: 44 }, (_, line) => `+${line === 0 ? "'use strict';" : line % 6 === 0 ? '' : `  const part${line} = text.split(' ').length + ${line};`}`)].join('\n');
+  const ask = (id: string, title: string, detail: Parameters<typeof harnessApproval>[1]['request'], more: Partial<Approval> = {}): Approval =>
+    ({ ...harnessApproval(id, { threadId, itemId: `i-${id}`, title, requester: ADA, request: { ...detail, options: detail.options.map((option) => option.style === 'deny' ? { ...option, note: true } : option) } }), ...more }) as Approval;
+  const mkdir = 'mkdir -p /work/env1/walk-demo/src /work/env1/walk-demo/test';
+  const cat = 'cd /work/env1/walk-demo && cat package.json && ls -la src';
+  const waiting: Approval[] = [
+    ask('ap-main', 'Run rm -rf build && npm run build', { request_kind: 'command', detail: { command: 'rm -rf build && npm run build', cwd: '/work/env1', reason: null }, options: commandThreadOptions('rm -rf build && npm run build', '/work/env1') }),
+    ask('ap-write', 'Write walk-demo/src/wordcount.js', { request_kind: 'file_change', detail: { changes: [change('walk-demo/src/wordcount.js', diff, { change: 'add' })], reason: null }, options: ALLOW_DENY }),
+    ask('ap-sub', 'Run node --test test/slugify.test.js', { request_kind: 'command', detail: { command: 'node --test test/slugify.test.js', cwd: '/work/env1/walk-demo', reason: null }, options: commandThreadOptions('node --test test/slugify.test.js', '/work/env1/walk-demo') }),
+  ];
+  const decidedOnce = ask('ap-once', `Run ${mkdir}`, { request_kind: 'command', detail: { command: mkdir, cwd: '/work/env1', reason: null }, options: commandThreadOptions(mkdir, '/work/env1') }, { state: 'approved', can_decide: false, decided_by: ADA, decided_at: at(31), decision: { option_id: 'allow_once' } });
+  const decidedThread = ask('ap-thread', `Run ${cat}`, { request_kind: 'command', detail: { command: cat, cwd: '/work/env1', reason: null }, options: commandThreadOptions(cat, '/work/env1') }, { state: 'approved', can_decide: false, decided_by: ADA, decided_at: at(32), decision: { option_id: 'allow_thread' } });
+  const denied = ask('ap-denied', 'Run rm -rf /work/env1/walk-demo', { request_kind: 'command', detail: { command: 'rm -rf /work/env1/walk-demo', cwd: '/work/env1', reason: null }, options: commandThreadOptions('rm -rf /work/env1/walk-demo', '/work/env1') }, { state: 'denied', can_decide: false, decided_by: ADA, decided_at: at(33), decision: { option_id: 'deny', note: 'Keep the folder, only change the tests' } });
+  const all = [...waiting, decidedOnce, decidedThread, denied];
+  const item = (approval: Approval, extra: Partial<Item> = {}): Item => withApproval({ ...approvalItem(`i-${approval.id}`, approval.id, { ...opts, status: approval.state === 'approved' ? 'approved' : approval.state === 'denied' ? 'denied' : 'pending' }), ...extra } as Item, approval);
+  const third: Rows = {
+    items: [
+      userMessage('u3', 'Build the three modules with a sub-agent each, and run the tests.', { author: ADA, turn: 't3', inputId: 'in-3', at: began }),
+      command('c-mkdir', { ...opts, command: mkdir, output: '', exit: 0, cwd: '/work/env1', durationMs: 2_000 }),
+      item(decidedOnce),
+      command('c-cat', { ...opts, command: cat, output: '{ "name": "walk-demo" }', exit: 0, cwd: '/work/env1', durationMs: 1_000 }),
+      item(decidedThread),
+      command('c-rm', { ...opts, command: 'rm -rf /work/env1/walk-demo', output: '', exit: 1, cwd: '/work/env1', durationMs: 100, status: 'failed' }),
+      item(denied),
+      toolCall('t-sub-slug', { kind: 'subagent', child_stream: 'sub:slug', name: 'Build slugify module', prompt: 'Build the slugify module', role: 'general-purpose', state: 'running' }, { ...opts, title: 'Sub-agent', status: 'in_progress' }),
+      toolCall('t-sub-wc', { kind: 'subagent', child_stream: 'sub:wc', name: 'Build wordcount module', prompt: 'Build the wordcount module', role: 'general-purpose', state: 'running' }, { ...opts, title: 'Sub-agent', status: 'in_progress' }),
+      { ...command('c-sub', { ...opts, stream: 'sub:slug', command: 'node --test test/slugify.test.js', output: '', cwd: '/work/env1/walk-demo', status: 'in_progress', durationMs: null }), parent_item_id: 't-sub-slug' },
+      { ...fileChange('e-wc', { ...opts, stream: 'sub:wc', changes: [change('walk-demo/src/wordcount.js', diff, { change: 'add' })], status: 'in_progress', durationMs: null }), parent_item_id: 't-sub-wc' },
+      command('c-main', { ...opts, command: 'rm -rf build && npm run build', output: '', cwd: '/work/env1', status: 'in_progress', durationMs: null }),
+      ...waiting.map((approval) => item(approval)),
+    ],
+    turns: [turn('t3', { ordinal: 3, state: 'running', inputId: 'in-3', startedAt: began, waitedMs: 120_000, phase: { kind: 'working', since: began } })],
+    inputs: [{ ...threadInput('in-3', 'Build the three modules with a sub-agent each, and run the tests.', { author: ADA, position: '3', state: 'delivered' }), turn_id: 't3', delivered_at: began }],
+    thread: { state: 'waiting_approval' },
+  };
+  return { steps: [...base.steps, third], approvals: all, outputs: {} };
+}
+
+/** A turn that is over with approvals inside it: decided once, for the thread and denied; the person was waited for. */
+export function approvedTurn(threadId: string, now: number = Date.now()): Scene {
+  const scene = approvals(threadId, now);
+  const last = scene.steps[scene.steps.length - 1];
+  if (last?.items === undefined) return scene;
+  // What was done in the main conversation and decided; the sub-agents and the requests still waiting are not part of it.
+  const done = last.items.filter((item) => item.stream === 'main' && item.status !== 'in_progress' && item.status !== 'pending');
+  const finished: Rows = { ...last, items: [...done, agentMessage('a3', 'The folders are made and the tests listed.', { turn: 't3', at: at(40), phase: 'final' })],
+    turns: [turn('t3', { ordinal: 3, state: 'completed', inputId: 'in-3', startedAt: at(30), completedAt: at(40), waitedMs: 360_000 })], thread: { state: 'idle' } };
+  return { steps: [...scene.steps.slice(0, -1), finished], approvals: scene.approvals.filter((approval) => approval.state !== 'pending'), outputs: {} };
+}
+
 /** A turn that failed, with its error, and a stopped one: the two ways a turn ends badly. */
 export function failures(): Scene {
   const base = history();
@@ -319,7 +381,7 @@ export function long(count: number): Scene {
   return { steps, approvals: [], outputs: {} };
 }
 
-export type SceneName = 'history' | 'running' | 'waiting' | 'failures' | 'everything' | 'long';
+export type SceneName = 'history' | 'running' | 'waiting' | 'approvals' | 'approvedTurn' | 'failures' | 'everything' | 'long';
 
 /** A scene by its name, for the thread it is for. */
 export function sceneOf(name: SceneName, threadId: string, count = 5_000): Scene {
@@ -330,6 +392,10 @@ export function sceneOf(name: SceneName, threadId: string, count = 5_000): Scene
       return running();
     case 'waiting':
       return waiting(threadId);
+    case 'approvals':
+      return approvals(threadId);
+    case 'approvedTurn':
+      return approvedTurn(threadId);
     case 'failures':
       return failures();
     case 'everything':

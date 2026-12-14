@@ -243,3 +243,15 @@ it('goes to the actual previous prompt outside the tail rather than scrolling to
   await waitFor(() => expect(calls.reveal).toHaveBeenLastCalledWith('earlier'));
   expect(calls.neighbors).toHaveBeenCalledWith(expect.objectContaining({ threadId: native.id }), 'two', expect.any(AbortSignal));
 });
+
+it('names the turn whose rows are at the top of the view when only its end is in view, and says nothing of a turn whose message is in view', () => {
+  show(<ThreadScreen threadId={native.id} item={null} />);
+  // The end of the second turn is at the top of the view, its message far above: the prompt names that turn.
+  where('two', ['run', 'answer-two']);
+  expect(document.querySelector('[data-sticky-prompt]')).toHaveTextContent('Now run the tests and fix what fails');
+  // The turn's own message is in view under the top of the view: it needs no line above it.
+  where('answer-one', ['answer-one', 'two', 'run']);
+  expect(document.querySelector('[data-sticky-prompt]')).toHaveTextContent('Work in a new directory');
+  where('two', ['two', 'run']);
+  expect(document.querySelector('[data-sticky-prompt]')).toBeNull();
+});
