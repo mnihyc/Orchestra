@@ -281,9 +281,11 @@ pub async fn credential_end(
     .flatten())
 }
 
-// Shared by scheduling and policies that consume this provider's measured windows.
+// Shared by scheduling and policies that consume this provider's measured windows. A provider that waits on a
+// sign-in or a refused credential is asked again at the short interval of its own: the person's program renews
+// its sign-in by itself, and what Orch says follows within minutes, not at the idle hour.
 const CADENCE_MINUTES: &str = "CASE
-             WHEN p.status = 'error' THEN cadence.refused
+             WHEN p.status IN ('error','needs_setup') THEN cadence.refused
              WHEN EXISTS (SELECT 1 FROM threads th JOIN turns t ON t.thread_id = th.node_id
                WHERE th.provider_id = p.id AND (t.state = 'running'
                  OR EXTRACT(EPOCH FROM ($1 - GREATEST(t.started_at,t.completed_at))) / 60 <= cadence.recent))

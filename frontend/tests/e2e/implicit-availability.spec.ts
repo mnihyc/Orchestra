@@ -1,8 +1,8 @@
 /** Availability and automatic choices stay visible without changing the native operation. */
 import { expect, test } from '@playwright/test';
-import type { FileStat, ThreadOpening } from '../../src/generated/api-types';
+import type { FileStat, ThreadOpening, ThreadParameters } from '../../src/generated/api-types';
 import { language } from './ask-support';
-import { ACME, scenario } from './support';
+import { ACME, changeReads, readChange, scenario } from './support';
 
 for (const locale of ['en', 'zh-CN'] as const) for (const width of [400, 1440]) for (const theme of ['light', 'dark'] as const) {
   // Topic → Thread setup → Options → directory offline → Retry → Exists → refused → missing.
@@ -56,9 +56,7 @@ for (const locale of ['en', 'zh-CN'] as const) for (const width of [400, 1440]) 
   test(`model restrictions and missing context stay explicit ${locale}/${width}/${theme}`, async ({ page, request }, info) => {
     await scenario(); await page.setViewportSize({ width, height: 900 }); await page.emulateMedia({ colorScheme: theme });
     const t = await language(page, request, locale, theme); let knownContext = false; let providerName = '';
-    await page.route(`**/threads/${ACME.mainThread}/opening**`, async (route) => {
-      const response = await route.fetch(); const opening = await response.json() as ThreadOpening;
-      const parameters = opening.parameters;
+    const restrictParameters = (parameters: ThreadParameters | null) => {
       if (parameters === null) throw new Error('The readable fixture includes thread parameters');
       if (parameters.provider === undefined || parameters.provider === null) throw new Error('The fixture has a readable restriction source');
       providerName = parameters.provider.name;
@@ -72,33 +70,46 @@ for (const locale of ['en', 'zh-CN'] as const) for (const width of [400, 1440]) 
         { key: 'cyber_access_program', def: { key: 'cyber_access_program', title: 'Access', options: { from_model: 'access_programs' }, resolved_options: [{ value: 'Daybreak Blue', label: 'Daybreak Blue' }], allows_none: false, constraint_source: 'provider', provider_constraint: { enum: ['Daybreak Blue'] } }, value: 'Daybreak Blue', source, locked_by: null, writable: true, apply: 'next_turn' },
         { key: 'context', def: { key: 'context', title: 'Context', type: 'integer', range: { min: 32_000, max: { from_model: 'context_max' } } }, value: null, source, locked_by: null, writable: true, apply: 'new_session' },
       ];
-      await route.fulfill({ response, json: opening });
-    });
+    };
+    // The thread's opening, asked by itself or as a line of the page's one opening request; and the thread's parameters,
+    // which the Parameters view reads by themselves beside what the opening carries. One call: two would each fetch past the other.
+    await changeReads(page, [
+      readChange<ThreadOpening>(new RegExp(`^/threads/${ACME.mainThread}/opening$`), (opening) => { restrictParameters(opening.parameters); return opening; }),
+      readChange<ThreadParameters>(new RegExp(`^/threads/${ACME.mainThread}/parameters$`), (parameters) => { restrictParameters(parameters); return parameters; }),
+    ]);
     await page.goto(`/thread/${ACME.mainThread}`);
-    // The composer row has no control for a speed, a program or a context where there is nothing to choose; the Parameters view says what the provider allows.
+    // The message box owns the controls: where the provider allows only one speed and one program, their chips are disabled and,
+    // pointed at, say after the value which provider limits them. The Parameters view reports the same fact after each value.
+    const controls = page.locator('[data-screen="thread"]');
+    for (const chip of [controls.locator('[data-composer-chip="speed"] button'), controls.locator('[data-composer-chip="access"] button')]) {
+      await expect(chip).toBeDisabled(); await chip.locator('xpath=..').focus();
+      // The provider is named once the thread's parameters are read.
+      await expect(page.locator('[data-tooltip-content]')).toContainText(`${t('composer.model.notAmongAllowedValues')} · ${providerName}`);
+      await page.mouse.move(0, 0);
+    }
     await page.getByRole('button', { name: /^(Add a view|添加视图)$/, exact: true }).first().click();
     await page.getByRole('dialog', { name: /^(Views|视图)$/, exact: true }).locator('[data-value="commands:view.open.parameters"]').click();
     const inspector = page.getByTestId('parameters-panel');
-    const standard = inspector.getByRole('radio', { name: t('composer.model.speed.standard'), exact: true });
-    await expect(standard).toBeDisabled(); await standard.hover();
-    await expect(page.getByRole('tooltip')).toContainText(t('composer.model.notAmongAllowedValues'));
-    await expect(page.getByRole('tooltip')).toContainText(providerName);
-    await page.mouse.move(0, 0);
-    await inspector.getByRole('combobox', { name: t('composer.model.access.title'), exact: true }).click();
-    const none = page.getByRole('option', { name: t('composer.model.access.none'), exact: true });
-    await expect(none).toHaveAttribute('aria-disabled', 'true');
-    await expect(none).toContainText(t('composer.model.notAmongAllowedValues')); await expect(none).toContainText(providerName);
+    const only = t('composer.model.onlyValueOffered', { provider: providerName });
+    await expect(inspector.locator('[data-runs-with="speed"]')).toContainText(only);
+    await expect(inspector.locator('[data-runs-with="access"]')).toContainText(only);
+    await expect(inspector.locator('[data-runs-with="speed"]')).toContainText('Fast');
+    await expect(inspector.locator('[data-runs-with="access"]')).toContainText('Daybreak Blue');
     await info.attach('access-refusal', { body: await page.screenshot({ animations: 'disabled' }), contentType: 'image/png' });
-    await page.keyboard.press('Escape');
     await expect(inspector.locator('[data-context-availability="limits"]')).toContainText(t('composer.model.context.unreportedLimits'));
     await expect(inspector.getByRole('textbox', { name: t('composer.model.context.another') })).toHaveCount(0);
     await info.attach('parameters-context-unknown', { body: await page.screenshot({ animations: 'disabled' }), contentType: 'image/png' });
     if (width === 400) await page.locator('[data-workbench-bar="right"]:visible').getByRole('button', { name: t('common.close'), exact: true }).click();
-    knownContext = true; await page.reload();
+    // A document loaded again asks for the reads this device remembers with its session (orch.openings), past the routes above:
+    // the reloaded document forgets them as it starts (the page writes them again as it unloads).
+    knownContext = true;
+    await page.addInitScript(() => { try { localStorage.removeItem('orch.openings'); } catch { /* storage may be unavailable */ } });
+    await page.reload();
     await page.getByRole('button', { name: /^(Add a view|添加视图)$/, exact: true }).first().click();
     await page.getByRole('dialog', { name: /^(Views|视图)$/, exact: true }).locator('[data-value="commands:view.open.parameters"]').click();
     const known = page.getByTestId('parameters-panel');
     await expect(known.locator('[data-context-availability]')).toHaveCount(0);
-    await expect(known.getByRole('radio', { name: '100K', exact: true })).toBeChecked();
+    // The context is chosen from the ring beside Send; the Parameters view reports the range now known as the size in force.
+    await expect(known.locator('[data-runs-with="context"]')).toContainText('100K');
   });
 }

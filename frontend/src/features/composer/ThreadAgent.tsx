@@ -29,8 +29,8 @@ export function ThreadAgentChip({ thread, canBind, reason, onSetUp }: { thread: 
   const choices = options.data === undefined ? [own] : agentChoicesOf(options.data, binding.provider.id);
   const application = binding.configuration_application;
   const fragment = application?.deferred_by_background === true ? t('placeFacts.backgroundDefers') : (application?.pending_kinds?.length ?? 0) > 0 ? t('placeFacts.nextSession') : null;
-  return <><AgentChip choices={choices} value={binding.agent.id} name={fragment === null || !canBind ? binding.agent.name : `${binding.agent.name} · ${fragment}`} provider={binding.provider.name} disabled={!canBind} reason={reason}
-    below={canBind ? <ConfigurationFacts application={application} inline /> : undefined}
+  return <><AgentChip choices={choices} value={binding.agent.id} name={fragment === null || !canBind ? binding.agent.name : `${binding.agent.name} · ${fragment}`} provider={binding.provider.name} cutMiddle disabled={!canBind} reason={reason}
+    facts={canBind ? <ConfigurationFacts application={application} inline /> : undefined}
     pending={opened && options.isPending} loaded={options.data !== undefined} onOpenChange={(next) => { if (next) setOpened(true); }}
     onChoose={(choice) => openChange({ kind: 'thread', id: thread.id, name: thread.name }, { kind: 'switch', focus: 'provider', agent: choice.id })} />
     {!canBind && <ConfigurationFacts application={application} />}
