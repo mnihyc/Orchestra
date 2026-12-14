@@ -1,7 +1,7 @@
 /** The next turn's controls beside its message: attachments, location, binding, model, effort, speed and access program, permission mode, context and delivery, each a compact control of its own. */
 import { useCompactControls } from '@/features/workbench/Narrow';
 import { cx } from '@/ui/cx';
-import { type ReactNode, useState } from 'react';
+import { type CSSProperties, type ReactNode, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { ApprovalModePicker, ConfinementPicker } from '@/features/composer/ApprovalMode';
@@ -43,6 +43,17 @@ export interface ComposerControlsProps {
 
 const NOTHING_GONE: readonly ThreadGone[] = [];
 
+/** A cell that gives way where the row lacks room takes its button with it: the shared button keeps its width by itself, and a name longer than its cell would be drawn over the next control instead of being cut inside its own. */
+const GIVES_WAY = '[&_button]:shrink';
+const NAME_CELL = `inline-flex min-w-0 max-w-full ${GIVES_WAY}`;
+/** On a phone the model's cell shares the second row with the mode and the delivery while it holds the model and its effort; where it also holds
+ * the speed or an access program it takes that row alone and the rest stands in a third, so that no choice is cut to a letter. */
+const MODEL_ROW = '@max-sm/composer:has-[[data-composer-chip=speed]]:basis-full @max-sm/composer:has-[[data-composer-chip=access]]:basis-full';
+
+/** On a phone the environment and the agent share the first row by the length of their words, each from no width of its own, so that what is cut in its middle is measured in a place that does not depend on it. */
+const PHONE_SHARE = '@max-sm/composer:flex-[var(--share)_1_0%] @max-sm/composer:[&>*]:w-full @max-sm/composer:[&_button]:w-full @max-sm/composer:[&_button]:justify-start @max-sm/composer:[&_[data-composer-chip]]:w-full @max-sm/composer:[&_[data-composer-chip]]:max-w-none @max-sm/composer:[&_button]:max-w-none @max-sm/composer:empty:hidden';
+const shareOf = (words: string): CSSProperties => ({ '--share': Array.from(words).length + 4 }) as CSSProperties;
+
 /** Compact controls wrap within their pane; full values stay on focus/hover and delivery stays together. */
 export function ComposerControls({ thread, readOnly = false, attachment, model, notices, delivery, plan, access, gone = NOTHING_GONE, onChooseModel, contextOpen, onContextOpenChange }: ComposerControlsProps) {
   const compact = useCompactControls();
@@ -63,15 +74,17 @@ export function ComposerControls({ thread, readOnly = false, attachment, model, 
   const line = access ?? (gone.length > 0 ? <GoneLine thread={thread} gone={gone} canChange={canBind && onChooseModel !== undefined} reason={bindingReason} onChooseModel={() => onChooseModel?.()} /> : undefined);
   return <><ComposerControlRow label={t('composer.row.label')}>
     {line !== undefined && <div className="min-w-0 basis-full">{line}</div>}
-    <div className="flex min-w-0 flex-[1_1_auto] items-start gap-1 has-[[data-composer-chip=access]]:flex-wrap @max-sm/composer:basis-full @max-sm/composer:flex-wrap">
-      <span className="inline-flex shrink-0 self-start" data-composer-control="attach">{attachment}</span>
-      <span className="inline-flex min-w-0 max-w-full" data-composer-control="where"><WhereChip thread={thread} /></span>
-      <span className="inline-flex min-w-0 max-w-full" data-composer-control="agent"><ThreadAgentChip thread={thread} canBind={canBind} reason={bindingReason} onSetUp={() => setSettingUp(true)} /></span>
-      <span className="min-w-0 max-w-full flex-[1_1_auto] @max-sm/composer:basis-full" data-composer-control="model">{model ?? <ModelEffort thread={thread} variant="composer" compact readOnly={!mayDrive} />}</span>
+    {/* On a phone the first group gives way to the row (`contents`): `+`, the environment and the agent stand in the first row, and a break (`data-phone-break`) opens the second, which holds the rest in their own order. */}
+    <div className="flex min-w-0 flex-[1_1_auto] items-start gap-1 has-[[data-composer-chip=access]]:flex-wrap @max-sm/composer:contents">
+      <span className="inline-flex shrink-0 self-start @max-sm/composer:order-1" data-composer-control="attach">{attachment}</span>
+      <span className={cx(NAME_CELL, PHONE_SHARE, '@max-sm/composer:order-2')} style={shareOf(thread.environment === null ? '' : thread.directory === '' ? thread.environment.name : `${thread.environment.name} · ${thread.directory}`)} data-composer-control="where"><WhereChip thread={thread} /></span>
+      <span className={cx(NAME_CELL, PHONE_SHARE, '@max-sm/composer:order-3')} style={shareOf(thread.binding?.agent.name ?? t('composer.row.unbound'))} data-composer-control="agent"><ThreadAgentChip thread={thread} canBind={canBind} reason={bindingReason} onSetUp={() => setSettingUp(true)} /></span>
+      <span className={cx('min-w-0 max-w-full flex-[1_1_auto] @max-sm/composer:order-5 @max-sm/composer:min-w-20 @max-sm/composer:flex-[1_1_0%]', MODEL_ROW, GIVES_WAY)} data-composer-control="model">{model ?? <ModelEffort thread={thread} variant="composer" compact readOnly={!mayDrive} />}</span>
     </div>
-    <span className="min-w-0 max-w-full" data-composer-control="mode"><ApprovalModePicker thread={thread} readOnly={!mayDrive} sandbox={<ConfinementPicker thread={thread} readOnly={!mayDrive} />} /></span>
-    {plan !== undefined && <span className="shrink-0" data-composer-control="plan">{plan}</span>}
-    <div className={cx('ml-auto flex shrink-0 items-center', compact ? 'gap-1' : 'gap-2')} data-composer-delivery>
+    <span className="hidden @max-sm/composer:order-4 @max-sm/composer:block @max-sm/composer:h-0 @max-sm/composer:basis-full" aria-hidden data-phone-break />
+    <span className="min-w-0 max-w-full @max-sm/composer:order-6 @max-sm/composer:[&_button]:px-1.5" data-composer-control="mode"><ApprovalModePicker thread={thread} readOnly={!mayDrive} sandbox={<ConfinementPicker thread={thread} readOnly={!mayDrive} />} /></span>
+    {plan !== undefined && <span className="shrink-0 @max-sm/composer:order-7" data-composer-control="plan">{plan}</span>}
+    <div className={cx('ml-auto flex shrink-0 items-center @max-sm/composer:order-8', compact ? 'gap-1' : 'gap-2')} data-composer-delivery>
       {notices}
       <span className="@max-sm/composer:[&_[data-context-ring]>span]:hidden [&_[data-context-ring]]:min-h-(--control-sm)" data-composer-control="context"><ContextRing thread={thread} side="top" readOnly={!mayDrive} {...(contextOpen === undefined ? {} : { open: contextOpen })} {...(onContextOpenChange === undefined ? {} : { onOpenChange: onContextOpenChange })} /></span>
       <span data-composer-control="send">{delivery ?? <Button size="sm" variant="primary" disabled>{t(thread.state === 'running' || thread.state === 'waiting_approval' ? 'composer.stop' : 'composer.send')}</Button>}</span>

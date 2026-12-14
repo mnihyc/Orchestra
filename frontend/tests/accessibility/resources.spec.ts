@@ -55,6 +55,14 @@ async function section(page: Page, navigation: string, name: string): Promise<vo
   }
 }
 
+/** Opens the Details of the resource whose page is shown: the page keeps only its first act beside the name and folds the
+ *  other acts, with the menu of every act, under Details (c6b932180c, "fold the remaining details"). */
+async function showResourceActs(page: Page, name: string): Promise<void> {
+  const header = mainArea(page).locator('header').filter({ has: page.getByRole('heading', { level: 1, name, exact: true }) });
+  const details = header.getByRole('button', { name: 'Details', exact: true });
+  if ((await details.getAttribute('aria-expanded')) !== 'true') await details.click();
+}
+
 test('machines: the list, the dialog that adds one, a machine with its tabs, and what registers on it', async ({ page }) => {
   await open(page, '/resources/machines');
   await expect(page.getByRole('table', { name: 'Machines' })).toBeVisible();
@@ -151,6 +159,7 @@ test('agent profiles: the list, the dialog that adds one, and a profile with eac
   await everyTab(page, [/^Parameters/, 'Settings', 'Access']);
 
   const resourceName = await mainArea(page).getByRole('heading', { level: 1 }).innerText();
+  await showResourceActs(page, resourceName);
   await mainArea(page).getByRole('button', { name: `Actions for ${resourceName}`, exact: true }).click();
   await page.getByRole('menuitem', { name: 'Delete…' }).click();
   await expect(page.getByRole('alertdialog')).toBeVisible();

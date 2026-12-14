@@ -9,6 +9,7 @@
  * quote carries their number. What a person said opens, beside it, what the agent received with it: the
  * view of what was given, narrowed to its turn.
  */
+import { useNoFilesReason } from '@/features/files/machineDoors';
 import { linkTo, referenceTo } from '@/lib/links';
 import { useMutation } from '@tanstack/react-query';
 import { Copy, Ellipsis, GitFork, Link as LinkIcon, ListChecks, MessageSquareDashed, MessageSquareQuote, Pin, PinOff, RotateCcw, ScrollText } from 'lucide-react';
@@ -40,6 +41,7 @@ import { cx } from '@/ui/cx';
 import { IconButton } from '@/ui/IconButton';
 import { DropdownEntries, Menu, type MenuEntry } from '@/ui/Menu';
 import { copyText } from '@/ui/clipboard';
+import { workspacePathsIn } from '@/features/timeline/workspacePaths';
 import { toast } from '@/ui/Toast';
 
 /** What an item says, as text a person would copy. */
@@ -48,7 +50,7 @@ export function itemText(item: Item): string {
     case 'user_message':
       return copyableParts(item.payload.parts);
     case 'agent_message':
-      return item.payload.text;
+      return workspacePathsIn(item.payload.text);
     case 'reasoning':
       return item.payload.summary;
     case 'plan':
@@ -109,6 +111,7 @@ export function useItemEntries(item: Item, extra: readonly MenuEntry[] = [], onR
   const isSide = thread !== null && thread.side_of !== null;
   const sideAllowed = thread?.sides?.allowed !== false;
   const asideRefusal = sideRefusal(thread, t, thread?.sides?.acting === true);
+  const restoreRefusal = useNoFilesReason(thread?.environment?.id, onRestore !== undefined);
   // Inspection offers no conversation act, including selection, discussion, pinning or forwarding.
   if (context.inspection !== undefined) return [];
   const entries: MenuEntry[] = [...extra];
@@ -134,10 +137,10 @@ export function useItemEntries(item: Item, extra: readonly MenuEntry[] = [], onR
   }
   const restoreTurn = item.kind === 'user_message' ? turn : answerTurn;
   if (restoreTurn !== undefined && onRestore !== undefined) {
-    const state = restoreTurnActionState(thread, restoreTurn, restoreChanges, context.readOnly === true, t);
+    const state = restoreTurnActionState(thread, restoreTurn, restoreChanges, context.readOnly === true, t, restoreRefusal);
     const label = state.review ? t('source.restore.review') : item.kind === 'user_message' ? t('thread.turnActions.restoreBefore') : t('source.restore.open');
     entries.push({ id: state.review ? 'review-changes' : 'restore-turn', label, icon: <RotateCcw aria-hidden />,
-      disabled: state.review && state.blocked ? state.reason ?? t('thread.turnActions.noCheckpoint') : false,
+      disabled: state.blocked ? state.reason ?? t('thread.turnActions.noCheckpoint') : false,
       onSelect: () => state.review ? revealView('changes', { thread: context.threadId, scope: 'turn', turn: restoreTurn.id }) : onRestore(restoreTurn) });
   }
   if (typeof item.model_input_id === 'string') {

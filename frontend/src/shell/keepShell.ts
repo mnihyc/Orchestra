@@ -14,7 +14,7 @@ import { useWorkbench } from '@/features/workbench/store';
 import { readOpen } from '@/features/navigation/beginning';
 import { firstExpanded } from '@/features/navigation/treeRows';
 import type { Me, Org, TreeNode } from '@/generated/api-types';
-import { type OrgTree, useTreeStore } from '@/realtime/stores/tree';
+import { type OrgTree, sameNameTrees, useTreeStore } from '@/realtime/stores/tree';
 import { KEPT_NAME_CHARS, KEPT_ROWS, KEPT_TABS, type KeptRow, type KeptShell, type KeptTab, writeKeptShell } from '@/shell/keptShell';
 import { useSelectedOrg } from '@/shell/org';
 
@@ -111,7 +111,12 @@ export function useKeepShell(user: string, admitted: boolean): void {
       keep();
     };
     later();
-    const stops = [useWorkbench.subscribe(later), useTreeStore.subscribe(later), useSelectedOrg.subscribe(later)];
+    // The record keeps the tree's names, kinds and places, never what its threads are doing: a change of the tree that leaves
+    // those as they were (a thread that started, the facts a place carries of it) writes nothing.
+    const treeMoved = (state: ReturnType<typeof useTreeStore.getState>, before: ReturnType<typeof useTreeStore.getState>) => {
+      if (!sameNameTrees(before.byOrg, state.byOrg)) later();
+    };
+    const stops = [useWorkbench.subscribe(later), useTreeStore.subscribe(treeMoved), useSelectedOrg.subscribe(later)];
     document.addEventListener('visibilitychange', away);
     window.addEventListener('pagehide', away);
     return () => {

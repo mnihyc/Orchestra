@@ -326,7 +326,7 @@ if [ -n "${ORCH_PROVIDER_REAL_ENV:-}" ]; then
   DEFAULT_ID="$(printf '%s' "$TEMPLATES" | jq -r '[.[] | select(.name == "Default")][0].id')"
   PROJECT_ID="$(call POST "/orgs/$ORG/projects" '{"name":"Web"}' | jq -r .id)"
   TOPIC="$(call POST "/projects/$PROJECT_ID/topics" '{"name":"Landing page"}' | jq -r .id)"
-  MADE="$(call POST /environments "$(jq -cn --arg home "$PROJECT_ID" --arg template "$DEFAULT_ID" --arg host "$HOST_ID" '{name:"Main",home_node_id:$home,template_id:$template,host_id:$host}')")"
+  MADE="$(call POST /environments "$(jq -cn --arg home "$PROJECT_ID" --arg template "$DEFAULT_ID" --arg host "$HOST_ID" '{name:"Main",home_node_id:$home,template_id:$template,host_id:{type:"single",resource:{kind:"host",id:$host}}}')")"
   ENV_ID="$(printf '%s' "$MADE" | jq -r .id)"
   ENV_JOB="$(printf '%s' "$MADE" | jq -r '.job.id // empty')"
   env_job_is_over() { case "$(call GET "/jobs/$ENV_JOB" | jq -r .state)" in succeeded | failed | cancelled) true ;; *) false ;; esac; }

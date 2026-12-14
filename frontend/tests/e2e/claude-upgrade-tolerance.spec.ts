@@ -3,9 +3,11 @@ import { expect, test } from '@playwright/test';
 import { errorItem, marker } from '../doubles/thread-rows.ts';
 import { ACME, DOUBLE, bodySent, emit, playScene, scenario, signIn } from './support.ts';
 
+// The line of an update the program sent and Orch cannot show was reworded by 3b9f9a775f ("Settle the last words that named
+// one thing two ways"): it names the program, says what Orch cannot do yet, and keeps the update's name.
 const words = {
-  en: { event: 'Unrecognized Claude Code event future_update', stream: 'Unrecognized Claude Code event stream_event/future_update', method: 'Unrecognized Claude Code event control_request/future_method', allow: 'Allow once', deny: 'Deny' },
-  'zh-CN': { event: '无法识别的 Claude Code 事件 future_update', stream: '无法识别的 Claude Code 事件 stream_event/future_update', method: '无法识别的 Claude Code 事件 control_request/future_method', allow: '允许一次', deny: '拒绝' },
+  en: { event: 'Claude Code sent an update that Orch cannot show yet (future_update)', stream: 'Claude Code sent an update that Orch cannot show yet (stream_event/future_update)', method: 'Claude Code sent an update that Orch cannot show yet (control_request/future_method)', allow: 'Allow once', deny: 'Deny' },
+  'zh-CN': { event: 'Claude Code 发来了 Orch 暂时无法显示的更新（future_update）', stream: 'Claude Code 发来了 Orch 暂时无法显示的更新（stream_event/future_update）', method: 'Claude Code 发来了 Orch 暂时无法显示的更新（control_request/future_method）', allow: '允许一次', deny: '拒绝' },
 } as const;
 
 for (const locale of ['en', 'zh-CN'] as const) for (const theme of ['light', 'dark'] as const) {

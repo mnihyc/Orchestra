@@ -150,7 +150,12 @@ impl Engine {
         }
         let marked = hierarchy::archive_by(&mut tx, id, None, now).await?;
         let settled = if marked || lifecycle::archive_work_pending(&mut tx, id).await? {
-            self.archive_as_in(&mut tx, id, None, Time::new(now))
+            let ended = if delete {
+                crate::archive::Ended::Deleted
+            } else {
+                crate::archive::Ended::Archived
+            };
+            self.settle_ended_in(&mut tx, id, None, Time::new(now), ended)
                 .await?
         } else {
             crate::archive::Settled::default()

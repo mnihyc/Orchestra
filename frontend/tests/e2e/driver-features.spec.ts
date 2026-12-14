@@ -18,7 +18,7 @@ for (const locale of ['en', 'zh-CN'] as const) for (const theme of ['light', 'da
     await page.setViewportSize({ width, height: 900 });
     await page.emulateMedia({ colorScheme: theme });
     // Change the double's native projection: reads, inventories and live refreshes all agree.
-    const installed = await fetch(`http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '41871'}/__double/resources/host-driver-facts`, {
+    const installed = await fetch(`http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '31871'}/__double/resources/host-driver-facts`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: fixtureId(KIND.host, 1),
         capacity: { cpu_millis: 0, memory_mb: 0, disk_gb: 0 },
         drivers: [{ name: 'cluster-test', title: 'Cluster test pool', creates: ['environment', 'provider'], runtime_classes: [],

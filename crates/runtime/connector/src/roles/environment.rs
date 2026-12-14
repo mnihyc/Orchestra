@@ -1231,640 +1231,869 @@ impl EnvironmentRole {
                 .map(CommandResult::UnitAfterUp);
         }
         self.desired.remember(id, &command, self.generation)?;
-        let blobs = self.services.content.blobs_for(id);
-        Ok(match command {
-            Command::NodeVolumeCarryCheck(_) => {
-                let available = orch_envhost::RUNTIME_VERIFIED
-                    && self.services.policy.policy().is_some_and(|policy| {
-                        !crate::storages::facts(
-                            &self.services.data_dir,
-                            &self.services.config,
-                            &policy,
-                        )
-                        .is_empty()
-                    });
-                CommandResult::NodeVolumeCarryCheck(orch_link_contract::commands::NodeVolumeCarryCheckResult {
-                    available, reason: (!available).then(|| "this machine has no verified native directory storage for whole mount data".into()),
-                })
-            }
-            Command::NodeMountMeasure(body) => {
-                let _name = match &body.data {
-                    orch_link_contract::commands::MountData::Volume { name, .. } => {
-                        Some(self.hold_mount_name(name).await?)
-                    }
-                    _ => None,
-                };
-                let binding = self.mount_binding(body.mount_id, &body.data)?;
-                let _directory = self.hold_directory(&binding).await?;
-                let (progress, task) = self.progress_on(
-                    id,
-                    Stream::Machine,
-                    body.work.as_ref().map(|work| work.job_id),
-                    deadline.clone(),
-                );
-                let outcome =
-                    orch_envhost::mount_transfer::measure(binding, Arc::new(progress.clone()))
-                        .await;
-                drop(progress);
-                let _ = task.await;
-                CommandResult::NodeMountMeasure(outcome?)
-            }
-            Command::NodeMountExport(body) => {
-                let _name = match &body.data {
-                    orch_link_contract::commands::MountData::Volume { name, .. } => {
-                        Some(self.hold_mount_name(name).await?)
-                    }
-                    _ => None,
-                };
-                let binding = self.mount_binding(body.mount_id, &body.data)?;
-                let _directory = self.hold_directory(&binding).await?;
-                let (progress, task) =
-                    self.progress_on(id, Stream::Machine, Some(body.job_id), deadline.clone());
-                let reporter = Arc::new(progress.clone());
-                let outcome = orch_envhost::snapshot::with_transfer_progress(
-                    reporter.clone(),
-                    orch_envhost::mount_transfer::export(
-                        binding,
-                        body.part_bytes,
-                        &blobs,
-                        reporter,
-                    ),
-                )
-                .await;
-                drop(progress);
-                let _ = task.await;
-                CommandResult::NodeMountExport(outcome?)
-            }
-            Command::NodeMountImport(body) => {
-                if !orch_link_contract::commands::is_mount_volume(body.mount_id, &body.name) {
-                    return Err(CommandError::new(
-                        ErrorCode::Conflict,
-                        "the volume is not one Orch made for this mount",
-                    ));
+        match command {
+            command @ (Command::NodeVolumeCarryCheck(_)
+            | Command::NodeMountMeasure(_)
+            | Command::NodeMountExport(_)
+            | Command::NodeMountImport(_)
+            | Command::NodeVolumeEnsure(_)
+            | Command::NodeVolumeRemove(_)) => self.carry_out_mounts(id, command, deadline).await,
+            command @ (Command::EnvAttach(_)
+            | Command::EnvDetach(_)
+            | Command::EnvDataRemove(_)
+            | Command::DisplayOpen(_)
+            | Command::DisplayAdopt(_)
+            | Command::DisplayClose(_)
+            | Command::ScreenLook(_)
+            | Command::BrowserOpen(_)
+            | Command::BrowserAdopt(_)
+            | Command::BrowserClose(_)
+            | Command::BrowserProfile(_)) => self.carry_out_environment(id, command).await,
+            command @ (Command::FsList(_)
+            | Command::FsUnwatch(_)
+            | Command::FsStat(_)
+            | Command::FsFetch(_)
+            | Command::FsRelayDescribe(_)
+            | Command::FsRelaySend(_)
+            | Command::FsRelayArchiveRead(_)
+            | Command::FsRelayReceive(_)
+            | Command::FsRelayVerify(_)
+            | Command::FsRelayPrepare(_)
+            | Command::FsRelayCommit(_)
+            | Command::FsRelayAbort(_)
+            | Command::FsWrite(_)
+            | Command::FsMkdir(_)
+            | Command::FsRename(_)
+            | Command::FsRemove(_)
+            | Command::FsCopy(_)
+            | Command::FsArchiveList(_)
+            | Command::FsArchiveRead(_)
+            | Command::FsSearch(_)
+            | Command::FsManifest(_)
+            | Command::FsMeasure(_)
+            | Command::FsRecord(_)
+            | Command::FsRecordRead(_)
+            | Command::FsRecordPrune(_)
+            | Command::FsRestorePlan(_)
+            | Command::FsRestore(_)
+            | Command::WorkspaceObserve(_)
+            | Command::FsRecordVerify(_)
+            | Command::FsDataMeasure(_)
+            | Command::FsDataExport(_)
+            | Command::FsDataImport(_)
+            | Command::FsSnapshot(_)
+            | Command::FsMaterializeIfAbsent(_)
+            | Command::FsMaterialize(_)) => self.carry_out_files(id, command, deadline).await,
+            command @ (Command::GitStatus(_)
+            | Command::GitPrepare(_)
+            | Command::GitCommit(_)
+            | Command::GitWorktree(_)
+            | Command::GitWorktreeCleanup(_)
+            | Command::GitPrepareCleanup(_)
+            | Command::GitWorktreeRepair(_)
+            | Command::GitWorktreeCopyPlan(_)
+            | Command::GitWorktreeSnapshot(_)
+            | Command::GitWorktreeStandalone(_)
+            | Command::GitPush(_)
+            | Command::GitDiff(_)
+            | Command::ProcList(_)
+            | Command::ProcSignal(_)
+            | Command::ProcSuspend(_)
+            | Command::ProcResume(_)
+            | Command::ProcSuspendOwned(_)
+            | Command::ProcResumeOwned(_)
+            | Command::WatchSet(_)
+            | Command::PtyOpen(_)
+            | Command::PtyClose(_)
+            | Command::PtyStatus(_)
+            | Command::ExecStart(_)
+            | Command::McpStart(_)
+            | Command::McpStop(_)
+            | Command::McpRestart(_)
+            | Command::McpForget(_)
+            | Command::McpImport(_)
+            | Command::PortsLook(_)) => self.carry_out_programs(id, command, deadline).await,
+            other => Err(CommandError::new(
+                ErrorCode::Unsupported,
+                format!(
+                    "{} is not carried out by the environment role",
+                    other.kind()
+                ),
+            )),
+        }
+    }
+
+    /// The commands of the role that concern mounts and owned directories, on the heap: each part of the table is polled
+    /// apart from the others, so that an unoptimised build gives the worker only the largest part's frame.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one arm for each command of the part is the clearest form of the table"
+    )]
+    fn carry_out_mounts(
+        &self,
+        id: Id,
+        command: Command,
+        deadline: Option<orch_api_contract::workspace::JobWorkDeadline>,
+    ) -> BoxFuture<'_, Result<CommandResult, CommandError>> {
+        Box::pin(async move {
+            let blobs = self.services.content.blobs_for(id);
+            Ok(match command {
+                Command::NodeVolumeCarryCheck(_) => {
+                    let available = orch_envhost::RUNTIME_VERIFIED
+                        && self.services.policy.policy().is_some_and(|policy| {
+                            !crate::storages::facts(
+                                &self.services.data_dir,
+                                &self.services.config,
+                                &policy,
+                            )
+                            .is_empty()
+                        });
+                    CommandResult::NodeVolumeCarryCheck(orch_link_contract::commands::NodeVolumeCarryCheckResult {
+                        available, reason: (!available).then(|| "this machine has no verified native directory storage for whole mount data".into()),
+                    })
                 }
-                let _name = self.hold_mount_name(&body.name).await?;
-                let binding = self.mount_binding(
-                    body.mount_id,
-                    &orch_link_contract::commands::MountData::Volume {
-                        name: body.name,
-                        storage: body.storage,
-                    },
-                )?;
-                let _directory = self.hold_directory(&binding).await?;
-                let (device, inode) = binding.device.zip(binding.inode).ok_or_else(|| {
-                    CommandError::new(
-                        ErrorCode::Unsupported,
-                        "the mount directory has no native identity",
-                    )
-                })?;
-                if self.host.mount_directory_in_use(device, inode) {
-                    return Err(CommandError::new(
-                        ErrorCode::Conflict,
-                        "this owned directory is still attached to an environment",
-                    ));
-                }
-                let (progress, task) =
-                    self.progress_on(id, Stream::Machine, Some(body.job_id), deadline.clone());
-                let reporter = Arc::new(progress.clone());
-                let outcome = orch_envhost::snapshot::with_transfer_progress(
-                    reporter.clone(),
-                    orch_envhost::mount_transfer::import(binding, body.archive, &blobs, reporter),
-                )
-                .await;
-                drop(progress);
-                let _ = task.await;
-                CommandResult::NodeMountImport({
-                    outcome?;
-                    Empty {}
-                })
-            }
-            Command::NodeVolumeEnsure(body) => {
-                let mount = directory_mount_id(&body.name, &body.labels)?;
-                let _name = self.hold_mount_name(&body.name).await?;
-                let policy = self.services.policy.policy().ok_or_else(|| {
-                    CommandError::new(
-                        ErrorCode::PolicyRootNotAllowed,
-                        "this machine has no environment.roots policy",
-                    )
-                })?;
-                crate::storages::mount_directory(
-                    &self.services.data_dir,
-                    &self.services.config,
-                    &policy,
-                    mount,
-                    &body.name,
-                    body.storage.as_deref(),
-                    &body.labels,
-                )?;
-                CommandResult::NodeVolumeEnsure(Empty {})
-            }
-            Command::NodeVolumeRemove(body) => {
-                let mount = directory_mount_id(&body.name, &body.labels)?;
-                let _name = self.hold_mount_name(&body.name).await?;
-                let policy = self.services.policy.policy().ok_or_else(|| {
-                    CommandError::new(
-                        ErrorCode::PolicyRootNotAllowed,
-                        "this machine has no environment.roots policy",
-                    )
-                })?;
-                let identity = crate::storages::recorded_mount_identity(
-                    &self.services.data_dir,
-                    mount,
-                    &body.name,
-                    body.storage.as_deref(),
-                )?;
-                if identity
-                    .is_some_and(|(device, inode)| self.host.mount_directory_in_use(device, inode))
-                {
-                    return Err(CommandError::new(
-                        ErrorCode::Conflict,
-                        "this owned directory is still attached to an environment",
-                    ));
-                }
-                let binding = crate::storages::mount_removal_binding(
-                    &self.services.data_dir,
-                    &policy,
-                    mount,
-                    &body.name,
-                    body.storage.as_deref(),
-                    &body.labels,
-                )?;
-                let _directory = match &binding {
-                    Some(binding) => Some(self.hold_directory(binding).await?),
-                    None => None,
-                };
-                if identity
-                    .is_some_and(|(device, inode)| self.host.mount_directory_in_use(device, inode))
-                {
-                    return Err(CommandError::new(
-                        ErrorCode::Conflict,
-                        "this owned directory is still attached to an environment",
-                    ));
-                }
-                if let Some(binding) = binding {
-                    let (progress, task) =
-                        self.progress_on(id, Stream::Machine, None, deadline.clone());
+                Command::NodeMountMeasure(body) => {
+                    let _name = match &body.data {
+                        orch_link_contract::commands::MountData::Volume { name, .. } => {
+                            Some(self.hold_mount_name(name).await?)
+                        }
+                        _ => None,
+                    };
+                    let binding = self.mount_binding(body.mount_id, &body.data)?;
+                    let _directory = self.hold_directory(&binding).await?;
+                    let (progress, task) = self.progress_on(
+                        id,
+                        Stream::Machine,
+                        body.work.as_ref().map(|work| work.job_id),
+                        deadline.clone(),
+                    );
                     let outcome =
-                        orch_envhost::mount_transfer::remove(binding, Arc::new(progress.clone()))
+                        orch_envhost::mount_transfer::measure(binding, Arc::new(progress.clone()))
                             .await;
                     drop(progress);
                     let _ = task.await;
-                    outcome?;
+                    CommandResult::NodeMountMeasure(outcome?)
                 }
-                crate::storages::remove_mount_directory(
-                    &self.services.data_dir,
-                    &policy,
-                    mount,
-                    &body.name,
-                    body.storage.as_deref(),
-                    &body.labels,
-                )?;
-                CommandResult::NodeVolumeRemove(Empty {})
-            }
-            Command::EnvAttach(body) => return self.attach(id, &body).await,
-            Command::EnvDetach(body) => {
-                let reservation = self.host.reserve_detach(body.environment_id)?;
-                self.directory_hook(body.environment_id, crate::lifecycle::HookEvent::PreDown)
-                    .await?;
-                self.local_ports.detach(body.environment_id);
-                self.services
-                    .loopback
-                    .environment_ports(body.environment_id, None);
-                self.host.detach_reserved(&reservation).await?;
-                self.directory_hook(body.environment_id, crate::lifecycle::HookEvent::PostDown)
-                    .await?;
-                self.status(body.environment_id, "offline", None).await;
-                CommandResult::EnvDetach(Empty {})
-            }
-            Command::EnvDataRemove(body) => {
-                self.host.require_recording_idle(body.environment_id)?;
-                if self.host.environment(body.environment_id).is_ok() {
-                    return Err(CommandError::new(
-                        ErrorCode::Conflict,
-                        "Detach this environment before removing its owned files",
-                    ));
-                }
-                let policy = self.services.policy.policy().ok_or_else(|| {
-                    CommandError::new(
-                        ErrorCode::PolicyRootNotAllowed,
-                        "This machine has not allowed owned directory cleanup",
+                Command::NodeMountExport(body) => {
+                    let _name = match &body.data {
+                        orch_link_contract::commands::MountData::Volume { name, .. } => {
+                            Some(self.hold_mount_name(name).await?)
+                        }
+                        _ => None,
+                    };
+                    let binding = self.mount_binding(body.mount_id, &body.data)?;
+                    let _directory = self.hold_directory(&binding).await?;
+                    let (progress, task) =
+                        self.progress_on(id, Stream::Machine, Some(body.job_id), deadline.clone());
+                    let reporter = Arc::new(progress.clone());
+                    let outcome = orch_envhost::snapshot::with_transfer_progress(
+                        reporter.clone(),
+                        orch_envhost::mount_transfer::export(
+                            binding,
+                            body.part_bytes,
+                            &blobs,
+                            reporter,
+                        ),
                     )
-                })?;
-                let data_dir = self.services.data_dir.clone();
-                tokio::task::spawn_blocking(move || {
-                    for role in ["workspace", "home"] {
-                        crate::storages::remove_generation(
-                            &data_dir,
-                            &policy,
-                            body.environment_id,
-                            role,
-                            body.data_generation,
-                        )?;
+                    .await;
+                    drop(progress);
+                    let _ = task.await;
+                    CommandResult::NodeMountExport(outcome?)
+                }
+                Command::NodeMountImport(body) => {
+                    if !orch_link_contract::commands::is_mount_volume(body.mount_id, &body.name) {
+                        return Err(CommandError::new(
+                            ErrorCode::Conflict,
+                            "the volume is not one Orch made for this mount",
+                        ));
                     }
-                    Ok::<_, CommandError>(())
-                })
-                .await
-                .map_err(internal)??;
-                CommandResult::EnvDataRemove(Empty {})
-            }
-            Command::DisplayOpen(body) => {
-                if self
-                    .services
-                    .policy
-                    .policy()
-                    .is_some_and(|p| !p.environment_vnc)
-                {
-                    return Err(display_error(
-                        orch_envhost::displays::DisplayError::Disabled,
+                    let _name = self.hold_mount_name(&body.name).await?;
+                    let binding = self.mount_binding(
+                        body.mount_id,
+                        &orch_link_contract::commands::MountData::Volume {
+                            name: body.name,
+                            storage: body.storage,
+                        },
+                    )?;
+                    let _directory = self.hold_directory(&binding).await?;
+                    let (device, inode) = binding.device.zip(binding.inode).ok_or_else(|| {
+                        CommandError::new(
+                            ErrorCode::Unsupported,
+                            "the mount directory has no native identity",
+                        )
+                    })?;
+                    if self.host.mount_directory_in_use(device, inode) {
+                        return Err(CommandError::new(
+                            ErrorCode::Conflict,
+                            "this owned directory is still attached to an environment",
+                        ));
+                    }
+                    let (progress, task) =
+                        self.progress_on(id, Stream::Machine, Some(body.job_id), deadline.clone());
+                    let reporter = Arc::new(progress.clone());
+                    let outcome = orch_envhost::snapshot::with_transfer_progress(
+                        reporter.clone(),
+                        orch_envhost::mount_transfer::import(
+                            binding,
+                            body.archive,
+                            &blobs,
+                            reporter,
+                        ),
+                    )
+                    .await;
+                    drop(progress);
+                    let _ = task.await;
+                    CommandResult::NodeMountImport({
+                        outcome?;
+                        Empty {}
+                    })
+                }
+                Command::NodeVolumeEnsure(body) => {
+                    let mount = directory_mount_id(&body.name, &body.labels)?;
+                    let _name = self.hold_mount_name(&body.name).await?;
+                    let policy = self.services.policy.policy().ok_or_else(|| {
+                        CommandError::new(
+                            ErrorCode::PolicyRootNotAllowed,
+                            "this machine has no environment.roots policy",
+                        )
+                    })?;
+                    crate::storages::mount_directory(
+                        &self.services.data_dir,
+                        &self.services.config,
+                        &policy,
+                        mount,
+                        &body.name,
+                        body.storage.as_deref(),
+                        &body.labels,
+                    )?;
+                    CommandResult::NodeVolumeEnsure(Empty {})
+                }
+                Command::NodeVolumeRemove(body) => {
+                    let mount = directory_mount_id(&body.name, &body.labels)?;
+                    let _name = self.hold_mount_name(&body.name).await?;
+                    let policy = self.services.policy.policy().ok_or_else(|| {
+                        CommandError::new(
+                            ErrorCode::PolicyRootNotAllowed,
+                            "this machine has no environment.roots policy",
+                        )
+                    })?;
+                    let identity = crate::storages::recorded_mount_identity(
+                        &self.services.data_dir,
+                        mount,
+                        &body.name,
+                        body.storage.as_deref(),
+                    )?;
+                    if identity.is_some_and(|(device, inode)| {
+                        self.host.mount_directory_in_use(device, inode)
+                    }) {
+                        return Err(CommandError::new(
+                            ErrorCode::Conflict,
+                            "this owned directory is still attached to an environment",
+                        ));
+                    }
+                    let binding = crate::storages::mount_removal_binding(
+                        &self.services.data_dir,
+                        &policy,
+                        mount,
+                        &body.name,
+                        body.storage.as_deref(),
+                        &body.labels,
+                    )?;
+                    let _directory = match &binding {
+                        Some(binding) => Some(self.hold_directory(binding).await?),
+                        None => None,
+                    };
+                    if identity.is_some_and(|(device, inode)| {
+                        self.host.mount_directory_in_use(device, inode)
+                    }) {
+                        return Err(CommandError::new(
+                            ErrorCode::Conflict,
+                            "this owned directory is still attached to an environment",
+                        ));
+                    }
+                    if let Some(binding) = binding {
+                        let (progress, task) =
+                            self.progress_on(id, Stream::Machine, None, deadline.clone());
+                        let outcome = orch_envhost::mount_transfer::remove(
+                            binding,
+                            Arc::new(progress.clone()),
+                        )
+                        .await;
+                        drop(progress);
+                        let _ = task.await;
+                        outcome?;
+                    }
+                    crate::storages::remove_mount_directory(
+                        &self.services.data_dir,
+                        &policy,
+                        mount,
+                        &body.name,
+                        body.storage.as_deref(),
+                        &body.labels,
+                    )?;
+                    CommandResult::NodeVolumeRemove(Empty {})
+                }
+                other => {
+                    return Err(CommandError::new(
+                        ErrorCode::Unsupported,
+                        format!(
+                            "{} is not carried out by the environment role",
+                            other.kind()
+                        ),
                     ));
                 }
-                CommandResult::DisplayOpen(
-                    self.host.display_open(&body).await.map_err(display_error)?,
-                )
-            }
-            Command::DisplayAdopt(body) => {
-                CommandResult::DisplayAdopt(self.adopt_display(id, &body).await?)
-            }
-            Command::DisplayClose(body) => {
-                for environment in self.host.environments() {
-                    if environment
-                        .displays()
-                        .list()
-                        .await
-                        .iter()
-                        .any(|d| d.display_id == body.display_id)
+            })
+        })
+    }
+
+    /// The commands of the role that concern an environment, its data, displays and browsers, on the heap: each part of the table is polled
+    /// apart from the others, so that an unoptimised build gives the worker only the largest part's frame.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one arm for each command of the part is the clearest form of the table"
+    )]
+    fn carry_out_environment(
+        &self,
+        id: Id,
+        command: Command,
+    ) -> BoxFuture<'_, Result<CommandResult, CommandError>> {
+        Box::pin(async move {
+            Ok(match command {
+                Command::EnvAttach(body) => return self.attach(id, &body).await,
+                Command::EnvDetach(body) => {
+                    let reservation = self.host.reserve_detach(body.environment_id)?;
+                    self.directory_hook(body.environment_id, crate::lifecycle::HookEvent::PreDown)
+                        .await?;
+                    self.local_ports.detach(body.environment_id);
+                    self.services
+                        .loopback
+                        .environment_ports(body.environment_id, None);
+                    self.host.detach_reserved(&reservation).await?;
+                    self.directory_hook(body.environment_id, crate::lifecycle::HookEvent::PostDown)
+                        .await?;
+                    self.status(body.environment_id, "offline", None).await;
+                    CommandResult::EnvDetach(Empty {})
+                }
+                Command::EnvDataRemove(body) => {
+                    self.host.require_recording_idle(body.environment_id)?;
+                    if self.host.environment(body.environment_id).is_ok() {
+                        return Err(CommandError::new(
+                            ErrorCode::Conflict,
+                            "Detach this environment before removing its owned files",
+                        ));
+                    }
+                    let policy = self.services.policy.policy().ok_or_else(|| {
+                        CommandError::new(
+                            ErrorCode::PolicyRootNotAllowed,
+                            "This machine has not allowed owned directory cleanup",
+                        )
+                    })?;
+                    let data_dir = self.services.data_dir.clone();
+                    tokio::task::spawn_blocking(move || {
+                        for role in ["workspace", "home"] {
+                            crate::storages::remove_generation(
+                                &data_dir,
+                                &policy,
+                                body.environment_id,
+                                role,
+                                body.data_generation,
+                            )?;
+                        }
+                        Ok::<_, CommandError>(())
+                    })
+                    .await
+                    .map_err(internal)??;
+                    CommandResult::EnvDataRemove(Empty {})
+                }
+                Command::DisplayOpen(body) => {
+                    if self
+                        .services
+                        .policy
+                        .policy()
+                        .is_some_and(|p| !p.environment_vnc)
                     {
-                        environment.displays().close(body.display_id).await;
+                        return Err(display_error(
+                            orch_envhost::displays::DisplayError::Disabled,
+                        ));
+                    }
+                    CommandResult::DisplayOpen(
+                        self.host.display_open(&body).await.map_err(display_error)?,
+                    )
+                }
+                Command::DisplayAdopt(body) => {
+                    CommandResult::DisplayAdopt(self.adopt_display(id, &body).await?)
+                }
+                Command::DisplayClose(body) => {
+                    for environment in self.host.environments() {
+                        if environment
+                            .displays()
+                            .list()
+                            .await
+                            .iter()
+                            .any(|d| d.display_id == body.display_id)
+                        {
+                            environment.displays().close(body.display_id).await;
+                        }
+                    }
+                    CommandResult::DisplayClose(Empty {})
+                }
+                Command::ScreenLook(body) => CommandResult::ScreenLook(
+                    self.host.screen_look(&body).await.map_err(browser_error)?,
+                ),
+                Command::BrowserOpen(body) => CommandResult::BrowserOpen(
+                    self.host.browser_open(&body).await.map_err(browser_error)?,
+                ),
+                Command::BrowserAdopt(body) => CommandResult::BrowserAdopt(
+                    self.host
+                        .browser_adopt(&body)
+                        .await
+                        .map_err(browser_error)?,
+                ),
+                Command::BrowserClose(body) => {
+                    self.host
+                        .browser_close(&body)
+                        .await
+                        .map_err(browser_error)?;
+                    CommandResult::BrowserClose(Empty {})
+                }
+                Command::BrowserProfile(body) => CommandResult::BrowserProfile(
+                    self.host
+                        .browser_profile(&body)
+                        .await
+                        .map_err(browser_error)?,
+                ),
+                other => {
+                    return Err(CommandError::new(
+                        ErrorCode::Unsupported,
+                        format!(
+                            "{} is not carried out by the environment role",
+                            other.kind()
+                        ),
+                    ));
+                }
+            })
+        })
+    }
+
+    /// The commands of the role that concern files, relays, archives, records and snapshots, on the heap: each part of the table is polled
+    /// apart from the others, so that an unoptimised build gives the worker only the largest part's frame.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one arm for each command of the part is the clearest form of the table"
+    )]
+    fn carry_out_files(
+        &self,
+        id: Id,
+        command: Command,
+        deadline: Option<orch_api_contract::workspace::JobWorkDeadline>,
+    ) -> BoxFuture<'_, Result<CommandResult, CommandError>> {
+        Box::pin(async move {
+            let blobs = self.services.content.blobs_for(id);
+            Ok(match command {
+                Command::FsList(body) => CommandResult::FsList(self.host.fs_list(&body).await?),
+                Command::FsUnwatch(body) => {
+                    self.host.fs_unwatch(&body)?;
+                    CommandResult::FsUnwatch(Empty {})
+                }
+                Command::FsStat(body) => CommandResult::FsStat(self.host.fs_stat(&body).await?),
+                Command::FsFetch(body) => {
+                    CommandResult::FsFetch(self.host.fs_fetch(&body, &blobs).await?)
+                }
+                Command::FsRelayDescribe(body) => {
+                    CommandResult::FsRelayDescribe(self.host.fs_relay_describe(&body).await?)
+                }
+                Command::FsRelaySend(body) => {
+                    let relay = self.services.content.relay_for(
+                        id,
+                        body.relay_id,
+                        body.idle_secs,
+                        body.retry_ms,
+                    );
+                    self.host.fs_relay_send(&body, &relay).await?;
+                    CommandResult::FsRelaySend(Empty {})
+                }
+                Command::FsRelayArchiveRead(body) => {
+                    let relay = self.services.content.relay_for(
+                        id,
+                        body.relay_id,
+                        body.idle_secs,
+                        body.retry_ms,
+                    );
+                    CommandResult::FsRelayArchiveRead(
+                        self.host.fs_relay_archive_read(&body, &relay).await?,
+                    )
+                }
+                Command::FsRelayReceive(body) => {
+                    let relay = self.services.content.relay_for(
+                        id,
+                        body.relay_id,
+                        body.idle_secs,
+                        body.retry_ms,
+                    );
+                    CommandResult::FsRelayReceive(self.host.fs_relay_receive(&body, &relay).await?)
+                }
+                Command::FsRelayVerify(body) => {
+                    CommandResult::FsRelayVerify(self.host.fs_relay_verify(&body).await?)
+                }
+                Command::FsRelayPrepare(body) => {
+                    self.host.fs_relay_prepare(&body).await?;
+                    CommandResult::FsRelayPrepare(Empty {})
+                }
+                Command::FsRelayCommit(body) => {
+                    CommandResult::FsRelayCommit(self.host.fs_relay_commit(&body).await?)
+                }
+                Command::FsRelayAbort(body) => {
+                    self.host.fs_relay_abort(&body).await?;
+                    CommandResult::FsRelayAbort(Empty {})
+                }
+                Command::FsWrite(body) => {
+                    if let Some(work) = &body.work {
+                        let (progress, task) = self.job_progress(
+                            id,
+                            body.environment_id,
+                            Some(work.job_id),
+                            deadline.clone(),
+                        );
+                        let mut reported = HostJobProgress {
+                            phase: work.phase.clone(),
+                            phases: vec![orch_api_contract::workspace::JobPhase {
+                                name: work.phase.clone(),
+                                weight: 100,
+                                state: orch_api_contract::workspace::PhaseState::Running,
+                            }],
+                            percent: 0,
+                            files_done: 0,
+                            files_total: work.files_total,
+                            bytes_done: 0,
+                            bytes_total: work.bytes_total,
+                            rate_bps: None,
+                            eta_seconds: None,
+                            message: None,
+                            activity: None,
+                        };
+                        progress.report(&reported);
+                        let outcome = orch_envhost::snapshot::with_transfer_progress(
+                            Arc::new(progress.clone()),
+                            self.host.fs_write(&body, &blobs),
+                        )
+                        .await;
+                        if let Ok(stat) = &outcome {
+                            reported.files_done = 1;
+                            reported.bytes_done = stat.entry.size;
+                            reported.percent = 100;
+                            progress.report(&reported);
+                        }
+                        drop(progress);
+                        let _ = task.await;
+                        CommandResult::FsWrite(outcome?)
+                    } else {
+                        CommandResult::FsWrite(self.host.fs_write(&body, &blobs).await?)
                     }
                 }
-                CommandResult::DisplayClose(Empty {})
-            }
-            Command::ScreenLook(body) => CommandResult::ScreenLook(
-                self.host.screen_look(&body).await.map_err(browser_error)?,
-            ),
-            Command::BrowserOpen(body) => CommandResult::BrowserOpen(
-                self.host.browser_open(&body).await.map_err(browser_error)?,
-            ),
-            Command::BrowserAdopt(body) => CommandResult::BrowserAdopt(
-                self.host
-                    .browser_adopt(&body)
-                    .await
-                    .map_err(browser_error)?,
-            ),
-            Command::BrowserClose(body) => {
-                self.host
-                    .browser_close(&body)
-                    .await
-                    .map_err(browser_error)?;
-                CommandResult::BrowserClose(Empty {})
-            }
-            Command::BrowserProfile(body) => CommandResult::BrowserProfile(
-                self.host
-                    .browser_profile(&body)
-                    .await
-                    .map_err(browser_error)?,
-            ),
-            Command::FsList(body) => CommandResult::FsList(self.host.fs_list(&body).await?),
-            Command::FsUnwatch(body) => {
-                self.host.fs_unwatch(&body)?;
-                CommandResult::FsUnwatch(Empty {})
-            }
-            Command::FsStat(body) => CommandResult::FsStat(self.host.fs_stat(&body).await?),
-            Command::FsFetch(body) => {
-                CommandResult::FsFetch(self.host.fs_fetch(&body, &blobs).await?)
-            }
-            Command::FsRelayDescribe(body) => {
-                CommandResult::FsRelayDescribe(self.host.fs_relay_describe(&body).await?)
-            }
-            Command::FsRelaySend(body) => {
-                let relay = self.services.content.relay_for(
-                    id,
-                    body.relay_id,
-                    body.idle_secs,
-                    body.retry_ms,
-                );
-                self.host.fs_relay_send(&body, &relay).await?;
-                CommandResult::FsRelaySend(Empty {})
-            }
-            Command::FsRelayArchiveRead(body) => {
-                let relay = self.services.content.relay_for(
-                    id,
-                    body.relay_id,
-                    body.idle_secs,
-                    body.retry_ms,
-                );
-                CommandResult::FsRelayArchiveRead(
-                    self.host.fs_relay_archive_read(&body, &relay).await?,
-                )
-            }
-            Command::FsRelayReceive(body) => {
-                let relay = self.services.content.relay_for(
-                    id,
-                    body.relay_id,
-                    body.idle_secs,
-                    body.retry_ms,
-                );
-                CommandResult::FsRelayReceive(self.host.fs_relay_receive(&body, &relay).await?)
-            }
-            Command::FsRelayVerify(body) => {
-                CommandResult::FsRelayVerify(self.host.fs_relay_verify(&body).await?)
-            }
-            Command::FsRelayPrepare(body) => {
-                self.host.fs_relay_prepare(&body).await?;
-                CommandResult::FsRelayPrepare(Empty {})
-            }
-            Command::FsRelayCommit(body) => {
-                CommandResult::FsRelayCommit(self.host.fs_relay_commit(&body).await?)
-            }
-            Command::FsRelayAbort(body) => {
-                self.host.fs_relay_abort(&body).await?;
-                CommandResult::FsRelayAbort(Empty {})
-            }
-            Command::FsWrite(body) => {
-                if let Some(work) = &body.work {
+                Command::FsMkdir(body) => CommandResult::FsMkdir(self.host.fs_mkdir(&body).await?),
+                Command::FsRename(body) => {
+                    CommandResult::FsRename(self.host.fs_rename(&body).await?)
+                }
+                Command::FsRemove(body) => {
+                    self.host.fs_remove(&body).await?;
+                    CommandResult::FsRemove(Empty {})
+                }
+                Command::FsCopy(body) => CommandResult::FsCopy(self.host.fs_copy(&body).await?),
+                Command::FsArchiveList(body) => {
+                    CommandResult::FsArchiveList(self.host.fs_archive_list(&body).await?)
+                }
+                Command::FsArchiveRead(body) => {
+                    CommandResult::FsArchiveRead(self.host.fs_archive_read(&body, &blobs).await?)
+                }
+                Command::FsSearch(body) => {
+                    CommandResult::FsSearch(self.host.fs_search(&body).await?)
+                }
+                Command::FsManifest(body) => {
+                    CommandResult::FsManifest(self.host.fs_manifest(&body, &blobs).await?)
+                }
+                Command::FsMeasure(body) => {
+                    CommandResult::FsMeasure(self.host.fs_measure(&body).await?)
+                }
+                Command::FsRecord(body) => {
+                    CommandResult::FsRecord(self.host.fs_record(&body, &blobs).await?)
+                }
+                Command::FsRecordRead(body) => {
+                    CommandResult::FsRecordRead(self.host.fs_record_read(&body, id, &blobs).await?)
+                }
+                Command::FsRecordPrune(body) => {
+                    CommandResult::FsRecordPrune(self.host.fs_record_prune(&body).await?)
+                }
+                Command::FsRestorePlan(body) => {
+                    CommandResult::FsRestorePlan(self.host.fs_restore_plan(&body, &blobs).await?)
+                }
+                Command::FsRestore(body) => {
                     let (progress, task) = self.job_progress(
                         id,
                         body.environment_id,
-                        Some(work.job_id),
+                        Some(body.job_id),
                         deadline.clone(),
                     );
-                    let mut reported = HostJobProgress {
-                        phase: work.phase.clone(),
-                        phases: vec![orch_api_contract::workspace::JobPhase {
-                            name: work.phase.clone(),
-                            weight: 100,
-                            state: orch_api_contract::workspace::PhaseState::Running,
-                        }],
-                        percent: 0,
-                        files_done: 0,
-                        files_total: work.files_total,
-                        bytes_done: 0,
-                        bytes_total: work.bytes_total,
-                        rate_bps: None,
-                        eta_seconds: None,
-                        message: None,
-                        activity: None,
-                    };
-                    progress.report(&reported);
                     let outcome = orch_envhost::snapshot::with_transfer_progress(
                         Arc::new(progress.clone()),
-                        self.host.fs_write(&body, &blobs),
+                        self.host.fs_restore(&body, &blobs),
                     )
                     .await;
-                    if let Ok(stat) = &outcome {
-                        reported.files_done = 1;
-                        reported.bytes_done = stat.entry.size;
-                        reported.percent = 100;
-                        progress.report(&reported);
-                    }
                     drop(progress);
                     let _ = task.await;
-                    CommandResult::FsWrite(outcome?)
-                } else {
-                    CommandResult::FsWrite(self.host.fs_write(&body, &blobs).await?)
+                    CommandResult::FsRestore(outcome?)
                 }
-            }
-            Command::FsMkdir(body) => CommandResult::FsMkdir(self.host.fs_mkdir(&body).await?),
-            Command::FsRename(body) => CommandResult::FsRename(self.host.fs_rename(&body).await?),
-            Command::FsRemove(body) => {
-                self.host.fs_remove(&body).await?;
-                CommandResult::FsRemove(Empty {})
-            }
-            Command::FsCopy(body) => CommandResult::FsCopy(self.host.fs_copy(&body).await?),
-            Command::FsArchiveList(body) => {
-                CommandResult::FsArchiveList(self.host.fs_archive_list(&body).await?)
-            }
-            Command::FsArchiveRead(body) => {
-                CommandResult::FsArchiveRead(self.host.fs_archive_read(&body, &blobs).await?)
-            }
-            Command::FsSearch(body) => CommandResult::FsSearch(self.host.fs_search(&body).await?),
-            Command::FsManifest(body) => {
-                CommandResult::FsManifest(self.host.fs_manifest(&body, &blobs).await?)
-            }
-            Command::FsMeasure(body) => {
-                CommandResult::FsMeasure(self.host.fs_measure(&body).await?)
-            }
-            Command::FsRecord(body) => {
-                CommandResult::FsRecord(self.host.fs_record(&body, &blobs).await?)
-            }
-            Command::FsRecordRead(body) => {
-                CommandResult::FsRecordRead(self.host.fs_record_read(&body, id, &blobs).await?)
-            }
-            Command::FsRecordPrune(body) => {
-                CommandResult::FsRecordPrune(self.host.fs_record_prune(&body).await?)
-            }
-            Command::FsRestorePlan(body) => {
-                CommandResult::FsRestorePlan(self.host.fs_restore_plan(&body, &blobs).await?)
-            }
-            Command::FsRestore(body) => {
-                let (progress, task) =
-                    self.job_progress(id, body.environment_id, Some(body.job_id), deadline.clone());
-                let outcome = orch_envhost::snapshot::with_transfer_progress(
-                    Arc::new(progress.clone()),
-                    self.host.fs_restore(&body, &blobs),
-                )
-                .await;
-                drop(progress);
-                let _ = task.await;
-                CommandResult::FsRestore(outcome?)
-            }
-            Command::WorkspaceObserve(body) => {
-                CommandResult::WorkspaceObserve(self.host.workspace_observe(&body, &blobs).await?)
-            }
-            Command::FsRecordVerify(body) => {
-                CommandResult::FsRecordVerify(self.host.fs_record_verify(&body).await?)
-            }
-            Command::FsDataMeasure(body) => {
-                let (progress, task) = self.job_progress(
-                    id,
-                    body.environment_id,
-                    body.work.as_ref().map(|work| work.job_id),
-                    deadline.clone(),
-                );
-                let outcome = orch_envhost::snapshot::with_transfer_progress(
-                    Arc::new(progress.clone()),
-                    self.host.fs_data_measure(&body),
-                )
-                .await;
-                drop(progress);
-                let _ = task.await;
-                CommandResult::FsDataMeasure(outcome?)
-            }
-            Command::FsDataExport(body) => {
-                let (progress, task) =
-                    self.job_progress(id, body.environment_id, Some(body.job_id), deadline.clone());
-                let outcome = orch_envhost::snapshot::with_transfer_progress(
-                    Arc::new(progress.clone()),
-                    self.host.fs_data_export(&body, &blobs, &progress),
-                )
-                .await;
-                drop(progress);
-                let _ = task.await;
-                CommandResult::FsDataExport(outcome?)
-            }
-            Command::FsDataImport(body) => {
-                let (progress, task) =
-                    self.job_progress(id, body.environment_id, Some(body.job_id), deadline.clone());
-                let outcome = orch_envhost::snapshot::with_transfer_progress(
-                    Arc::new(progress.clone()),
-                    self.host.fs_data_import(&body, &blobs, &progress),
-                )
-                .await;
-                drop(progress);
-                let _ = task.await;
-                CommandResult::FsDataImport(outcome?)
-            }
-            Command::FsSnapshot(body) => {
-                let (progress, task) =
-                    self.job_progress(id, body.environment_id, Some(body.job_id), deadline.clone());
-                let outcome = orch_envhost::snapshot::with_transfer_progress(
-                    Arc::new(progress.clone()),
-                    self.host.fs_snapshot(&body, &blobs, &progress),
-                )
-                .await;
-                drop(progress);
-                let _ = task.await;
-                CommandResult::FsSnapshot(outcome?)
-            }
-            Command::FsMaterializeIfAbsent(body) => {
-                let (progress, task) =
-                    self.job_progress(id, body.environment_id, Some(body.job_id), deadline.clone());
-                let outcome = orch_envhost::snapshot::with_transfer_progress(
-                    Arc::new(progress.clone()),
-                    self.host.fs_materialize_if_absent(&body, &blobs),
-                )
-                .await;
-                drop(progress);
-                let _ = task.await;
-                CommandResult::FsMaterializeIfAbsent(outcome?)
-            }
-            Command::FsMaterialize(body) => {
-                let (progress, task) =
-                    self.job_progress(id, body.environment_id, body.job_id, deadline.clone());
-                let outcome = orch_envhost::snapshot::with_transfer_progress(
-                    Arc::new(progress.clone()),
-                    self.host.fs_materialize(&body, &blobs, &progress),
-                )
-                .await;
-                drop(progress);
-                let _ = task.await;
-                CommandResult::FsMaterialize(outcome?)
-            }
-            Command::GitStatus(body) => {
-                CommandResult::GitStatus(self.host.git_status(&body).await?)
-            }
-            Command::GitPrepare(body) => {
-                CommandResult::GitPrepare(self.git_prepare(id, body).await?)
-            }
-            Command::GitCommit(body) => {
-                CommandResult::GitCommit(self.host.git_commit(&body).await?)
-            }
-            Command::GitWorktree(body) => {
-                CommandResult::GitWorktree(self.host.git_worktree(&body).await?)
-            }
-            Command::GitWorktreeCleanup(body) => {
-                CommandResult::GitWorktreeCleanup(self.host.git_worktree_cleanup(&body).await?)
-            }
-            Command::GitPrepareCleanup(body) => {
-                CommandResult::GitPrepareCleanup(self.host.git_prepare_cleanup(&body).await?)
-            }
-            Command::GitWorktreeRepair(body) => CommandResult::GitWorktreeRepair(
-                self.host.git_worktree_repair(&body, &blobs).await?,
-            ),
-            Command::GitWorktreeCopyPlan(body) => {
-                CommandResult::GitWorktreeCopyPlan(self.host.git_worktree_copy_plan(&body).await?)
-            }
-            Command::GitWorktreeSnapshot(body) => {
-                let (progress, task) =
-                    self.job_progress(id, body.environment_id, Some(body.job_id), deadline.clone());
-                let result = self
-                    .host
-                    .git_worktree_snapshot(&body, &blobs, &progress)
+                Command::WorkspaceObserve(body) => CommandResult::WorkspaceObserve(
+                    self.host.workspace_observe(&body, &blobs).await?,
+                ),
+                Command::FsRecordVerify(body) => {
+                    CommandResult::FsRecordVerify(self.host.fs_record_verify(&body).await?)
+                }
+                Command::FsDataMeasure(body) => {
+                    let (progress, task) = self.job_progress(
+                        id,
+                        body.environment_id,
+                        body.work.as_ref().map(|work| work.job_id),
+                        deadline.clone(),
+                    );
+                    let outcome = orch_envhost::snapshot::with_transfer_progress(
+                        Arc::new(progress.clone()),
+                        self.host.fs_data_measure(&body),
+                    )
                     .await;
-                drop(progress);
-                let _ = task.await;
-                CommandResult::GitWorktreeSnapshot(result?)
-            }
-            Command::GitWorktreeStandalone(body) => {
-                self.host.git_worktree_standalone(&body).await?;
-                CommandResult::GitWorktreeStandalone(Empty {})
-            }
-            Command::GitPush(body) => {
-                let sealed = body
-                    .credential
-                    .clone()
-                    .map(|credential| BTreeMap::from([("repository".to_owned(), credential)]))
-                    .unwrap_or_default();
-                let opened = self.unseal(id, &sealed)?;
-                CommandResult::GitPush(
-                    self.host
-                        .git_push(&body, opened.get("repository").map(String::as_str))
-                        .await?,
-                )
-            }
-            Command::GitDiff(body) => CommandResult::GitDiff(self.host.git_diff(&body).await?),
-            Command::ProcList(body) => CommandResult::ProcList(self.host.proc_list(&body).await?),
-            Command::ProcSignal(body) => {
-                self.host.proc_signal(&body).await?;
-                CommandResult::ProcSignal(Empty {})
-            }
-            Command::ProcSuspend(body) => {
-                CommandResult::ProcSuspend(self.host.proc_suspend(&body).await?)
-            }
-            Command::ProcResume(body) => {
-                CommandResult::ProcResume(self.host.proc_resume(&body).await?)
-            }
-            Command::ProcSuspendOwned(body) => {
-                CommandResult::ProcSuspendOwned(self.host.proc_suspend_owned(&body).await?)
-            }
-            Command::ProcResumeOwned(body) => {
-                CommandResult::ProcResumeOwned(self.host.proc_resume_owned(&body).await?)
-            }
-            Command::WatchSet(body) => {
-                self.host.watch_set(&body).await?;
-                CommandResult::WatchSet(Empty {})
-            }
-            Command::PtyOpen(body) => CommandResult::PtyOpen(self.host.pty_open(&body).await?),
-            Command::PtyClose(body) => CommandResult::PtyClose(self.host.pty_close(&body).await?),
-            Command::PtyStatus(body) => CommandResult::PtyStatus(self.host.pty_status(&body)?),
-            Command::ExecStart(body) => {
-                CommandResult::ExecStart(self.host.exec_start(&body).await?)
-            }
-            Command::McpStart(body) => {
-                let secrets = match &body {
-                    McpStart::Given(given) => self.unseal(id, &given.secrets)?,
-                    McpStart::Local(_) => BTreeMap::new(),
-                };
-                CommandResult::McpStart(self.host.mcp_start(&body, &secrets).await?)
-            }
-            Command::McpStop(body) => {
-                self.host.mcp_stop(&body).await?;
-                CommandResult::McpStop(Empty {})
-            }
-            Command::McpRestart(body) => {
-                let secrets = match &body.0 {
-                    McpStart::Given(given) => self.unseal(id, &given.secrets)?,
-                    McpStart::Local(_) => BTreeMap::new(),
-                };
-                CommandResult::McpRestart(self.host.mcp_restart(&body, &secrets).await?)
-            }
-            Command::McpForget(body) => {
-                self.host.mcp_forget(body.server_id)?;
-                CommandResult::McpForget(Empty {})
-            }
-            Command::McpImport(body) => CommandResult::McpImport(self.imports.import(&body).await?),
-            Command::PortsLook(body) => {
-                CommandResult::PortsLook(self.host.ports_look(&body).await?)
-            }
-            other => {
-                return Err(CommandError::new(
-                    ErrorCode::Unsupported,
-                    format!(
-                        "{} is not carried out by the environment role",
-                        other.kind()
-                    ),
-                ));
-            }
+                    drop(progress);
+                    let _ = task.await;
+                    CommandResult::FsDataMeasure(outcome?)
+                }
+                Command::FsDataExport(body) => {
+                    let (progress, task) = self.job_progress(
+                        id,
+                        body.environment_id,
+                        Some(body.job_id),
+                        deadline.clone(),
+                    );
+                    let outcome = orch_envhost::snapshot::with_transfer_progress(
+                        Arc::new(progress.clone()),
+                        self.host.fs_data_export(&body, &blobs, &progress),
+                    )
+                    .await;
+                    drop(progress);
+                    let _ = task.await;
+                    CommandResult::FsDataExport(outcome?)
+                }
+                Command::FsDataImport(body) => {
+                    let (progress, task) = self.job_progress(
+                        id,
+                        body.environment_id,
+                        Some(body.job_id),
+                        deadline.clone(),
+                    );
+                    let outcome = orch_envhost::snapshot::with_transfer_progress(
+                        Arc::new(progress.clone()),
+                        self.host.fs_data_import(&body, &blobs, &progress),
+                    )
+                    .await;
+                    drop(progress);
+                    let _ = task.await;
+                    CommandResult::FsDataImport(outcome?)
+                }
+                Command::FsSnapshot(body) => {
+                    let (progress, task) = self.job_progress(
+                        id,
+                        body.environment_id,
+                        Some(body.job_id),
+                        deadline.clone(),
+                    );
+                    let outcome = orch_envhost::snapshot::with_transfer_progress(
+                        Arc::new(progress.clone()),
+                        self.host.fs_snapshot(&body, &blobs, &progress),
+                    )
+                    .await;
+                    drop(progress);
+                    let _ = task.await;
+                    CommandResult::FsSnapshot(outcome?)
+                }
+                Command::FsMaterializeIfAbsent(body) => {
+                    let (progress, task) = self.job_progress(
+                        id,
+                        body.environment_id,
+                        Some(body.job_id),
+                        deadline.clone(),
+                    );
+                    let outcome = orch_envhost::snapshot::with_transfer_progress(
+                        Arc::new(progress.clone()),
+                        self.host.fs_materialize_if_absent(&body, &blobs),
+                    )
+                    .await;
+                    drop(progress);
+                    let _ = task.await;
+                    CommandResult::FsMaterializeIfAbsent(outcome?)
+                }
+                Command::FsMaterialize(body) => {
+                    let (progress, task) =
+                        self.job_progress(id, body.environment_id, body.job_id, deadline.clone());
+                    let outcome = orch_envhost::snapshot::with_transfer_progress(
+                        Arc::new(progress.clone()),
+                        self.host.fs_materialize(&body, &blobs, &progress),
+                    )
+                    .await;
+                    drop(progress);
+                    let _ = task.await;
+                    CommandResult::FsMaterialize(outcome?)
+                }
+                other => {
+                    return Err(CommandError::new(
+                        ErrorCode::Unsupported,
+                        format!(
+                            "{} is not carried out by the environment role",
+                            other.kind()
+                        ),
+                    ));
+                }
+            })
+        })
+    }
+
+    /// The commands of the role that concern repositories, processes, terminals, programs and ports, on the heap: each part of the table is polled
+    /// apart from the others, so that an unoptimised build gives the worker only the largest part's frame.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one arm for each command of the part is the clearest form of the table"
+    )]
+    fn carry_out_programs(
+        &self,
+        id: Id,
+        command: Command,
+        deadline: Option<orch_api_contract::workspace::JobWorkDeadline>,
+    ) -> BoxFuture<'_, Result<CommandResult, CommandError>> {
+        Box::pin(async move {
+            let blobs = self.services.content.blobs_for(id);
+            Ok(match command {
+                Command::GitStatus(body) => {
+                    CommandResult::GitStatus(self.host.git_status(&body).await?)
+                }
+                Command::GitPrepare(body) => {
+                    CommandResult::GitPrepare(self.git_prepare(id, body).await?)
+                }
+                Command::GitCommit(body) => {
+                    CommandResult::GitCommit(self.host.git_commit(&body).await?)
+                }
+                Command::GitWorktree(body) => {
+                    CommandResult::GitWorktree(self.host.git_worktree(&body).await?)
+                }
+                Command::GitWorktreeCleanup(body) => {
+                    CommandResult::GitWorktreeCleanup(self.host.git_worktree_cleanup(&body).await?)
+                }
+                Command::GitPrepareCleanup(body) => {
+                    CommandResult::GitPrepareCleanup(self.host.git_prepare_cleanup(&body).await?)
+                }
+                Command::GitWorktreeRepair(body) => CommandResult::GitWorktreeRepair(
+                    self.host.git_worktree_repair(&body, &blobs).await?,
+                ),
+                Command::GitWorktreeCopyPlan(body) => CommandResult::GitWorktreeCopyPlan(
+                    self.host.git_worktree_copy_plan(&body).await?,
+                ),
+                Command::GitWorktreeSnapshot(body) => {
+                    let (progress, task) = self.job_progress(
+                        id,
+                        body.environment_id,
+                        Some(body.job_id),
+                        deadline.clone(),
+                    );
+                    let result = self
+                        .host
+                        .git_worktree_snapshot(&body, &blobs, &progress)
+                        .await;
+                    drop(progress);
+                    let _ = task.await;
+                    CommandResult::GitWorktreeSnapshot(result?)
+                }
+                Command::GitWorktreeStandalone(body) => {
+                    self.host.git_worktree_standalone(&body).await?;
+                    CommandResult::GitWorktreeStandalone(Empty {})
+                }
+                Command::GitPush(body) => {
+                    let sealed = body
+                        .credential
+                        .clone()
+                        .map(|credential| BTreeMap::from([("repository".to_owned(), credential)]))
+                        .unwrap_or_default();
+                    let opened = self.unseal(id, &sealed)?;
+                    CommandResult::GitPush(
+                        self.host
+                            .git_push(&body, opened.get("repository").map(String::as_str))
+                            .await?,
+                    )
+                }
+                Command::GitDiff(body) => CommandResult::GitDiff(self.host.git_diff(&body).await?),
+                Command::ProcList(body) => {
+                    CommandResult::ProcList(self.host.proc_list(&body).await?)
+                }
+                Command::ProcSignal(body) => {
+                    self.host.proc_signal(&body).await?;
+                    CommandResult::ProcSignal(Empty {})
+                }
+                Command::ProcSuspend(body) => {
+                    CommandResult::ProcSuspend(self.host.proc_suspend(&body).await?)
+                }
+                Command::ProcResume(body) => {
+                    CommandResult::ProcResume(self.host.proc_resume(&body).await?)
+                }
+                Command::ProcSuspendOwned(body) => {
+                    CommandResult::ProcSuspendOwned(self.host.proc_suspend_owned(&body).await?)
+                }
+                Command::ProcResumeOwned(body) => {
+                    CommandResult::ProcResumeOwned(self.host.proc_resume_owned(&body).await?)
+                }
+                Command::WatchSet(body) => {
+                    self.host.watch_set(&body).await?;
+                    CommandResult::WatchSet(Empty {})
+                }
+                Command::PtyOpen(body) => CommandResult::PtyOpen(self.host.pty_open(&body).await?),
+                Command::PtyClose(body) => {
+                    CommandResult::PtyClose(self.host.pty_close(&body).await?)
+                }
+                Command::PtyStatus(body) => CommandResult::PtyStatus(self.host.pty_status(&body)?),
+                Command::ExecStart(body) => {
+                    CommandResult::ExecStart(self.host.exec_start(&body).await?)
+                }
+                Command::McpStart(body) => {
+                    let secrets = match &body {
+                        McpStart::Given(given) => self.unseal(id, &given.secrets)?,
+                        McpStart::Local(_) => BTreeMap::new(),
+                    };
+                    CommandResult::McpStart(self.host.mcp_start(&body, &secrets).await?)
+                }
+                Command::McpStop(body) => {
+                    self.host.mcp_stop(&body).await?;
+                    CommandResult::McpStop(Empty {})
+                }
+                Command::McpRestart(body) => {
+                    let secrets = match &body.0 {
+                        McpStart::Given(given) => self.unseal(id, &given.secrets)?,
+                        McpStart::Local(_) => BTreeMap::new(),
+                    };
+                    CommandResult::McpRestart(self.host.mcp_restart(&body, &secrets).await?)
+                }
+                Command::McpForget(body) => {
+                    self.host.mcp_forget(body.server_id)?;
+                    CommandResult::McpForget(Empty {})
+                }
+                Command::McpImport(body) => {
+                    CommandResult::McpImport(self.imports.import(&body).await?)
+                }
+                Command::PortsLook(body) => {
+                    CommandResult::PortsLook(self.host.ports_look(&body).await?)
+                }
+                other => {
+                    return Err(CommandError::new(
+                        ErrorCode::Unsupported,
+                        format!(
+                            "{} is not carried out by the environment role",
+                            other.kind()
+                        ),
+                    ));
+                }
+            })
         })
     }
 }

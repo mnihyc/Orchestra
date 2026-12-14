@@ -473,9 +473,7 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
   }
 
   function isCookieRequest(request: Request): boolean {
-    const path = new URL(request.url).pathname;
-    const threadSession = `${basePath}/auth/session/thread/`;
-    return cookieRequests.includes(path) || path.startsWith(threadSession) && /^[^/]+$/.test(path.slice(threadSession.length));
+    return cookieRequests.includes(new URL(request.url).pathname);
   }
 
   function carry(request: Request, bearer: string | null): Request {
@@ -690,6 +688,16 @@ export async function assetBytes(url: string, signal?: AbortSignal): Promise<Uin
   const response = await sendUntilSilent(request, (sent) => fetch(sent));
   if (!response.ok) throw new NetworkError('failed', response.status);
   return new Uint8Array(await response.arrayBuffer());
+}
+
+/** The API's own health address, which any front that serves the API passes: `ok` once the server can answer again. */
+const HEALTH_PATH = '/api/v1/health';
+
+/** Whether the API answers its health address: what a page whose live connection is down asks, cheaply, to know when the
+ * server is back. Any failure to answer is a no. */
+export async function serverAnswers(signal: AbortSignal): Promise<boolean> {
+  const response = await fetch(HEALTH_PATH, { cache: 'no-store', credentials: 'omit', signal });
+  return response.ok;
 }
 
 /** Reads the public installation observation while the authenticated API is unavailable. */

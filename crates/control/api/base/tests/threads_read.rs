@@ -1029,6 +1029,43 @@ async fn outline_tool(s: &Scene, thread: Id, turn: Id, tool: serde_json::Value) 
 }
 
 #[tokio::test]
+async fn the_catch_up_counts_distinct_files_not_the_edits_made_to_them() {
+    let scene = Scene::new().await;
+    let thread = scene.thread().await.base.id;
+    scene.exchange(thread, 0, "Make the helper", "Done.").await;
+    let turn: Id = sqlx::query_scalar("SELECT id FROM turns WHERE thread_id=$1 AND ordinal=1")
+        .bind(thread)
+        .fetch_one(scene.rig.db.pool())
+        .await
+        .unwrap();
+    let edit = |path: &str, added: i64| {
+        json!({"kind":"file_change","changes":[{"path":path,"change":"modify","old_path":null,
+            "diff":"+x","added":added,"removed":0,"binary":false,"truncated":false}]})
+    };
+    outline_tool(&scene, thread, turn, edit("src/slugify.js", 22)).await;
+    outline_tool(&scene, thread, turn, edit("src/slugify.js", 0)).await;
+    outline_tool(&scene, thread, turn, edit("README.md", 3)).await;
+    let caught_up = scene
+        .rig
+        .world
+        .app
+        .call(ThreadCatchupGet, &[&thread])
+        .token(&scene.cai.token)
+        .query(&ThreadCatchupGetQuery {
+            since: 0,
+            inspect_deleted: None,
+            ..Default::default()
+        })
+        .send()
+        .await
+        .ok();
+    assert_eq!(
+        caught_up.files_changed, 2,
+        "three edits of two files are two files"
+    );
+}
+
+#[tokio::test]
 async fn older_messages_are_searchable_by_sender_and_their_second_line_with_real_change_facts() {
     use orch_api_contract::threads::{OutlineSelection, ThreadOutlineGetQuery};
     let scene = Scene::new().await;

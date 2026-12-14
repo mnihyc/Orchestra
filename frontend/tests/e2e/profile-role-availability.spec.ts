@@ -2,7 +2,7 @@
 import { expect, test } from '@playwright/test';
 import english from '../../src/i18n/en.json' with { type: 'json' };
 import chinese from '../../src/i18n/zh-CN.json' with { type: 'json' };
-import { ACME, scenario, signIn } from './support';
+import { ACME, readsOneByOne, scenario, signIn } from './support';
 
 for (const locale of ['en', 'zh-CN'] as const) for (const theme of ['light', 'dark'] as const) {
   test(`membership role retry ${locale}/${theme}`, async ({ page }, info) => {
@@ -14,6 +14,8 @@ for (const locale of ['en', 'zh-CN'] as const) for (const theme of ['light', 'da
     }
     const words = locale === 'en' ? english : chinese;
     let failing = true;
+    // The profile's first reads would come joined to the session's opening; the member read is failed on its own way.
+    await readsOneByOne(page);
     await page.route(`**/api/v1/orgs/${ACME.org}/members?*`, async (route) => {
       const url = new URL(route.request().url());
       if (url.searchParams.get('q') !== 'ada' || !failing) { await route.continue(); return; }

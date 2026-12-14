@@ -81,6 +81,26 @@ pub async fn check_environment_removal(
     Ok(())
 }
 
+/// Why the work below a node ended: the line each thread's conversation is given.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ended {
+    /// The node, or one above it, was archived.
+    Archived,
+    /// The node, or one above it, was moved to the trash.
+    Deleted,
+}
+
+impl Ended {
+    /// The marker of the line, as the thread's history names it.
+    #[must_use]
+    pub const fn marker(self) -> &'static str {
+        match self {
+            Self::Archived => "archived",
+            Self::Deleted => "deleted",
+        }
+    }
+}
+
 /// Counts of work settled by one lifecycle action.
 #[derive(Debug, Default, Clone)]
 pub struct Settled {
@@ -164,7 +184,8 @@ impl Engine {
                 .await
                 .map_err(EngineError::from)?
         {
-            self.archive_as_in(conn, node, by, now).await?
+            self.settle_ended_in(conn, node, by, now, Ended::Deleted)
+                .await?
         } else {
             Settled::default()
         };
@@ -449,6 +470,19 @@ impl Engine {
         self.archive_as_in(conn, node, Some(by), now).await
     }
 
+    /// Settles every live thread below a node that is being deleted, as an archive does, and says in each thread's
+    /// conversation that it went to the trash rather than to the archive.
+    pub async fn settle_deleted_in(
+        &self,
+        conn: &mut Conn,
+        node: Id,
+        by: Id,
+        now: Time,
+    ) -> Result<Settled, EngineError> {
+        self.settle_ended_in(conn, node, Some(by), now, Ended::Deleted)
+            .await
+    }
+
     /// Runs the same settlement for the system's configured retention policy.
     pub(crate) async fn archive_as_in(
         &self,
@@ -456,6 +490,20 @@ impl Engine {
         node: Id,
         by: Option<Id>,
         now: Time,
+    ) -> Result<Settled, EngineError> {
+        self.settle_ended_in(conn, node, by, now, Ended::Archived)
+            .await
+    }
+
+    /// Ends the work of every live thread below `node`, which was archived or is being deleted, and writes the line that
+    /// says which into each thread's conversation.
+    pub(crate) async fn settle_ended_in(
+        &self,
+        conn: &mut Conn,
+        node: Id,
+        by: Option<Id>,
+        now: Time,
+        ended: Ended,
     ) -> Result<Settled, EngineError> {
         let ids = lifecycle::threads_under(conn, node).await?;
         let mut unit = Unit::new(conn, now.get());
@@ -478,7 +526,7 @@ impl Engine {
             Some(user) => crate::views::user_ref_json(&mut *unit.conn, user).await?,
             None => serde_json::Value::Null,
         };
-        let payload = json!({"marker":"archived", "data": {
+        let payload = json!({"marker":ended.marker(), "data": {
             "node": {"id":root.id,"kind":root.kind,"name":root.name,"redacted":false}, "by":actor,
         }});
         // Parents are stamped by a lane's close, so close lanes before ending their parent's segment.
@@ -511,7 +559,7 @@ impl Engine {
                     segment,
                     None,
                     &payload,
-                    &format!("archived:{node}:{seq}"),
+                    &format!("{}:{node}:{seq}", ended.marker()),
                 )
                 .await?;
             }

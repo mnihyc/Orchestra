@@ -71,7 +71,9 @@ test('the dialog, with the way that is not allowed, the new environment and the 
   await expect(dialog.getByRole('radio', { name: /Copy sign-in access/ })).toBeDisabled();
   await expectAccessibleInBothThemes(page, '[role="dialog"]');
 
-  await dialog.getByRole('button', { name: 'New environment…' }).click();
+  // Where it runs is one compact field: the way to a new environment is its first row.
+  await dialog.getByRole('combobox', { name: 'Where it runs', exact: true }).click();
+  await page.getByRole('option', { name: 'New environment…' }).click();
   await expect(page.getByRole('dialog', { name: 'Add environment' })).toBeVisible();
   await expectAccessibleInBothThemes(page, '[role="dialog"]');
   await page.getByRole('dialog', { name: 'Add environment' }).getByRole('button', { name: 'Cancel' }).click();
@@ -81,15 +83,15 @@ test('the dialog, with the way that is not allowed, the new environment and the 
   await mainArea(page).getByRole('tab', { name: /^Threads/ }).click();
   await page.getByRole('tabpanel', { name: /^Threads/ }).getByRole('button', { name: 'New thread', exact: true }).click();
   await startDialog(page).getByRole('button', { name: 'Options', exact: true }).click();
-  // The compact choice keeps a blocked option's reason as its accessible description, and shows it where a pointer rests on the option.
-  const placing = startDialog(page).getByRole('radiogroup').getByRole('radio', { name: 'Create new', exact: true });
-  await expect(placing).toBeDisabled();
-  await expect(placing).toHaveAccessibleDescription(/You may not make an environment here/);
-  await placing.hover();
-  await expect(page.getByRole('tooltip').filter({ hasText: 'You may not make an environment here. Ask whoever manages this place.' })).toBeVisible();
+  // Where a person may not make an environment, the way is not among the rows of the field, and the reason stands under it.
+  const reason = 'You may not make an environment here. Ask whoever manages this place.';
+  await expect(startDialog(page).getByText(reason).first()).toBeVisible();
+  await startDialog(page).getByRole('combobox', { name: 'Where it runs', exact: true }).click();
+  await expect(page.getByRole('option', { name: 'New environment…' })).toHaveCount(0);
+  await page.keyboard.press('Escape');
   await page.mouse.move(0, 0);
-  // A disabled option takes no keyboard focus; the same reason heads the disclosure that says how to ask, which the keyboard opens and which is audited open.
-  const asking = startDialog(page).locator('summary').filter({ hasText: /^You may not make an environment here$/ });
+  // The same reason heads the disclosure that says how to ask, which the keyboard opens and which is audited open.
+  const asking = startDialog(page).locator('summary').filter({ hasText: /^You may not make an environment here/ });
   await asking.focus();
   await page.keyboard.press('Enter');
   await expect(startDialog(page).getByRole('button', { name: /Send|Request/ })).toBeVisible();

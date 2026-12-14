@@ -4,9 +4,9 @@
  * workspace's tree; in files lists the lines that hold it, read from the environment as it is now, so it
  * needs the environment online and says so when it is not. A hit opens its file at that line.
  */
-import { useInfiniteQuery } from '@tanstack/react-query';
+import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query';
 import { CaseSensitive, Folder, FolderOpen, Regex, Search, X } from 'lucide-react';
-import { useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { choiceOption } from '@/i18n/choices';
 
@@ -152,6 +152,22 @@ export function SearchResults({ door, state, directory, onOpenPath, onOpenFolder
   });
 
   const query = state.mode === 'names' ? names : content;
+  const queryClient = useQueryClient();
+  /** Which search Stop was pressed on: a new text, mode, directory or switch starts one that goes on by itself again. */
+  const searchKey = JSON.stringify([door, text, state.mode, under, state.regex, state.caseSensitive]);
+  const [stoppedKey, setStoppedKey] = useState<string | null>(null);
+  const stopped = stoppedKey === searchKey;
+  // The machine looks through a big tree in slices and says where it is; the page asks for the next slice at once.
+  const going = ready && !stopped && query.hasNextPage && !query.isFetching && !query.isFetchNextPageError;
+  const fetchNextPage = query.fetchNextPage;
+  useEffect(() => {
+    if (going) void fetchNextPage();
+  }, [going, fetchNextPage]);
+  const stop = () => {
+    setStoppedKey(searchKey);
+    void queryClient.cancelQueries({ queryKey: query === names ? workspaceKeys.search(door, text, 'names') : [...workspaceKeys.search(door, text, 'content'), under, state.regex, state.caseSensitive] });
+  };
+  const running = ready && !stopped && query.hasNextPage && !query.isFetchNextPageError;
   const grouped = useMemo(() => {
     const data = content.data;
     const groups = new Map<string, ContentMatches['matches']>();
@@ -180,7 +196,10 @@ export function SearchResults({ door, state, directory, onOpenPath, onOpenFolder
     if (entries.length === 0 && !names.hasNextPage) return <EmptyState compact className="flex-1" icon={<Search aria-hidden />} title={t('files.search.none')} />;
     return (
       <div className="min-h-0 flex-1 overflow-auto" data-testid="search-results">
-      <p role="status" className="px-3 py-1 text-xs text-text-muted">{last?.source === 'cached' ? t('files.search.cachedNames') : t('files.search.liveNames', { count: last?.searched ?? 0 })}</p>
+      <p role="status" className="flex items-center gap-2 px-3 py-1 text-xs text-text-muted">
+        <span className="min-w-0 flex-1">{last?.source === 'cached' ? t('files.search.cachedNames') : t(running ? 'files.search.lookedNames' : 'files.search.liveNames', { count: last?.searched ?? 0 })}{names.hasNextPage && stopped && ` ${t('files.search.continues')}`}</span>
+        {running && <Button size="sm" variant="ghost" onClick={stop}>{t('files.search.stop')}</Button>}
+      </p>
       <ul aria-label={t('files.search.results')}>
         {entries.map((entry) => (
           <li key={entry.path} className="flex items-center">
@@ -198,7 +217,7 @@ export function SearchResults({ door, state, directory, onOpenPath, onOpenFolder
           </li>
         ))}
       </ul>
-      {continuation ?? (names.hasNextPage && <Button size="sm" variant="ghost" pending={names.isFetchingNextPage} onClick={() => void names.fetchNextPage()}>{t('files.search.more')}</Button>)}
+      {continuation ?? (names.hasNextPage && stopped && <Button size="sm" variant="ghost" onClick={() => setStoppedKey(null)}>{t('files.search.more')}</Button>)}
       </div>
     );
   }
@@ -209,9 +228,12 @@ export function SearchResults({ door, state, directory, onOpenPath, onOpenFolder
   if (data === undefined || (count === 0 && !content.hasNextPage)) return <EmptyState compact className="flex-1" icon={<Search aria-hidden />} title={t('files.search.none')} />;
   return (
     <div className="min-h-0 flex-1 overflow-auto" data-testid="search-results">
-      <p className="px-3 py-1 text-xs text-text-muted" role="status">
-        {t('files.search.summary', { count, files: grouped.length, searched })}
-        {content.hasNextPage && ` ${t('files.search.continues')}`}
+      <p className="flex items-center gap-2 px-3 py-1 text-xs text-text-muted" role="status">
+        <span className="min-w-0 flex-1">
+          {t(running ? 'files.search.progress' : 'files.search.summary', { count, files: grouped.length, searched })}
+          {content.hasNextPage && stopped && ` ${t('files.search.continues')}`}
+        </span>
+        {running && <Button size="sm" variant="ghost" onClick={stop}>{t('files.search.stop')}</Button>}
       </p>
       <ul aria-label={t('files.search.results')}>
         {grouped.map(([path, matches]) => (
@@ -240,7 +262,7 @@ export function SearchResults({ door, state, directory, onOpenPath, onOpenFolder
           </li>
         ))}
       </ul>
-      {continuation ?? (content.hasNextPage && <Button size="sm" variant="ghost" pending={content.isFetchingNextPage} onClick={() => void content.fetchNextPage()}>{t('files.search.more')}</Button>)}
+      {continuation ?? (content.hasNextPage && stopped && <Button size="sm" variant="ghost" onClick={() => setStoppedKey(null)}>{t('files.search.more')}</Button>)}
     </div>
   );
 }
