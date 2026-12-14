@@ -153,7 +153,7 @@ pub(super) async fn restore(
         match result {
             Ok(_) => {}
             Err(ChangeError::Engine(error)) => {
-                sqlx::query("ROLLBACK TO SAVEPOINT import_access")
+                orch_db::pool::rollback_query("ROLLBACK TO SAVEPOINT import_access")
                     .execute(&mut **tx)
                     .await
                     .map_err(DbError::from)?;
@@ -165,7 +165,7 @@ pub(super) async fn restore(
             }
             Err(_) => {
                 // Refused: by what the person holds, by a lock above, or by what the place lets be named.
-                sqlx::query("ROLLBACK TO SAVEPOINT import_access")
+                orch_db::pool::rollback_query("ROLLBACK TO SAVEPOINT import_access")
                     .execute(&mut **tx)
                     .await
                     .map_err(DbError::from)?;

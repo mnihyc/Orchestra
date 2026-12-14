@@ -23,7 +23,7 @@ async function typeInShell(page: Page, text: string): Promise<void> {
 
 async function openShell(page: Page): Promise<void> {
   await showView(page, /^Terminal/);
-  await page.getByRole('button', { name: 'Open a new shell' }).first().click();
+  await page.getByRole('button', { name: 'Open a new terminal' }).first().click();
   await expect(screen(page)).toContainText('$');
 }
 
@@ -58,7 +58,8 @@ test('a difference opens as a tab from the menu of a change, and can be added to
   await expect(page.getByRole('tab', { name: /app\.ts \(changes\)/ })).toBeVisible();
   await expect(page.getByRole('table', { name: /Difference in web\/src\/app\.ts/ })).toBeVisible();
   await page.getByRole('button', { name: 'Add to message' }).click();
-  await page.getByRole('tab', { name: 'Idle Main thread · Fix login', exact: true }).click();
+  // The thread's tab names its place only where another tab has the same name.
+  await page.getByRole('tab', { name: /^Idle Main thread(?: · Fix login)?$/u }).click();
   await expect(page.getByRole('textbox', { name: 'Message to the agent' })).toHaveValue(/```diff/);
 });
 
@@ -125,7 +126,7 @@ test('somebody who may look at the processes and not send signals sees the menu 
   await page.getByRole('button', { name: 'Signal process 101' }).click();
   const entry = page.getByRole('menuitem', { name: /Terminate/ });
   await expect(entry).toHaveAttribute('aria-disabled', 'true');
-  await expect(page.getByRole('menu')).toContainText('Manage Shells');
+  await expect(page.getByRole('menu')).toContainText('Manage Terminals');
 });
 
 test('the resources are four charts with their figure now, their highest and their limit', async ({ page }) => {
@@ -191,12 +192,12 @@ test('opening a fifth shell asks which of the four to close, with the oldest tic
   await openThread(page);
   await showView(page, /^Terminal/);
   await expect(page.getByTestId('terminal-panel').getByRole('tab')).toHaveCount(4);
-  await page.getByRole('button', { name: 'Open a new shell' }).first().click();
-  const dialog = page.getByRole('dialog', { name: 'Which shells to close?' });
-  await expect(dialog).toContainText('You have 4 shells in Workspace');
+  await page.getByRole('button', { name: 'Open a new terminal' }).first().click();
+  const dialog = page.getByRole('dialog', { name: 'Which terminals to close?' });
+  await expect(dialog).toContainText('You have 4 terminals in Workspace');
   await expect(dialog.getByRole('checkbox').first()).toBeChecked();
   await expect(dialog.getByRole('checkbox').nth(1)).not.toBeChecked();
-  await dialog.getByRole('button', { name: 'Close 1 and open' }).click();
+  await dialog.getByRole('button', { name: 'Close 1 terminal and open a new one' }).click();
   await expect(dialog).toHaveCount(0);
   // The oldest is gone and the new one is open beside the three kept.
   const tabs = page.getByTestId('terminal-panel').getByRole('tab');
@@ -222,7 +223,7 @@ test('where the environment\'s own limit is reached by other people\'s shells th
   await workspace('/terminal-limit', { environment: 0 });
   await openThread(page);
   await showView(page, /^Terminal/);
-  await page.getByRole('button', { name: 'Open a new shell' }).first().click();
+  await page.getByRole('button', { name: 'Open a new terminal' }).first().click();
   const dialog = page.getByRole('dialog', { name: 'No room for another terminal' });
   await expect(dialog).toBeVisible();
   await expect(dialog.getByRole('checkbox')).toHaveCount(0);
@@ -232,15 +233,15 @@ test('opening is refused with the reason in words: the environment\'s switch, th
   await workspace('/environment', { environment: MAIN_ENVIRONMENT, patch: { terminal: false } });
   await openThread(page);
   await showView(page, /^Terminal/);
-  await expect(page.getByRole('button', { name: 'Open a new shell' }).first()).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'Open a new terminal' }).first()).toBeDisabled();
   await expect(page.getByText('Terminals are turned off for this environment. Whoever manages it can turn them on in the Environment view.').first()).toBeVisible();
   await workspace('/environment', { environment: MAIN_ENVIRONMENT, patch: { terminal: true } });
   await workspace('/terminal-gate', { reason: 'machine_policy' });
   // Another person repaired the known environment gate; reload reads the reported switch again.
   await page.reload();
   await showView(page, /^Terminal/);
-  await page.getByRole('button', { name: 'Open a new shell' }).first().click();
-  await expect(page.getByText(/Shells are turned off on .* by its owner\./)).toBeVisible();
+  await page.getByRole('button', { name: 'Open a new terminal' }).first().click();
+  await expect(page.getByText(/Terminals are turned off on .* by its owner\./)).toBeVisible();
 });
 
 test('a shell that exited says it did and with what, and one that was closed for being left says so and shows what it last printed', async ({ page }) => {
@@ -250,7 +251,7 @@ test('a shell that exited says it did and with what, and one that was closed for
   await expect(page.getByText('It exited (3)')).toBeVisible();
   await page.getByRole('button', { name: 'Show what it last printed' }).click();
   await expect(page.getByTestId('last-printed')).toContainText('before the end');
-  await page.getByRole('button', { name: 'Open a new shell' }).last().click();
+  await page.getByRole('button', { name: 'Open a new terminal' }).last().click();
   await expect(screen(page)).toContainText('$');
 });
 
@@ -259,8 +260,12 @@ test('the tab shows the round trip above 150 ms and says nothing below it', asyn
   await openShell(page);
   const tab = page.getByTestId('terminal-panel').getByRole('tab').first();
   await expect(tab).not.toContainText(' ms');
+  // The page measures the round trip every five seconds and calls a line slow only against its own usual line (three measures at
+  // least): the line is left as it is for three of them, and then made slow.
+  await page.waitForTimeout(16_000);
+  await expect(tab).not.toContainText(' ms');
   await workspace('/terminal-lag', { ms: 400 });
-  await expect(tab).toContainText(/\d+ ms/, { timeout: 30_000 });
+  await expect(tab).toContainText(/\d+ ms/, { timeout: 45_000 });
 });
 
 test('a long shell recording expands in the view without its own pre scroller', async ({ page }) => {
@@ -280,10 +285,10 @@ test('a long shell recording expands in the view without its own pre scroller', 
 test('shell access explains its full reach on request and stays closed after leaving and reloading', async ({ page }) => {
   await openThread(page);
   await showView(page, /^Terminal/);
-  const help = page.getByRole('button', { name: 'Help: Shell access', exact: true });
+  const help = page.getByRole('button', { name: 'Help: Terminal access', exact: true });
   await help.click();
-  const note = page.getByRole('dialog', { name: 'Shell access', exact: true });
-  await expect(note).toContainText("This shell runs as the environment's user");
+  const note = page.getByRole('dialog', { name: 'Terminal access', exact: true });
+  await expect(note).toContainText("This terminal runs as the environment's user");
   await expect(note).toContainText('including the secrets given to it');
   await expect(note).toContainText('whole environment and not only this thread');
   await page.keyboard.press('Escape');
@@ -351,9 +356,14 @@ test('the parameters show the model with where it comes from, change one that is
   const panel = page.getByTestId('parameters-panel');
   await expect(panel.getByRole('region', { name: 'Current choices' })).toContainText('GPT-5.4');
   await expect(panel.getByRole('region', { name: 'Current choices' })).toContainText('Default');
-  await page.getByRole('button', { name: /^Model and effort:/ }).click();
-  const choices = page.getByRole('dialog', { name: 'Model and effort', exact: true });
-  await expect(choices.getByText('Not allowed here', { exact: true }).locator('..').getByRole('listitem')).toHaveCount(1);
+  // The model and the effort are two controls of the box; the model's list keeps what may not be used apart, under Unavailable.
+  await page.getByRole('button', { name: /^Model: / }).click();
+  const choices = page.getByRole('dialog', { name: 'Model', exact: true });
+  await expect(choices.locator('[data-pick-group="off"]')).toHaveText('Unavailable');
+  const notAllowed = choices.locator('[data-pick-group="off"] ~ li').getByRole('menuitemradio');
+  // The world offers two models that cannot be used: a provider that is not set up yet, and one that is switched off.
+  await expect(notAllowed).toHaveCount(2);
+  for (const name of ['Fresh key', 'GPT-4.1']) await expect(choices.getByRole('menuitemradio', { name, exact: true })).toBeDisabled();
   await page.keyboard.press('Escape');
   await expect(panel.getByTestId('parameter-row')).toHaveCount(1);
   await expect(panel).not.toContainText('Takes effect from the next turn.');
@@ -368,7 +378,7 @@ test('the parameters show the model with where it comes from, change one that is
   await expect(verbosity).toHaveValue('Terse');
   await expect(verbosity).toBeDisabled();
   await expect(page.getByTestId('parameters-panel')).toContainText('Changing this takes');
-  await page.getByRole('button', { name: /^Model and effort:/ }).click();
+  await page.getByRole('button', { name: /^Model: / }).click();
   const models = choices.getByRole('menuitemradio');
   expect(await models.count()).toBeGreaterThan(0);
   for (const model of await models.all()) await expect(model).toBeDisabled();

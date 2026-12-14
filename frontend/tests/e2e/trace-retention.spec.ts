@@ -2,7 +2,7 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { RUNS_ON, TRACE } from '../doubles/fixtures';
 import { storageCleanupPlan } from '../doubles/storage-report';
-import { ACME, DOUBLE, PEOPLE, replySent, scenario, signIn, arrived } from './support';
+import { ACME, DOUBLE, PEOPLE, readsOneByOne, replySent, scenario, signIn, arrived } from './support';
 import type { CleanupPlan, DeletedEnvironmentPage } from '../../src/generated/api-types';
 
 async function retention(body: Record<string, unknown>) { const response = await fetch(`${DOUBLE}/__double/trace/retention`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }); expect(response.ok).toBe(true); }
@@ -96,7 +96,9 @@ test('Remove for good confirms the name and actual size; a purge that wins refus
   await expect(confirm).toBeEnabled();
   await confirm.click();
   const traffic = await state(); const purge = traffic.requests.find((one) => one.path.endsWith('/purge'))!; expect(purge.query.confirm).toBe('Kept workspace'); expect(purge.query.expected_revision).toBe('1');
-  await expect(page.getByRole('region', { name: 'Kept after removal', exact: true }).getByRole('status')).toHaveText('Done');
+  // The cleanup dialog goes on to its result and stays until it is closed.
+  await expect(dialog.getByText('Done', { exact: true }).last()).toBeVisible();
+  await dialog.getByRole('button', { name: 'Close', exact: true }).last().click();
   await expect(dialog).toHaveCount(0);
   await page.goto(`/inspect/environment/${TRACE.environment}`); await expect(page.getByText('Could not look at this deleted thing')).toBeVisible();
 });
@@ -145,6 +147,7 @@ test('a host manager alone reads safe retained facts and has no restore or early
 
 test('QS-013 the host detail uses its served kept_data and makes no speculative retained request', async ({ page }) => {
   await signIn(page);
+  await readsOneByOne(page); // the host's own read is the response this case waits for; a page's opening request would carry it
   const unsupported: string[] = [];
   page.on('request', (request) => { if (/\/hosts\/[^/]+\/retained$/.test(new URL(request.url()).pathname)) unsupported.push(request.url()); });
   const reply = arrived(page.waitForResponse((response) => new URL(response.url()).pathname === '/api/v1/hosts/00000000-0000-4000-8025-000000000001'));
@@ -158,11 +161,19 @@ test('QS-013 the host detail uses its served kept_data and makes no speculative 
   expect(unsupported).toEqual([]);
 });
 
+/** A resource page keeps its name, state and primary act in one row; its menu of acts waits under Details. */
+async function askDelete(page: Page, name: string) {
+  const header = page.locator('header').filter({ has: page.getByRole('heading', { level: 1, name, exact: true }) });
+  await header.getByRole('button', { name: 'Details', exact: true }).click();
+  await header.getByRole('button', { name: `Actions for ${name}`, exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Delete…', exact: true }).click();
+}
+
 test('Remove describes a positive window, zero-day deletion and a connected registration truthfully', async ({ page }) => {
-  await signIn(page); await page.goto(`/resources/environments/${RUNS_ON.sandbox}`); await page.getByRole('button', { name: 'Actions for Sandbox', exact: true }).click(); await page.getByRole('menuitem', { name: 'Delete…', exact: true }).click(); await expect(page.getByText(/Its files are kept until/)).toBeVisible(); await expect(page.getByText('Workspace, home, state and private views are included. Mounts are kept separately.')).toBeVisible(); await page.getByRole('button', { name: 'Cancel', exact: true }).click();
-  await retention({ keep_days: 0 }); await page.reload(); await page.getByRole('button', { name: 'Actions for Sandbox', exact: true }).click(); await page.getByRole('menuitem', { name: 'Delete…', exact: true }).click();
+  await signIn(page); await page.goto(`/resources/environments/${RUNS_ON.sandbox}`); await askDelete(page, 'Sandbox'); await expect(page.getByText(/Owned files kept until/)).toBeVisible(); await expect(page.getByText('State and private views follow this window · Mounts kept separately')).toBeVisible(); await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await retention({ keep_days: 0 }); await page.reload(); await askDelete(page, 'Sandbox');
   await expect(page.getByText('Deletes the container and its owned volumes without a recovery window.')).toBeVisible();
-  await expect(page.getByText(/Its files are kept until/)).toHaveCount(0);
+  await expect(page.getByText(/Owned files kept until/)).toHaveCount(0);
   await page.getByRole('button', { name: 'Cancel', exact: true }).click();
-  await page.goto(`/resources/environments/${RUNS_ON.workspace}`); await page.getByRole('button', { name: 'Actions for Workspace', exact: true }).click(); await page.getByRole('menuitem', { name: 'Delete…', exact: true }).click(); await expect(page.getByText('Only its registration is removed; its files stay on this machine.')).toBeVisible();
+  await page.goto(`/resources/environments/${RUNS_ON.workspace}`); await askDelete(page, 'Workspace'); await expect(page.getByText('Only its registration is removed; its files stay on this machine.')).toBeVisible();
 });

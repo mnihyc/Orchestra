@@ -245,7 +245,7 @@ function Overview({ host, onPolicy }: { host: Host; onPolicy?: () => void }) {
             },
             { name: t('hosts.overview.mine'), value: t('hosts.list.environments', { count: host.mine }) },
             { name: t('hosts.overview.whenFull'), value: <WhenFullWords host={host} /> },
-            { name: t('hosts.capacity.cpu'), value: freeCpuWords(hostFreeCpuMillis(host), t, locale) },
+            { name: t('hosts.capacity.cpu'), value: hostFreeCpuMillis(host) === null ? '–' : freeCpuWords(hostFreeCpuMillis(host), t, locale) },
             { name: t('hosts.capacity.memory'), value: usage?.memory_used_mb===null || usage?.memory_used_mb===undefined || host.capacity.memory_mb<=0 ? '–' : t('hosts.capacity.measuredMemory',{used:words.memory(usage.memory_used_mb),free:words.memory(Math.max(0,host.capacity.memory_mb-usage.memory_used_mb)),capacity:words.memory(host.capacity.memory_mb)}) },
             { name: t('hosts.capacity.disk'), value: storage===undefined || storage.capacity_gb<=0 ? '–' : t('hosts.capacity.measuredStorage',{name:storage.name,free:words.disk(storage.free_gb),capacity:words.disk(storage.capacity_gb)}) },
             ...(usage===null || usage===undefined?[]:[{name:t('resourceFacts.observed'),value:<RelativeTime at={usage.observed_at}/>}]),

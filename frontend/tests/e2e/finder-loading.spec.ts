@@ -89,6 +89,10 @@ for (const width of [1440, 400]) for (const theme of ['light', 'dark'] as const)
     let attempts = 0;
     let release: (() => void) | undefined;
     const held = new Promise<void>((resolve) => { release = resolve; });
+    // The personal feed's baseline retake, which reads again by itself when the feed joins, is the second read: it is held
+    // here, so that the page is looked at while it runs, and it fails too.
+    let releaseRetake: (() => void) | undefined;
+    const heldRetake = new Promise<void>((resolve) => { releaseRetake = resolve; });
     const reads: string[] = [];
     page.on('request', (request) => {
       const path = new URL(request.url()).pathname;
@@ -96,7 +100,8 @@ for (const width of [1440, 400]) for (const theme of ['light', 'dark'] as const)
     });
     await page.route('**/api/v1/me/bootstrap', async (route) => {
       attempts += 1;
-      if (attempts === 1) {
+      if (attempts <= 2) {
+        if (attempts === 2) await heldRetake;
         await route.fulfill({ status: 503, contentType: 'application/problem+json', json: {
           type: 'orch:error:internal', code: 'internal', title: 'Workspace read failed', status: 503,
           detail: 'The workspace could not be read.', request_id: 'bootstrap-recovery',
@@ -108,7 +113,13 @@ for (const width of [1440, 400]) for (const theme of ['light', 'dark'] as const)
       await page.getByLabel('Username or email address').fill(PEOPLE.ada.login);
       await page.getByLabel('Password', { exact: true }).fill(PEOPLE.ada.password);
       await page.getByRole('button', { name: 'Sign in', exact: true }).click();
-      const retry = page.locator('[data-main-area]').getByRole('button', { name: 'Try again', exact: true });
+      const notice = page.getByRole('alert').filter({ hasText: 'Could not bring your account up to date.' });
+      const retry = notice.getByRole('button', { name: 'Try again', exact: true });
+      // While the automatic second read runs (the feed's baseline retake) the page still says what failed.
+      await expect.poll(() => attempts).toBe(2);
+      await expect(retry).toBeVisible();
+      await expect(notice).toBeVisible();
+      releaseRetake?.();
       await expect(retry).toBeVisible();
       const chrome = page.locator('[data-workbench-chrome]');
       await expect(chrome).toBeVisible();
@@ -116,7 +127,8 @@ for (const width of [1440, 400]) for (const theme of ['light', 'dark'] as const)
       if (width === 1440) await expect(page.locator('[data-navigation-rail]')).toBeVisible();
       else {
         await expect(chrome.getByRole('button', { name: english.finder.open, exact: true })).toBeEnabled();
-        await expect(page.locator('[data-narrow-containers]')).toHaveCount(0);
+        // The addressed page is shown at once, and so is the strip of the phone's places beside it.
+        await expect(page.locator('[data-narrow-containers]')).toHaveCount(1);
       }
       await page.screenshot({ path: info.outputPath('bootstrap-failed.png'), fullPage: true, animations: 'disabled' });
       await page.keyboard.press('Control+k');
@@ -125,18 +137,20 @@ for (const width of [1440, 400]) for (const theme of ['light', 'dark'] as const)
       await dialog.getByRole('combobox').fill('Acme');
       await expect(dialog.getByRole('option', { name: /Acme/ }).first()).toBeVisible();
       await page.keyboard.press('Escape');
-      expect(attempts).toBe(1);
-      expect(reads.filter((path) => /^\/(?:orgs|topics|projects|threads|documents|environments|providers|agents)(?:\/|$)/.test(path))).toEqual([]);
+      expect(attempts).toBe(2);
+      // The addressed page reads its own content at once (its topic, its tree); no list of the account's places is read.
+      expect(reads.filter((path) => /^\/(?:orgs|topics|projects|threads|documents|environments|providers|agents)$/.test(path))).toEqual([]);
       expect(reads.filter((path) => path.startsWith('/me/') && path !== '/me/bootstrap')).toEqual([]);
       await retry.click();
-      await expect.poll(() => attempts).toBe(2);
-      await expect(page.locator('[data-main-area]').getByRole('status', { name: 'Loading…', exact: true })).toBeVisible();
+      await expect.poll(() => attempts).toBe(3);
+      // The page is already shown (the addressed content reads at once); the press is answered in the frame's notice line.
+      await expect(page.getByRole('status').filter({ hasText: 'Taking longer than usual · retrying' })).toBeVisible();
       expect(await originalChrome.evaluate((element) => element.isConnected)).toBe(true);
       release?.();
       await expect(page.getByRole('heading', { name: 'Fix login', exact: true })).toBeVisible();
       expect(await originalChrome.evaluate((element) => element.isConnected)).toBe(true);
-      expect(attempts).toBe(2);
+      expect(attempts).toBe(3);
       await expect(retry).toHaveCount(0);
-    } finally { release?.(); }
+    } finally { release?.(); releaseRetake?.(); }
   });
 }

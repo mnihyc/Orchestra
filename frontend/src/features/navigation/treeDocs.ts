@@ -60,6 +60,8 @@ function besideLists<T, V>(
 ) {
   const useStore = create<{ byNode: ReadonlyMap<string, V> }>(() => ({ byNode: new Map() }));
   const watched = new Map<string, Watch>();
+  /** The count and stamp each place's list was last read at, kept after the place is no longer watched. */
+  const readAt = new Map<string, string>();
   /** What changed since the store was last told, by place: `null` for a place that is no longer watched. */
   const pending = new Map<string, V | null>();
 
@@ -92,7 +94,11 @@ function besideLists<T, V>(
       // a place says when what stands beside it changed, and the screens say when they changed one.
       refetchOnWindowFocus: false,
       refetchOnReconnect: false,
+      // The row's count and stamp say when a list changed: a list watched again (the navigation shown again) is read again
+      // only where its place holds another number or stamp than when it was last read.
+      staleTime: readAt.get(nodeId) === `${count}:${seq}` ? Infinity : 0,
     }) as unknown as Watch['observer'];
+    readAt.set(nodeId, `${count}:${seq}`);
     const publish = (result: ReturnType<Watch['observer']['getCurrentResult']>) => {
       put(
         nodeId,
@@ -126,6 +132,7 @@ function besideLists<T, V>(
     if (held === undefined || (held.count === count && held.seq === seq)) return;
     held.count = count;
     held.seq = seq;
+    readAt.set(nodeId, `${count}:${seq}`);
     void held.observer.refetch();
   };
 

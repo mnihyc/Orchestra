@@ -10,6 +10,8 @@ const main = (page: Page) => page.locator('[data-screen="thread"]:visible');
 
 /** Counts, frame by frame, the skeletons the page draws from now on (inside `within`), and keeps the most there were at once. */
 async function watchSkeletons(page: Page, within = 'body'): Promise<() => Promise<number>> {
+  // The page has finished opening: a view still arriving (the left bar's code comes after the thread's) is not a reconnect's doing.
+  await expect.poll(() => page.evaluate((root) => Array.from(document.querySelectorAll(`${root} .animate-skeleton`)).filter((el) => (el as HTMLElement).getClientRects().length > 0).length, within)).toBe(0);
   await page.evaluate((root) => {
     const held = window as unknown as { __skeletons: number };
     held.__skeletons = 0;

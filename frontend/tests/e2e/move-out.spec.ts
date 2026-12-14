@@ -39,8 +39,9 @@ for (const mode of SCREEN_PRESENTATIONS) for (const family of ['agents', 'provid
     await page.getByRole('menuitem', { name: words('duplicate.move'), exact: true }).click();
     const dialog = page.getByRole('dialog', { name: words('duplicate.moveTitle', { name }), exact: true });
     await dialog.getByRole('combobox', { name: words('duplicate.destination'), exact: true }).click();
-    // Same-root candidates use the existing home act; the new contract judges other roots.
-    const other = page.getByRole('option').filter({ hasText: words('duplicate.choices.delete_preview') }).first();
+    // Same-root candidates use the existing home act; the new contract judges other roots. The destination is chosen in the
+    // shared place hierarchy, a tree of the places with each one's check beside it (6776a06340).
+    const other = page.getByRole('treeitem').filter({ hasText: words('duplicate.choices.delete_preview') }).first();
     await expect(other).not.toHaveAttribute('aria-disabled', 'true'); const destination = (await other.innerText()).split('\n')[0] ?? ''; await other.click();
     await expect(dialog.getByRole('table', { name: words('duplicate.deletePlan'), exact: true })).toBeVisible(); return { dialog, destination };
   };
