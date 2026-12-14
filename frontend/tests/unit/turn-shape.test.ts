@@ -92,10 +92,12 @@ describe('the final answer of a turn', () => {
     expect(rows[2]).toMatchObject({ id: 'words', answer: true });
   });
 
-  it('keeps marked commentary inside the work when a turn is stopped without a final answer', () => {
+  it('keeps what a turn that was stopped without a final answer had written after its last step in view, above the line that says it was stopped', () => {
     const rows = rowsOf([command('c', { command: 'ls', output: '', exit: 0, turn: 't1' }), said('words', 'I will now write the file', 'commentary')], 'interrupted');
-    expect(kinds(rows)).toEqual(['item', 'work', 'footer']);
-    expect(work(rows)[0]?.ids).toEqual(['c', 'words']);
+    expect(kinds(rows)).toEqual(['item', 'item', 'work', 'footer']);
+    expect(rows[1]).toMatchObject({ id: 'words' });
+    expect(rows[1]).not.toHaveProperty('answer');
+    expect(work(rows)[0]?.ids).toEqual(['c']);
     expect(rows.at(-1)).not.toHaveProperty('answered');
   });
 

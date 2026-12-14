@@ -1,4 +1,4 @@
-import { executionDisplay } from '../doubles/thread-display';
+import { display, executionDisplay } from '../doubles/thread-display';
 /** The head is one row: the title, the state, Changes, Find and the way of reading; the session menu keeps every other act, and the lines that tell of the thread stand in the notes at the top of the conversation. */
 import { defaultThreadRead } from '@/realtime/threadScope';
 import { act, cleanup, screen, waitFor, within } from '@testing-library/react';
@@ -29,7 +29,7 @@ import type { ComponentProps } from 'react';
 import { me, memberAccess, userRef } from '../doubles/fixtures';
 
 const calls = vi.hoisted(() => ({ approval: vi.fn<(id: string) => Promise<Approval>>(), settings: vi.fn(), review: vi.fn(), share: vi.fn(), update: vi.fn(), apply: vi.fn(), fork: vi.fn(), change: vi.fn(), ask: vi.fn(), find: vi.fn(), goal: vi.fn(), starred: false, items: new Map<string, Item>(), segments: [] as Segment[], background: null as ThreadBackground | null, backgroundClosed: false }));
-const headerRows = vi.hoisted(() => ({ order: [] as string[], turns: new Map<string, Turn>(), hasOlder: false, hasNewer: false }));
+const headerRows = vi.hoisted(() => ({ order: [] as string[], turns: new Map<string, Turn>(), hasOlder: false, hasNewer: false, thread: null as Thread | null }));
 const reading = vi.hoisted((): { detail: WorkDetail; setDetail: (detail: WorkDetail) => void; folded: Set<string> } => ({ detail: 'normal', setDetail: vi.fn(), folded: new Set<string>() }));
 vi.mock('@/features/thread/rowFit', () => ({ useRowFit: () => reading.folded }));
 vi.mock('@/api/approvals', async (original) => {
@@ -89,7 +89,7 @@ const background = (more: Partial<ThreadBackground> = {}): ThreadBackground => (
 beforeEach(() => { vi.clearAllMocks(); calls.approval.mockReset().mockRejectedValue(new Error('No approval fixture was supplied')); calls.starred = false; calls.items.clear(); calls.segments = []; calls.background = background(); calls.backgroundClosed = false; });
 const hosts: HTMLElement[] = [];
 beforeEach(() => { reading.detail = 'normal'; reading.folded.clear(); });
-beforeEach(() => { headerRows.order = []; headerRows.turns.clear(); headerRows.hasOlder = false; headerRows.hasNewer = false; changesView.mockClear(); });
+beforeEach(() => { headerRows.order = []; headerRows.turns.clear(); headerRows.hasOlder = false; headerRows.hasNewer = false; headerRows.thread = null; changesView.mockClear(); });
 afterEach(async () => { cleanup(); for (const host of hosts.splice(0)) host.remove(); await setLocale('en'); });
 
 function draw(more: Partial<Thread> = {}, cache?: QueryClient, props: Omit<ComponentProps<typeof ThreadHeader>, 'thread' | 'notes'> = {}) {
@@ -160,7 +160,7 @@ it.each(['en', 'zh-CN'] as const)('opens the exact thread Changes from the heade
   const view = screen.getByRole('menuitem', { name: i18n.t('thread.header.view') });
   act(() => view.focus()); await user.keyboard('{ArrowRight}');
   await user.click(await screen.findByRole('menuitem', { name: i18n.t('views.changes.title') }));
-  expect(changesView).toHaveBeenCalledExactlyOnceWith(thread.id, thread.current_turn_id ?? undefined);
+  expect(changesView).toHaveBeenCalledExactlyOnceWith(thread.id);
 });
 
 async function openRunningFromView(user: ReturnType<typeof userEvent.setup>, thread: Thread) {
@@ -320,8 +320,8 @@ describe('a thread header', () => {
     expect(find).toBeVisible();
     expect(find.textContent).toBe('');
     expect(find).toHaveClass('size-(--control-sm)');
-    // One row of the control height that never wraps: nothing in it may wrap or stack.
-    expect(header).toHaveClass('h-(--control-md)');
+    // One row of the control height where the title fits on a line (a title that does not fit takes a second line): nothing else in it may wrap or stack.
+    expect(header).toHaveClass('min-h-(--control-md)');
     expect(header.className).not.toMatch(/flex-wrap|flex-col/);
     for (const name of ['Star', 'Notifications', 'Duplicate', 'Duplicate to…', 'Switch provider or agent…', 'Side thread…', i18n.t('thread.header.shareThread')]) {
       expect(head.queryByRole('button', { name })).not.toBeInTheDocument();
@@ -549,7 +549,7 @@ it.each(['en', 'zh-CN'] as const)('binds recorded tasks, one scoped wake setting
   const task = backgroundWork();
   const { notes } = draw({ background: backgroundWake({ tasks: [task] }) });
   expect(within(notes).getByText('Build web')).toBeVisible();
-  await userEvent.click(within(notes).getByRole('button', { name: i18n.t('backgroundWake.settingOn') }));
+  await userEvent.click(within(notes).getByRole('button', { name: i18n.t('thread.header.continuesInBackground') }));
   expect(await screen.findByText('One scoped setting')).toBeVisible();
   expect(calls.settings.mock.lastCall?.[0]).toMatchObject({ target: { kind: 'node', id: 'thread-1' }, only: ['threads.background_wake'], scope: 'thread' });
   await userEvent.click(within(screen.getByRole('dialog', { name: i18n.t('backgroundWake.settingTitle') })).getByRole('button', { name: i18n.t('common.close') }));
@@ -569,7 +569,7 @@ it('drops a forbidden live task observation without reusing its recorded End tar
 it('retires the wake-setting opening across a target change and does not reopen it on return', async () => {
   const task = backgroundWork();
   const view = draw({ background: backgroundWake({ tasks: [task] }) });
-  await userEvent.click(within(view.notes).getByRole('button', { name: i18n.t('backgroundWake.settingOn') }));
+  await userEvent.click(within(view.notes).getByRole('button', { name: i18n.t('thread.header.continuesInBackground') }));
   expect(screen.getByRole('dialog', { name: i18n.t('backgroundWake.settingTitle') })).toBeVisible();
   view.rerender(<ThreadHeader thread={{ ...view.thread, id: 'other-thread' }} notes={view.notes} />);
   expect(screen.queryByRole('dialog', { name: i18n.t('backgroundWake.settingTitle') })).not.toBeInTheDocument();
@@ -600,14 +600,15 @@ it.each(['en', 'zh-CN'] as const)('draws the arrows and the Messages list beside
   expect(screen.getByRole('menuitem', { name: i18n.t('thread.messages.title') })).toBeVisible();
 });
 
-it.each(['en', 'zh-CN'] as const)('shows how many agents the thread has or had with a dot, lists a finished one, and opens one or the main conversation in %s', async (locale) => {
+it.each(['en', 'zh-CN'] as const)('shows how many agents work now with a dot, lists a finished one too, and opens one or the main conversation in %s', async (locale) => {
   await setLocale(locale);
   const subagent = (id: string, name: string, state: 'running' | 'completed') => ({ ...toolCall(id, { kind: 'subagent', child_stream: `sub:${id}`, name, role: null, prompt: null, state }, { title: name, status: state === 'running' ? 'in_progress' : 'completed' }), thread_id: 'thread-1' });
   calls.items.set('sub-run', subagent('sub-run', 'runner', 'running'));
   calls.items.set('sub-done', subagent('sub-done', 'reviewer', 'completed'));
   const onAgent = vi.fn();
   const { header } = draw({}, undefined, { onAgent });
-  const button = within(header).getByRole('button', { name: i18n.t('thread.agents.count', { count: 2 }) });
+  // One works (the finished one is in the list, not in the number).
+  const button = within(header).getByRole('button', { name: i18n.t('thread.agents.count', { count: 1 }) });
   expect(within(button).getByRole('img', { name: i18n.t('thread.agents.dot.working') })).toBeVisible();
   await userEvent.click(button);
   const active = await screen.findByRole('region', { name: i18n.t('thread.agents.active') });
@@ -620,6 +621,16 @@ it.each(['en', 'zh-CN'] as const)('shows how many agents the thread has or had w
   await userEvent.click(button);
   await userEvent.click(await screen.findByRole('button', { name: i18n.t('thread.agents.main') }));
   expect(onAgent).toHaveBeenLastCalledWith(null);
+});
+
+it('reads Agents without a number while none works, and still lists the finished ones', async () => {
+  calls.items.set('sub-done', { ...toolCall('sub-done', { kind: 'subagent', child_stream: 'sub:sub-done', name: 'reviewer', role: null, prompt: null, state: 'completed' }, { title: 'reviewer', status: 'completed' }), thread_id: 'thread-1' });
+  const { header } = draw();
+  const button = within(header).getByRole('button', { name: i18n.t('thread.agents.title') });
+  expect(button).toHaveTextContent(/^Agents$|^Agent/);
+  expect(button).not.toHaveTextContent(/\d/);
+  await userEvent.click(button);
+  expect(within(await screen.findByRole('region', { name: i18n.t('thread.agents.done') })).getByText('reviewer')).toBeVisible();
 });
 
 it('shows no agents where the thread never had one', () => {
@@ -671,7 +682,7 @@ it.each(['en', 'zh-CN'] as const)('opens the native move to another org from the
   expect(calls.change).toHaveBeenCalledExactlyOnceWith({ kind: 'thread', id: thread.id, name: thread.name }, { kind: 'move-out' });
 });
 
-it.each(['en', 'zh-CN'] as const)('shows only the counts of the turn that header Changes opens in %s', async (locale) => {
+it.each(['en', 'zh-CN'] as const)('counts the whole thread in the header Changes button and opens it on the thread in %s', async (locale) => {
   await setLocale(locale);
   for (const [id, added] of [['one', 100], ['two', 1]] as const) {
     const item = fileChange(`edit-${id}`, { turn: id, changes: [change(`${id}.ts`, '+line', { added, removed: 0 })] });
@@ -679,20 +690,11 @@ it.each(['en', 'zh-CN'] as const)('shows only the counts of the turn that header
     headerRows.turns.set(id, turn(id, { ordinal: id === 'one' ? 1 : 2, state: 'completed', inputId: `input-${id}` }));
   }
   const { header } = draw({ current_turn_id: null });
-  await userEvent.click(within(header).getByRole('button', { name: i18n.t('thread.frame.changesCounts', { added: 1, removed: 0 }) }));
-  expect(changesView).toHaveBeenCalledExactlyOnceWith('thread-1', 'two');
-  expect(header).not.toHaveTextContent('+101');
+  await userEvent.click(within(header).getByRole('button', { name: `${i18n.t('thread.turnFiles.reported', { count: 2 })} · ${i18n.t('thread.turnFiles.toolLines', { added: 101, removed: 0 })}` }));
+  expect(changesView).toHaveBeenCalledExactlyOnceWith('thread-1');
 });
 
-it('marks header change counts as unknown when only the end of its target turn is held', () => {
-  const item = fileChange('partial-edit', { turn: 'two', changes: [change('tail.ts', '+line')] });
-  calls.items.set(item.id, item); headerRows.order.push(item.id); headerRows.hasOlder = true;
-  headerRows.turns.set('two', turn('two', { ordinal: 2, state: 'completed', inputId: 'not-held' }));
-  const { header } = draw({ current_turn_id: null });
-  expect(within(header).getByRole('button', { name: i18n.t('thread.frame.changesUnknown') })).toHaveTextContent('–');
-});
-
-it('uses the main turn net diff for header counts without borrowing a child stream', () => {
+it('counts a main-stream net diff once, without adding a sub-agent stream it already holds', () => {
   const raw = fileChange('component-edit', { turn: 'two', changes: [change('component.ts', '+old', { added: 20, removed: 0 })] });
   const child = fileChange('child-edit', { turn: 'two', stream: 'child:review', changes: [change('child.ts', '+child', { added: 900, removed: 0 })] });
   const snapshot = marker('net-diff', { marker: 'harness_changed', data: {
@@ -704,6 +706,50 @@ it('uses the main turn net diff for header counts without borrowing a child stre
   headerRows.order.push(raw.id);
   headerRows.turns.set('two', turn('two', { ordinal: 2, state: 'completed', inputId: 'input-two' }));
   const { header } = draw({ current_turn_id: null });
-  expect(within(header).getByRole('button', { name: i18n.t('thread.frame.changesCounts', { added: 4, removed: 1 }) })).toBeVisible();
+  expect(within(header).getByRole('button', { name: `${i18n.t('thread.turnFiles.reported', { count: 1 })} · ${i18n.t('thread.turnFiles.toolLines', { added: 4, removed: 1 })}` })).toBeVisible();
   expect(header).not.toHaveTextContent('+920');
+});
+
+describe('the words of the thread head', () => {
+  it.each(['en', 'zh-CN'] as const)('says Idle for a thread whose last turn ended and waits for a message, however recently, in %s', async (locale) => {
+    await setLocale(locale);
+    const idle = i18n.t('state.idle');
+    // The server marks a turn nobody has read yet as finished; in its own head the thread is idle either way.
+    const { header } = draw({ display: display('finished', { finished_at: new Date().toISOString() }) });
+    expect(within(header).getByRole('img', { name: idle })).toBeVisible();
+    expect(header).not.toHaveTextContent(i18n.t('state.finished'));
+    cleanup();
+    const quiet = draw({ display: display('idle') });
+    expect(within(quiet.header).getByRole('img', { name: idle })).toBeVisible();
+  });
+
+  it('says what stops a thread that cannot start in the words its card uses, not the bare Blocked', () => {
+    const { header } = draw({ state: 'blocked', display: executionDisplay('blocked', { blocked_reason: 'agent_offline' }) });
+    const words = i18n.t('threadStates.blocked', { reason: i18n.t('thread.blockedWhy.agent_offline') });
+    expect(within(header).getByRole('img', { name: words })).toBeVisible();
+    expect(header).toHaveTextContent(words);
+  });
+});
+
+it.each(['en', 'zh-CN'] as const)('reads Working in the background, not Idle, while the turn ended and its agents still run (%s)', async (locale) => {
+  await setLocale(locale);
+  const running = backgroundWork({ id: 'slug', kind: 'subagent', label: 'Build slugify', state: 'running', item_id: 'slug-step' });
+  headerRows.thread = { ...snapshot().thread, id: 'thread-1', display: executionDisplay('idle'), state: 'idle', archived: false, current_turn_id: null, background: backgroundWake({ tasks: [running] }) };
+  const { header } = draw({ state: 'idle' });
+  const words = i18n.t('thread.header.workingInBackground');
+  expect(within(header).getByRole('img', { name: words })).toBeVisible();
+  expect(within(header).queryByText(i18n.t('state.idle'), { exact: true })).not.toBeInTheDocument();
+});
+
+it('reads Idle where no background work runs', () => {
+  headerRows.thread = { ...snapshot().thread, id: 'thread-1', display: executionDisplay('idle'), state: 'idle', archived: false, current_turn_id: null, background: backgroundWake({ tasks: [backgroundWork({ state: 'completed' })] }) };
+  const { header } = draw({ state: 'idle' });
+  expect(within(header).getByText(i18n.t('state.idle'), { exact: true })).toBeVisible();
+});
+
+it('says a sub-agent\'s own state in its head, not the thread\'s', () => {
+  const step = toolCall('sub-run', { kind: 'subagent', child_stream: 'sub:sub-run', name: 'runner', role: null, prompt: null, state: 'completed' }, { title: 'runner', status: 'completed' });
+  const { header } = draw({ state: 'running' }, undefined, { agent: { id: 'sub-run', name: 'runner', step } });
+  expect(within(header).getByRole('img', { name: i18n.t('state.done') })).toBeVisible();
+  expect(within(header).queryByText(i18n.t('state.running'), { exact: true })).not.toBeInTheDocument();
 });

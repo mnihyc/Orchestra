@@ -376,7 +376,7 @@ impl Engine {
                     }
                     tracing::debug!(%error, "optional related meaning query ended after its deadline");
                 }
-                sqlx::query("ROLLBACK TO SAVEPOINT related_meaning")
+                orch_db::pool::rollback_query("ROLLBACK TO SAVEPOINT related_meaning")
                     .execute(&mut *conn)
                     .await
                     .map_err(DbError::from)?;

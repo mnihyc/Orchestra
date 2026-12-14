@@ -6,9 +6,10 @@
  */
 import { Archive, Check, ChevronDown, type Circle, LoaderCircle, MessageSquareText, CircleCheck, CirclePause, CircleSlash, Clock3, OctagonAlert, ShieldQuestionMark, Unplug } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import type { ReactNode, Ref } from 'react';
+import { type ReactNode, type Ref, useRef } from 'react';
 
 import { cx } from '@/ui/cx';
+import { useMotionOnlyInView } from '@/ui/offscreenMotion';
 import { Tooltip } from '@/ui/Tooltip';
 
 /** The states work can be in. */
@@ -58,9 +59,11 @@ export function StateIcon({ state, label, className, glyphRef }: StateIconProps)
   const { t } = useTranslation();
   const { tone, Icon, spins } = STATES[state];
   const name = label ?? t(`state.${state}`);
+  const holder = useRef<HTMLSpanElement>(null);
+  useMotionOnlyInView(holder, spins === true);
   return (
     <Tooltip content={name}>
-      <span role="img" aria-label={name} data-work-state={state} className={cx('inline-flex shrink-0', tone, className)}>
+      <span ref={holder} role="img" aria-label={name} data-work-state={state} className={cx('inline-flex shrink-0', tone, className)}>
         <Icon ref={glyphRef} className={cx(spins && 'motion-safe:animate-spin')} aria-hidden />
       </span>
     </Tooltip>

@@ -13,6 +13,7 @@ use orch_api_contract::source::{
     RepositorySource, SourceDestination, SourceInfo, SourceKind, SourceState,
 };
 use orch_authz::Caller;
+use orch_db::queries::access::{PageKey, testing as access_testing};
 use orch_db::queries::{settings, threads};
 use orch_engine::jobs::source::{self, Action, Plan};
 use orch_link_contract::commands::{Command, CommandError, CommandKind, CommandResult, ErrorCode};
@@ -395,6 +396,151 @@ async fn an_existing_directory_is_kept_even_without_write_permission_and_a_missi
                 0,
                 "a missing repository is never replaced with an empty directory"
             );
+            world.engine().stop();
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_person_who_may_use_but_not_manage_an_environment_starts_in_an_existing_directory_and_is_refused_only_to_write()
+ {
+    for placement in ["connected", "managed"] {
+        for exists in [true, false] {
+            let mut world = World::new().await;
+            let fixture = configured(&mut world, placement).await;
+            sqlx::query("UPDATE environments SET remote_write=true WHERE id=$1")
+                .bind(world.environment)
+                .execute(world.pool.pool())
+                .await
+                .unwrap();
+            let now = Time::new(world.clock.now());
+            fixture
+                .native
+                .added
+                .machine
+                .handler
+                .on(CommandKind::FsStat, move |command| {
+                    let Command::FsStat(body) = command else {
+                        unreachable!()
+                    };
+                    if !exists {
+                        return Err(CommandError::new(
+                            ErrorCode::NotFound,
+                            "the directory is missing",
+                        ));
+                    }
+                    Ok(CommandResult::FsStat(
+                        orch_api_contract::workspace::FileStat {
+                            facts: None,
+                            entry: orch_api_contract::workspace::DirEntry {
+                                name: "web".into(),
+                                path: body.path.clone(),
+                                kind: orch_api_contract::workspace::DirEntryKind::Dir,
+                                size: 0,
+                                mtime: now,
+                                mode: 0o755,
+                                link_target: None,
+                                cached: false,
+                            },
+                            hash: None,
+                            media_type: "inode/directory".into(),
+                            is_text: false,
+                        },
+                    ))
+                });
+            fixture
+                .native
+                .added
+                .machine
+                .handler
+                .on(CommandKind::GitPrepare, |_| {
+                    panic!("a person who may only use the environment never reaches a write")
+                });
+            fixture
+                .native
+                .added
+                .machine
+                .handler
+                .on(CommandKind::GitPrepareCleanup, |_| {
+                    Ok(CommandResult::GitPrepareCleanup(
+                        orch_link_contract::source::GitPrepareCleanupResult {
+                            removed: false,
+                            reason: None,
+                        },
+                    ))
+                });
+            // Someone who may use the environment, and so bind a thread to it, and may not manage it.
+            let person = world.person("user-only").await;
+            let mut conn = world.pool.acquire().await.unwrap();
+            access_testing::add_entry(
+                &mut conn,
+                &PageKey::new("environment", world.environment, "live"),
+                "any",
+                "environment.use",
+                ("user", Some(person), None),
+                None,
+                world.clock.now(),
+            )
+            .await
+            .unwrap();
+            drop(conn);
+            let mut tx = world.pool.begin().await.unwrap();
+            let row = threads::thread(&mut tx, fixture.thread)
+                .await
+                .unwrap()
+                .unwrap();
+            let environment =
+                orch_db::queries::environments::hosting::environment(&mut tx, world.environment)
+                    .await
+                    .unwrap()
+                    .unwrap();
+            let job = source::begin(
+                &mut tx,
+                Plan {
+                    environment: world.environment,
+                    generation: environment.generation,
+                    machine: environment.machine_id.unwrap(),
+                    thread: Some(fixture.thread),
+                    caller: person,
+                    token: None,
+                    creator_origin: None,
+                    scheduled_input: None,
+                    workspace_edits: Vec::new(),
+                    prepared_source: None,
+                    action: Action::Prepare {
+                        directory: row.workspace_dir,
+                        source: RepositorySource {
+                            repository_url: Some("https://example.test/team/repo.git".into()),
+                            branch: None,
+                            secret_name: None,
+                        },
+                        credential: None,
+                        destination: SourceDestination::MissingDirectory,
+                        effect_id: None,
+                    },
+                },
+                world.clock.now(),
+            )
+            .await
+            .unwrap();
+            tx.commit().await.unwrap();
+            world.engine().kick();
+            let (state, _, error) = hosting::wait_over(&world, job.id).await;
+            if exists {
+                assert_eq!(
+                    state, "succeeded",
+                    "a directory that is there needs only the use of the environment: {error:?}"
+                );
+            } else {
+                assert_eq!(state, "failed");
+                assert_eq!(
+                    error.unwrap()["code"],
+                    "access.denied",
+                    "making the directory asks to manage the environment, as before"
+                );
+            }
+            assert_eq!(fixture.native.began(CommandKind::GitPrepare), 0);
+            assert_eq!(fixture.native.began(CommandKind::FsMkdir), 0);
             world.engine().stop();
         }
     }
