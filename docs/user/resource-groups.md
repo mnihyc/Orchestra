@@ -29,7 +29,7 @@ Changing the display grouping does not move a resource. Moving its home does not
 
 Use **Make pool** on a resource group, or open [Pools](/resources/pools), to give a group its own managed identity. Choose its member family and an explicit policy before enabling it. Saved rules can name exact members, live display groups or nested pools. Search and continued pages inspect the saved members without changing the next accepted choice.
 
-A host pool joins individual hosts in the existing **Host** field. **Default host** inherits the place's choice; **Most room** explicitly asks the ordinary scheduler. Changing Template keeps an explicit Host choice. An accepted creation retains its actual host through job replay; editing a future default does not move an existing environment or a provider's volumes.
+A host pool joins individual hosts in the existing **Host** field. **Automatic** inherits the place's choice; **Most room** explicitly asks the ordinary scheduler. Changing Template keeps an explicit Host choice. An accepted creation retains its actual host through job replay; editing a future default does not move an existing environment or a provider's volumes.
 
 Pool Use and the actual member's Use are checked separately. Borrowing a member also needs **Lend members**, its current **Through pools** consent and the giver's current authority. Storage, template, resource and count bounds stay in force. A host count limit counts undeleted environment and provider registrations through its actual entry; a stopped registration retains its slot. Borrowing never gives general member Use or definition Read. A concealed member remains concealed in the pool's saved list.
 

@@ -7,6 +7,8 @@
 import { X } from 'lucide-react';
 import { Dialog as Primitive } from 'radix-ui';
 import { type ReactNode, useEffect, useRef } from 'react';
+import { holdDialog } from '@/features/workbench/dialogViews';
+import { useViewInstance } from '@/features/workbench/instance';
 import { useTranslation } from 'react-i18next';
 
 import { restoreFocusQuietly } from '@/ui/focus';
@@ -86,6 +88,16 @@ export function Dialog({
   const layer = usePrompt(open);
   const opener = useOpener(layer.id);
   const { attach, scrolls, scrollProps } = useScrolls();
+  // The view this dialog is drawn in is told that it holds one. A dialog taken away with its layout (a window resized)
+  // is let go one tick later, so that the layout that follows can still read it in the same commit.
+  const viewId = useViewInstance()?.id;
+  const unmounting = useRef(false);
+  useEffect(() => { unmounting.current = false; return () => { unmounting.current = true; }; }, []);
+  useEffect(() => {
+    if (!open || viewId === undefined) return;
+    const release = holdDialog(viewId);
+    return () => { if (unmounting.current) setTimeout(release, 0); else release(); };
+  }, [open, viewId]);
   const stay = (event: Event) => {
     if (!dismissible) event.preventDefault();
   };
@@ -115,7 +127,8 @@ export function Dialog({
                 content.querySelector<HTMLElement>('input:not([type="hidden"]), textarea, select');
               if (first === null) return;
               event.preventDefault();
-              first.focus();
+              // The dialog gives the keyboard to its field; a list of choices opens when the person presses or types, not by this.
+              restoreFocusQuietly(first);
             }}
             onEscapeKeyDown={giveUpKeys}
             onPointerDownOutside={stay}

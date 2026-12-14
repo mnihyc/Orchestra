@@ -258,6 +258,30 @@ impl Effect for Update {
                             "the machine's local policy does not let its exec node offer that").with("offers", offered));
                     }
                 }
+                // A switch is turned on only where the machine's own policy allows its door, or handed that key to Orch:
+                // otherwise the machine keeps it shut, the answer would read as done, and the switch would be off again.
+                for (asked, key) in [
+                    (body.remote_write, orch_link_contract::policy::PolicyKey::EnvironmentRemoteWrite),
+                    (body.terminal, orch_link_contract::policy::PolicyKey::EnvironmentTerminal),
+                ] {
+                    if asked != Some(true) {
+                        continue;
+                    }
+                    let Some(machine) = orch_db::queries::environment_facts::of(conn, id).await? else { continue };
+                    if machine.machine_id.is_none() {
+                        continue;
+                    }
+                    let policy = machine.policy.unwrap_or(Json::Null);
+                    if policy.get(key.as_str()).and_then(Json::as_bool) != Some(true)
+                        && !orch_db::queries::environment_facts::hands_over(&policy, key)
+                    {
+                        return Err(ApiError::new(
+                            ErrorCode::PolicyNotDelegated,
+                            format!("{}: kept by the machine's operator; change the value locally or ask that operator to hand it to Orch", key.as_str()),
+                        )
+                        .with("keys", vec![key.as_str()]));
+                    }
+                }
                 let value = Prepared { row, body, version_consent_changed };
                 if value.change() != Change::default() && let Some(name) = &value.body.name
                     && let Some(existing) = queries::named(conn, value.row.owner_id, value.row.org_id, name).await?

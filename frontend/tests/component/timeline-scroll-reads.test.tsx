@@ -1,6 +1,6 @@
 /** Quick scrolling never ends in an error page: a read that was cancelled or overtaken is no failure, one that failed leaves a small line, and the conversation stays drawn. */
 import { useImperativeHandle } from 'react';
-import { act, cleanup, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type * as Live from '@/realtime/live';
@@ -213,10 +213,58 @@ it('puts the reader back where they were when the main conversation returns from
   const first = show(main());
   expect(calls.list?.initialPosition).toBeNull();
   // The reader scrolled up into the conversation, and then went into a sub-agent: the screen takes the list away.
-  act(() => calls.list?.onPosition?.({ key: 'row-of-the-reader', offset: 12, atEnd: false }));
+  act(() => calls.list?.onPosition?.({ key: 'row-of-the-reader', offset: 12, atEnd: false }, false));
   first.unmount();
   show(main());
   expect(calls.list?.initialPosition).toMatchObject({ key: 'row-of-the-reader', offset: 12, atEnd: false });
+});
+
+it('keeps a place only from the reader’s own scrolling, and drops it once the reader is at the end', () => {
+  const { id, read } = held('tab-own-place');
+  if (typeof read === 'string') throw new Error('The thread is held for a tab');
+  const main = () => <ThreadReadProvider read={read}><Timeline threadId={id} item={null} empty={null} /></ThreadReadProvider>;
+  const first = show(main());
+  // The list moved itself (a jump to a linked row, a follow): nothing is written.
+  act(() => calls.list?.onPosition?.({ key: 'moved-by-the-page', offset: 3, atEnd: false }, true));
+  first.unmount();
+  show(main()).unmount();
+  expect(calls.list?.initialPosition).toBeNull();
+  const second = show(main());
+  act(() => calls.list?.onPosition?.({ key: 'reader-row', offset: 5, atEnd: false }, false));
+  // The reader came back to the end by hand: no place is kept.
+  act(() => calls.list?.onPosition?.({ key: null, offset: 0, atEnd: true }, false));
+  second.unmount();
+  show(main());
+  expect(calls.list?.initialPosition).toBeNull();
+});
+
+it('moves the conversation with Home, End, Page Up, Page Down and Space unless a control has the key', () => {
+  const { id } = held();
+  const viewport = document.createElement('div');
+  const scrollTo = vi.fn(), scrollBy = vi.fn();
+  viewport.scrollTo = scrollTo;
+  viewport.scrollBy = scrollBy;
+  vi.spyOn(Element.prototype, 'clientHeight', 'get').mockReturnValue(400);
+  vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue({ width: 600, height: 400 } as DOMRect);
+  show(<div><Timeline threadId={id} viewport={viewport} item={null} empty={null} /><button type="button">A control</button><input aria-label="A field" /></div>);
+  const press = (target: Element, key: string, init: KeyboardEventInit = {}) => fireEvent.keyDown(target, { key, ...init });
+  press(document.body, 'Home');
+  expect(scrollTo).toHaveBeenCalledWith({ top: 0 });
+  press(document.body, 'PageDown');
+  expect(scrollBy).toHaveBeenLastCalledWith({ top: 350 });
+  press(document.body, ' ', { shiftKey: true });
+  expect(scrollBy).toHaveBeenLastCalledWith({ top: -350 });
+  press(screen.getByRole('list', { name: /./ }), 'PageUp');
+  expect(scrollBy).toHaveBeenLastCalledWith({ top: -350 });
+  press(document.body, 'End');
+  expect(calls.end).toHaveBeenCalledTimes(1);
+  // A button or a field uses its own keys.
+  const moves = scrollBy.mock.calls.length + scrollTo.mock.calls.length;
+  press(screen.getByRole('button', { name: 'A control' }), ' ');
+  press(screen.getByLabelText('A field'), 'Home');
+  press(screen.getByLabelText('A field'), 'End');
+  expect(scrollBy.mock.calls.length + scrollTo.mock.calls.length).toBe(moves);
+  expect(calls.end).toHaveBeenCalledTimes(1);
 });
 
 it('pages a historical window through 400 items without revealing the live tail', async () => {

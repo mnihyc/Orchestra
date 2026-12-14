@@ -205,11 +205,15 @@ function watch(onTick: () => void): () => void {
 
 /**
  * The present moment, brought up to date twice a minute for everything that shows a relative time:
- * one timer for the page, however many times are on it.
+ * one timer for the page, however many times are on it. `watching` false is for a reader that shows no
+ * time as it stands (a thread's state that names none): it reads the moment and is not drawn again by the
+ * clock, so that a tree of a thousand threads is not drawn again twice a minute.
  */
-export function useNow(): number {
-  return useSyncExternalStore(watch, () => tick);
+export function useNow(watching = true): number {
+  return useSyncExternalStore(watching ? watch : noScreenWatch, () => tick);
 }
+
+const noScreenWatch = () => () => undefined;
 
 // ---------------------------------------------------------------- a clock for what is running
 
