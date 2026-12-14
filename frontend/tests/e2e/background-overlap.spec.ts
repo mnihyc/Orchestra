@@ -15,19 +15,21 @@ for (const locale of ['en', 'zh-CN'] as const) for (const theme of ['light', 'da
     });
     expect(appearance.ok).toBe(true);
     const words = (locale === 'en' ? english : chinese).backgroundWake;
+    const headerWords = (locale === 'en' ? english : chinese).thread.header;
     await emit(ACME.mainThread, { background: backgroundRoster({ wake: backgroundWake({ tasks: [backgroundWork({ label: 'Build web' })] }) }) });
     await page.goto(`/thread/${ACME.mainThread}`);
     await expect(page.locator('[data-thread-header]')).toBeVisible();
     await page.goto('/org/acme');
     await page.getByRole('tab', { name: /Main thread/ }).first().click();
     await expect(page).toHaveURL(new RegExp(`/thread/${ACME.mainThread}$`));
-    const header = page.locator('[data-thread-header]');
+    // The thread's head is one row; the line of its background work stands at the top of the scrolling part, as content.
+    const line = page.getByRole('group', { name: words.work, exact: true });
     for (const width of [1440, 400]) {
       await page.setViewportSize({ width, height: 900 });
-      await expect(header.getByText('Build web', { exact: true })).toBeVisible();
-      await expect(header.getByText(words.willWake, { exact: true })).toBeVisible();
-      await expect(header.getByText(words.overlapBilling, { exact: true })).toBeVisible();
-      await header.getByRole('button', { name: words.settingOn, exact: true }).click();
+      await expect(line.getByText('Build web', { exact: true })).toBeVisible();
+      await expect(line.getByText(headerWords.continuesInBackground, { exact: true })).toBeVisible();
+      await expect(line.getByText(words.overlapBilling, { exact: true })).toHaveCount(0);
+      await line.getByRole('button', { name: headerWords.continuesInBackground, exact: true }).click();
       await expect(page.getByRole('dialog', { name: words.settingTitle, exact: true })).toBeVisible();
       await page.keyboard.press('Escape');
       await expect(page.getByRole('dialog', { name: words.settingTitle, exact: true })).toHaveCount(0);

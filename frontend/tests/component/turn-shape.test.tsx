@@ -89,7 +89,7 @@ for (const locale of ['en', 'zh-CN'] as const) for (const theme of ['light', 'da
     if (line === null) throw new Error('The work of the turn is one line');
     expect(line).toHaveTextContent(i18n.t('timeline.group.workedFor', { time: formatSpan(91_000, { locale, timeZone: 'UTC' }) }));
     expect(line).toHaveTextContent(i18n.t('timeline.group.commands', { count: 29 }));
-    expect(line).toHaveTextContent(i18n.t('timeline.group.edited', { count: 3 }));
+    expect(line).toHaveTextContent(i18n.t('timeline.group.reported', { count: 3 }));
     expect(line).toHaveAttribute('aria-expanded', 'false');
     // A command of the turn failed and was got past: the line does not read failed, and no step is drawn until it is opened.
     expect(line).not.toHaveTextContent(i18n.t('timeline.group.failed'));

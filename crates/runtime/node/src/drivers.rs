@@ -954,6 +954,9 @@ enum Registration {
 pub struct Registrations {
     entries: BTreeMap<String, Registration>,
     schemas: BTreeMap<String, orch_types::Json>,
+    /// The drivers whose records live in the node's data and units directories, so that a purge removes their
+    /// units by directory and not through an inventory.
+    directory_records: std::collections::BTreeSet<String>,
 }
 
 impl std::fmt::Debug for Registrations {
@@ -967,6 +970,20 @@ impl Registrations {
     #[must_use]
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Declares that the driver registered under `name` keeps its records in the node's data and units directories:
+    /// a purge removes its units and then those directories, rather than reading an inventory the driver does not keep.
+    #[must_use]
+    pub fn keeping_records_in_directories(mut self, name: &str) -> Self {
+        self.directory_records.insert(name.to_owned());
+        self
+    }
+
+    /// Whether the driver registered under `name` declares that it keeps its records in the node's directories.
+    #[must_use]
+    pub fn keeps_records_in_directories(&self, name: &str) -> bool {
+        self.directory_records.contains(name)
     }
 
     /// A driver that is built, under its name.

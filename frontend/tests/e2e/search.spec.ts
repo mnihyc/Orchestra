@@ -44,7 +44,7 @@ test('turning off every conversation kind keeps the result set empty', async ({ 
   expect(url.searchParams.has('kinds')).toBe(true);
   expect(url.searchParams.get('kinds')).toBe('');
   await expect(results(page).getByText('Nothing found for “redirect”')).toBeVisible();
-  await expect(page.getByRole('button', {name:/Clear: Conversation kinds: 0 of 9/})).toBeVisible();
+  await expect(page.getByRole('button', {name:/Clear: Kinds of thread content: 0 of 9/})).toBeVisible();
 });
 
 test('one search box leads the page with a desktop filter column, phone sheet and a quiet beside action', async ({ page }) => {
@@ -250,7 +250,7 @@ test('the files category exposes a matching file and the file type narrows it', 
     {id:id(10, 20),name:'data.csv',media_type:'text/csv',size:10,is_text:true,added_by:null,added_at:MADE_AT},
     {id:id(10, 21),name:'report.pdf',media_type:'application/pdf',size:20,is_text:false,added_by:null,added_at:MADE_AT},
   ];
-  const port = process.env.ORCH_DOUBLE_PORT ?? '41871';
+  const port = process.env.ORCH_DOUBLE_PORT ?? '31871';
   const configured = await fetch(`http://127.0.0.1:${port}/__double/documents/files`, {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({doc:DOCS.plan,files})});
   expect(configured.ok).toBe(true);
   await signIn(page);
@@ -314,7 +314,7 @@ test('Show more reveals the received results and retains newest-first order', as
   await expect(cards(page).last()).toContainText('needle number 0');
   await expect(shown).toContainText('45 results');
   await expect(results(page).getByRole('button', { name: 'Show more', exact: true })).toHaveCount(0);
-  await expect(results(page).getByText('That is everything that was found.')).toBeVisible();
+  await expect(results(page).getByText('End of current results')).toBeVisible();
 });
 
 test('a conversation the person may not read is not searched', async ({ page }) => {
@@ -336,9 +336,9 @@ test('find in the conversation: a bar under the header, the hits lit, and Enter 
   await expect(page.getByRole('log', { name: 'Conversation' })).toBeVisible();
 
   await page.locator('[data-thread-header]').getByRole('button', { name: 'Find in the conversation', exact: true }).click();
-  const bar = page.getByRole('search', { name: 'Find in the conversation' });
+  const bar = page.getByRole('search', { name: 'Find in the thread' });
   await expect(bar).toBeVisible();
-  const field = bar.getByRole('textbox', { name: 'Find in the conversation' });
+  const field = bar.getByRole('textbox', { name: 'Find in the thread' });
   await expect(field).toBeFocused();
 
   await field.fill('redirect');
@@ -365,7 +365,7 @@ test('the finder lists find in the conversation among the commands of a thread',
   await page.keyboard.press('Control+k');
   await page.getByRole('combobox', { name: 'Search terms', exact: true }).pressSequentially('>find in', { delay: 20 });
   await page.getByRole('option', { name: /Find in the conversation/ }).click();
-  await expect(page.getByRole('search', { name: 'Find in the conversation' })).toBeVisible();
+  await expect(page.getByRole('search', { name: 'Find in the thread' })).toBeVisible();
 });
 
 for (const locale of ['en', 'zh-CN'] as const) for (const theme of ['light', 'dark'] as const) for (const width of [400, 1440]) {

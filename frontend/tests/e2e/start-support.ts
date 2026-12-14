@@ -1,7 +1,7 @@
 /** What the end-to-end tests of starting a thread share: steering the fake API's defaults, profiles and environments, reading what a page asked of the API, and the few places on the screen that every test looks at. */
 import { expect, type Page } from '@playwright/test';
 
-const DOUBLE = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '41871'}`;
+const DOUBLE = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '31871'}`;
 
 /** A request only the fake API has, which steers what the screens that start a thread meet. */
 async function steer(part: 'start' | 'resources', path: string, body: unknown = {}): Promise<void> {

@@ -1,7 +1,7 @@
 /** What the end-to-end tests share: putting the fake API into a scenario, signing in as one of its people, and asking the page whether it is accessible. */
 import type { Turn } from '../../src/generated/api-types';
 import AxeBuilder from '@axe-core/playwright';
-import { expect, type Locator, type Page, type Request, type Response, test } from '@playwright/test';
+import { expect, type Locator, type Page, type Request, type Response, type Route, test } from '@playwright/test';
 
 import { ACME } from '../doubles/fixtures.ts';
 import type { SceneName } from '../doubles/thread-scenes.ts';
@@ -11,7 +11,7 @@ import { expectUniqueGuideEntries } from '../accessibility/guide-entries.ts';
 import { expectOneScrollerPerArea } from '../accessibility/scrolling.ts';
 import { expectOneCurrentSection } from '../accessibility/navigation.ts';
 
-export const DOUBLE = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '41871'}`;
+export const DOUBLE = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '31871'}`;
 
 /** The people of the fake API's team, with what each proves who they are by. */
 export const PEOPLE = {
@@ -36,6 +36,16 @@ export { ACME };
  */
 export function mainArea(page: Page): Locator {
   return page.locator('[data-main-area]:not([data-help-reading])');
+}
+
+/**
+ * Opens one of a topic's tabs as a person does, from its row: every tab is in view, on a second row where the room is narrow.
+ * `name` is the tab's name without the count beside it.
+ */
+export async function openTopicTab(page: Page, name: string): Promise<void> {
+  const words = name.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
+  const strip = mainArea(page).locator('[data-navigation-strip="tabs"]').filter({ has: page.locator('[data-tab-value="overview"]') }).first();
+  await strip.getByRole('tab', { name: new RegExp(`^${words}(?:\\s*\\d+)?$`, 'u') }).click();
 }
 
 async function control(path: string, body: unknown = {}): Promise<unknown> {
@@ -145,8 +155,14 @@ async function recordedReply(response: Response): Promise<{ status: number; body
  * only when that opening omits them. A case that supplies its own registry or values gives them here as well as to the
  * separate readers; each supplier is called once for every opening that is read. */
 export async function supplyDefaults(page: Page, nodeId: string, supply: { registry?: () => unknown[]; settings?: () => unknown[] }): Promise<void> {
+  // A document load asks for the reads it remembers in one opening request (POST /auth/session/open?read=…), which this
+  // route never sees; every load of this page starts without that plan, so the chat opening is read where it is supplied.
+  await page.addInitScript(() => { try { localStorage.removeItem('orch.openings'); } catch { /* storage refused */ } });
   await page.route(`**/api/v1/nodes/${nodeId}/chat-opening?*`, async (route) => {
-    const response = await route.fetch(); const body: unknown = await response.json();
+    // A read still in flight when the case ends has nothing left to supply.
+    const response = await route.fetch().catch(() => null);
+    if (response === null) { await route.fallback().catch(() => undefined); return; }
+    const body: unknown = await response.json().catch(() => undefined); if (body === undefined) return;
     const defaults = typeof body === 'object' && body !== null && 'defaults' in body ? body.defaults : null;
     if (typeof defaults === 'object' && defaults !== null) {
       const opened = defaults as Record<string, unknown>;
@@ -216,6 +232,11 @@ export async function configureThread(thread: string, settings: { cannot_steer?:
   await control('/thread/set', { thread, ...settings });
 }
 
+/** The machine of an environment goes away or comes back; the threads on it are told in their own feed, as the system does. */
+export async function setMachinePresence(environment: string, online: boolean): Promise<void> {
+  await control('/machine/presence', { environment, online });
+}
+
 /** Who is looking at a thread, as the presence frame says. */
 export async function setPresence(thread: string, users: unknown[]): Promise<void> {
   await control('/thread/presence', { thread, users });
@@ -271,12 +292,83 @@ export function screenAddress(path: string | RegExp, own: Record<string, string>
  * or changes one of those reads on its way asks for the session alone, so that the page asks each read by itself where the
  * case's own route sees it.
  */
-export async function readsOneByOne(page: Page): Promise<void> {
-  await page.route((url) => url.pathname === '/api/v1/auth/session/open', async (route) => {
+export async function readsOneByOne(page: Page): Promise<() => Promise<void>> {
+  const opens = (url: URL) => url.pathname === '/api/v1/auth/session/open';
+  const strip = async (route: Route) => {
     const url = new URL(route.request().url());
     url.search = '';
     await route.continue({ url: url.href });
+  };
+  await page.route(opens, strip);
+  // Ends it: the documents opened afterwards carry their reads with their session again.
+  return () => page.unroute(opens, strip);
+}
+
+/** One read a case changes: the read's path below the API's base (query left out) and what the page is to see of its data. */
+export interface ReadChange { read: RegExp; change: (data: unknown) => unknown }
+
+/** A change of the reads whose path matches `read`, written for the type of data they carry. */
+export function readChange<T>(read: RegExp, change: (data: T) => T | undefined): ReadChange {
+  return { read, change: (data) => change(data as T) };
+}
+
+/**
+ * Changes what reads answer, wherever the page receives them. A page asks a read in one of two ways: by itself (a GET of
+ * its own), or as a line of the one request that opens its document (POST /auth/session/open streams one line of JSON for
+ * the session and one for each read, named by its position in the request's reads, among them the reads this device kept
+ * for the address). Each change applies to both: the line of a read whose path matches goes through `change`, which
+ * returns the data as the page is to see it (or changes it in place and returns nothing); the other lines go through as
+ * they are. Give every change of a case in one call: two calls would each fetch the opening past the other's.
+ */
+export async function changeReads(page: Page, changes: ReadChange[]): Promise<void> {
+  const base = '/api/v1';
+  const path = (read: string) => read.split('?')[0] ?? read;
+  const apply = (read: string, data: unknown) => {
+    let result = data;
+    for (const one of changes) if (one.read.test(path(read))) result = one.change(result) ?? result;
+    return result;
+  };
+  await page.route((url) => url.pathname.startsWith(`${base}/`) && changes.some((one) => one.read.test(url.pathname.slice(base.length))), async (route) => {
+    if (route.request().method() !== 'GET') { await route.fallback(); return; }
+    const response = await route.fetch();
+    if (response.status() !== 200) { await route.fulfill({ response }); return; }
+    await route.fulfill({ response, json: apply(new URL(route.request().url()).pathname.slice(base.length), await response.json() as unknown) });
   });
+  await page.route((url) => url.pathname === `${base}/auth/session/open`, async (route) => {
+    const reads = new URL(route.request().url()).searchParams.getAll('read');
+    const response = await route.fetch();
+    const lines = (await response.text()).split('\n').filter((line) => line.trim() !== '').map((line) => {
+      const one = JSON.parse(line) as { read?: number; status?: string; data?: unknown };
+      const read = one.read === undefined ? undefined : reads[one.read];
+      if (read !== undefined && one.status === 'ready') one.data = apply(read, one.data);
+      return JSON.stringify(one);
+    });
+    await route.fulfill({ response, body: `${lines.join('\n')}\n` });
+  });
+}
+
+/** The reads one opening request of a page asks, as its address lists them (`read=<path>`, in order). */
+export function readsOfOpening(request: Request): string[] {
+  return new URL(request.url()).searchParams.getAll('read');
+}
+
+/**
+ * Has the fake API keep requests until the case lets them go. A pattern is matched against `<METHOD> <path and query>`,
+ * as the server sees it below its base: `^POST /auth/session/open` holds a page's opening request before it answers at
+ * all; `^GET /me/bootstrap` holds that one read inside the opening while the session's line (and the other reads) go out.
+ */
+export async function holdRequests(...patterns: string[]): Promise<void> {
+  await control('/holds', { holds: patterns });
+}
+
+/** How many requests wait at each hold now, by the pattern of the hold. */
+export async function heldRequests(): Promise<Record<string, number>> {
+  return (await control('/held')) as Record<string, number>;
+}
+
+/** Lets go the requests of one hold, or of every hold. */
+export async function releaseRequests(pattern?: string): Promise<void> {
+  await control('/release', pattern === undefined ? {} : { hold: pattern });
 }
 
 /** Signs in with a name and a password, and waits for the workbench. */
@@ -378,4 +470,10 @@ export async function expectAccessibleSettled(page: Page, within?: string): Prom
     await expectAccessible(page, theme, within);
   }
   await page.emulateMedia({ colorScheme: 'light' });
+}
+
+/** A page opens with its first reads in one request (`POST /auth/session/open?read=…`, fed6bdafc0), which the routes of a case never see:
+ * with that request refused the page asks each read itself, and the case's route is the one that answers it. */
+export async function readsApartFromOpening(page: Page): Promise<void> {
+  await page.route('**/api/v1/auth/session/open*', (route) => route.abort('failed'));
 }

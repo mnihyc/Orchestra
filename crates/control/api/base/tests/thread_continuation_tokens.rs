@@ -257,6 +257,7 @@ async fn ordinary_input_and_prompt_edit_require_provider_scope_without_narrowing
     .await?;
     let before = counts(&scene, thread).await?;
     let ordinary = ThreadInputCreateBody {
+        draft_sent: false,
         plan: false,
         content: vec![ContentPart::Text {
             text: "Ordinary scoped input".into(),

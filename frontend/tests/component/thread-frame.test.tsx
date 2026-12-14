@@ -46,7 +46,7 @@ vi.mock('@/features/source/Review', () => ({ ReviewTray: () => null }));
 vi.mock('@/features/gateways/ThreadGatewayStatus', () => ({ ThreadGatewayStatus: () => null }));
 vi.mock('@/features/timeline/FindInConversation', () => ({ FindInConversation: () => null }));
 // The line is told where it stands and what it is to carry; what it draws is the case of its own file.
-vi.mock('@/features/timeline/StatusLine', () => ({ StatusLine: ({ withStop }: { withStop?: boolean }) => <p data-status-line data-with-stop={String(withStop ?? false)} /> }));
+vi.mock('@/features/timeline/StatusLine', () => ({ StatusLine: ({ withStop }: { withStop?: boolean }) => <p data-status-line data-with-stop={String(withStop ?? false)} />, AgentStatusLine: () => <p data-status-line data-agent-status data-with-stop="true" /> }));
 vi.mock('@/features/timeline/Timeline', () => ({ Timeline: () => <p>The conversation</p> }));
 vi.mock('@/features/ports/LocalAddresses', () => ({ LocalAddresses: ({ environmentId, canView, children }: { environmentId: string | null; canView: boolean; children: ReactNode }) =>
   <LocalAddressRewrite.Provider value={environmentId !== null && canView ? () => `/resources/environments/${environmentId}?tab=ports&port=43210` : null}>{children}</LocalAddressRewrite.Provider> }));
@@ -209,7 +209,7 @@ it('shows the main conversation, with its composer, where no sub-agent is named'
   expect(document.querySelector('[data-agent-readonly]')).toBeNull();
 });
 
-it('gives the status line the Stop of a running turn only where the composer, which has it, is not drawn', () => {
+it('gives the status line the Stop of a running turn only where the composer, which has it, is not drawn (a sub-agent’s own line always has it)', () => {
   const main = draw(1440);
   expect(screen.getByRole('textbox', { name: 'Thread draft' })).toBeVisible();
   expect(document.querySelector('[data-status-line]')).toHaveAttribute('data-with-stop', 'false');

@@ -679,14 +679,19 @@ async fn an_explicitly_accepted_thread_rule_keeps_its_native_lifetime_after_the_
         decide(&s, &key.secret, id, &json!({"option_id":"allow_thread"})).await,
         StatusCode::OK,
     );
-    let active: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM thread_approval_rules WHERE thread_id=$1 AND revoked_at IS NULL",
-    )
-    .bind(thread)
-    .fetch_one(s.rig.db.pool())
-    .await
-    .unwrap();
-    assert_eq!(active, 1);
+    // The decision is answered before its thread effects are settled, in a task of its own: the rule is kept
+    // when that task commits.
+    rig::eventually("the accepted thread rule is kept", || async {
+        sqlx::query_scalar::<_, i64>(
+            "SELECT count(*) FROM thread_approval_rules WHERE thread_id=$1 AND revoked_at IS NULL",
+        )
+        .bind(thread)
+        .fetch_one(s.rig.db.pool())
+        .await
+        .unwrap()
+            == 1
+    })
+    .await;
     let revoked = s
         .rig
         .world
