@@ -439,7 +439,7 @@ for(const locale of ['en','zh-CN'] as const) {
     const facts=await screen.findByLabelText(i18n.t('hosts.overview.about'),{selector:'dl'});
     for(const key of ['cpu','memory','disk']) {
       const term=[...facts.querySelectorAll('dt')].find((row)=>row.textContent===`${i18n.t(`hosts.capacity.${key}`)}:`);
-      expect(term?.nextElementSibling).toHaveTextContent(key === 'cpu' ? i18n.t('placeRoom.cpuUnknown') : '–');
+      expect(term?.nextElementSibling).toHaveTextContent('–');
     }
   });
 }

@@ -159,6 +159,15 @@ export function SectionNav({ label, current, items, className, presentation = 'r
   useCurrentInView(nav, responsive, current, room);
   return <><nav ref={nav} aria-label={label} data-section-nav data-scroll-allow={responsive ? 'navigation' : undefined} data-current-section={current} data-section-strip={strip || undefined}
     style={room === undefined ? undefined : { '--section-room': `${room}px` } as CSSProperties}
+    onFocus={(event) => {
+      // A name that takes the keyboard is brought wholly into view in a strip, with room for its focus ring.
+      const row = nav.current?.querySelector<HTMLElement>('ul');
+      const item = event.target instanceof Element ? event.target.closest<HTMLElement>('[data-section-id]') : null;
+      if (row === null || row === undefined || item === null || typeof row.scrollBy !== 'function' || !getComputedStyle(row).flexDirection.startsWith('row') || row.scrollWidth <= row.clientWidth) return;
+      const frame = row.getBoundingClientRect(), box = item.getBoundingClientRect(), ring = 4;
+      if (box.left < frame.left + ring) row.scrollBy({ left: box.left - frame.left - ring });
+      else if (box.right > frame.right - ring) row.scrollBy({ left: box.right - frame.right + ring });
+    }}
     onClickCapture={(event) => {
       if (!unsaved || passing.current || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
       const link = event.target instanceof Element ? event.target.closest<HTMLElement>('a[data-section-id]') : null;

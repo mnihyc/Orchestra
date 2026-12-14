@@ -5,7 +5,7 @@ import { asAdmin } from '../e2e/admin-mode-support.ts';
 import { RUNS_ON } from '../doubles/fixtures.ts';
 import { ACME, expectAccessibleInBothThemes, PEOPLE, scenario, signIn } from '../e2e/support.ts';
 
-const DOUBLE = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '41871'}`;
+const DOUBLE = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '31871'}`;
 
 async function steer(path: string, body: unknown = {}): Promise<void> {
   const response = await fetch(`${DOUBLE}/__double/access${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
@@ -61,9 +61,9 @@ test('a place’s People and Defaults, with a lock set and a role given', async 
   const give = page.getByRole('dialog', { name: 'Give a role in Web' });
   await expect(give).toBeVisible();
   await expectAccessibleInBothThemes(page, '[role="dialog"]');
-  // Its first field opens its list as it takes the keyboard: Escape puts the list away, then Cancel the dialog.
+  // Its first field takes the keyboard without opening its list (a list opens when the person presses or types), so Escape puts the dialog away.
   await page.keyboard.press('Escape');
-  await give.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(give).toHaveCount(0);
 
   await dialog(page).getByRole('tab', { name: 'Defaults' }).click();
   await dialog(page).getByRole('radio', { name: 'Threads' }).click();
