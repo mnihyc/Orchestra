@@ -28,7 +28,7 @@ import { linkTo } from '@/lib/links';
 import { Link } from '@tanstack/react-router';
 import type { TFunction } from 'i18next';
 import { ChevronsDown, Copy, Ellipsis, ExternalLink, Focus, Lock, LoaderCircle, MessageSquare, MessagesSquare, RotateCw } from 'lucide-react';
-import { cloneElement, createContext, type DragEvent, type KeyboardEvent, memo, type ReactElement, type ReactNode, type RefObject, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { cloneElement, createContext, type DragEvent, type KeyboardEvent, memo, type ReactElement, type ReactNode, type RefObject, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import type { DocumentRef } from '@/api/documents';
@@ -41,9 +41,11 @@ import { loadMoreTree } from '@/realtime/live';
 import { loadMoreDocs, loadMoreShortcuts, retryDocs, retryShortcuts } from '@/features/navigation/treeDocs';
 import { ChatButtonEntries, ChatContextEntries, DRAGGED_SHORTCUT, ShortcutContextMenu, ShortcutLink, ShortcutMenuButton, type ShortcutTarget, useMoveShortcut } from '@/features/navigation/shortcuts';
 import type { Shortcut } from '@/api/shortcuts';
-import { buildRows, type ChatMark, type NavItem, nameOf, newLayoutMemory, type TreeView, visibleNodeSiblings } from '@/features/navigation/treeRows';
+import { NO_ATTENTION } from '@/features/navigation/attention';
+import { buildRows, type ChatMark, insideFromFold, type Inside, type NavItem, nameOf, NO_CHATS, newLayoutMemory, standingOf, chatStanding, type TreeView, visibleNodeSiblings } from '@/features/navigation/treeRows';
+import { visibleTreeFold } from '@/lib/treeFold';
 import type { AdminAccess, TreeNode } from '@/generated/api-types';
-import type { OrgTree } from '@/realtime/stores/tree';
+import { type OrgTree, useTreeNode, useTreeStore } from '@/realtime/stores/tree';
 import { Badge } from '@/ui/Badge';
 import { AsAdminMark, adminAccessOf } from '@/ui/AsAdminMark';
 import { copyText } from '@/ui/clipboard';
@@ -54,6 +56,7 @@ import { Menu, type MenuEntry } from '@/ui/Menu';
 import { NodeIcon, type NodeIconKind } from '@/ui/NodeIcon';
 import { StateIcon } from '@/ui/StateChip';
 import { ThreadStateIcon } from '@/ui/ThreadState';
+import { WorkingThreadStateIcon } from '@/features/thread/WorkingThreadStateIcon';
 import { RowEnd, RowPlace, type RowPlaceValue } from '@/ui/RowDetails';
 import { StatusDot } from '@/ui/StatusDot';
 import { toast } from '@/ui/Toast';
@@ -170,6 +173,50 @@ interface TreeDrop {
 /** One object for the whole life of a tree, so that no row is drawn again for it; what it holds is the tree's latest. */
 const TreeDropRef = createContext<RefObject<TreeDrop | null> | null>(null);
 
+/**
+ * What a row reads of how the tree stands when it is drawn: what the reader chose and has read, and the rows' places. It is the
+ * latest of them and one object for the whole life of a tree, so that no row is drawn again for it.
+ */
+interface RowEnv {
+  view: TreeView;
+  nodes: ReadonlyMap<string, TreeNode>;
+}
+const RowEnvRef = createContext<RefObject<RowEnv | null> | null>(null);
+
+/** What the group chats homed at a thread carry: they are the whole of what a thread holds, unless the thread says so itself. */
+function groupsHeldAt(node: TreeNode, view: TreeView): Inside {
+  const fold = visibleTreeFold(node.folded, view.showArchived === true);
+  if (fold !== null) return insideFromFold(fold);
+  const held: Inside = { waiting: 0, unread: false, mentions: 0, urgency: Infinity };
+  for (const group of view.groups ?? []) {
+    if (group.home?.id !== node.id) continue;
+    const standing = chatStanding({ id: group.id, seq: group.last_message_seq, my: group.my }, view.chats ?? NO_CHATS);
+    if (standing.unread) held.unread = true;
+    held.mentions += standing.mentions;
+  }
+  return held;
+}
+
+/**
+ * The item of a row as its own node stands now, where the node is another than the one the layout was made from: what the row says of
+ * the work in it is said from the row, and the layout, which does not depend on it, is not made again for each change.
+ */
+function livened(held: Extract<NavItem, { type: 'node' }>, live: TreeNode, env: RowEnv, open: boolean, expandable: boolean): Extract<NavItem, { type: 'node' }> {
+  const { view } = env;
+  const isThread = live.kind === 'thread';
+  let inside: Inside | null = null;
+  if (!isThread) {
+    // A place that says nothing of what is below it was laid out by walking the rows below it: the layout says it.
+    const fold = visibleTreeFold(live.folded, view.showArchived === true);
+    if (fold === null) return held;
+    inside = insideFromFold(fold);
+  }
+  const standing = standingOf(live, env.nodes, inside, isThread ? groupsHeldAt(live, view) : null, {
+    open, expandable, threads: view.threads !== false, chatRows: view.chatRows === true, attention: view.attention ?? NO_ATTENTION, chats: view.chats ?? NO_CHATS,
+  });
+  return { ...held, node: live, ...standing };
+}
+
 /** Flat rows use the same move-plan checks, without treating their time order as a sibling order. */
 export function NavigationDropProvider({ nodes, children }: { nodes: ReadonlyMap<string, TreeNode>; children: ReactNode }) {
   const drop = useRef<TreeDrop | null>(null);
@@ -265,7 +312,12 @@ const RowActions = memo(function RowActions({ place, parentName, besideChat, end
     : <RowEnd time={end} title={endTitle}>{buttons}</RowEnd>;
 });
 
-export function NodeRow({ item, where, end, endTitle, extraEntries }: { item: Extract<NavItem, { type: 'node' }>; where?: RowPlaceValue | null; end?: ReactNode; endTitle?: string; extraEntries?: MenuEntry[] | undefined }) {
+export function NodeRow({ item: laid, open, expandable, where, end, endTitle, extraEntries }: { item: Extract<NavItem, { type: 'node' }>; open?: boolean; expandable?: boolean; where?: RowPlaceValue | null; end?: ReactNode; endTitle?: string; extraEntries?: MenuEntry[] | undefined }) {
+  // The row reads its own node: a change of the work in it is drawn here, and nowhere else.
+  const env = useContext(RowEnvRef);
+  const live = useTreeNode(laid.node.id);
+  const how = env?.current ?? null;
+  const item = live !== null && live !== laid.node && how !== null && open !== undefined && expandable !== undefined ? livened(laid, live, how, open, expandable) : laid;
   const { node, parentName, urgent, folder, waiting, unread, mentions, chat, chatMentions } = item;
   const { t, i18n } = useTranslation();
   const pending = useIsPending(node.id);
@@ -296,7 +348,7 @@ export function NodeRow({ item, where, end, endTitle, extraEntries }: { item: Ex
         onDrop={drop.onDrop}
       >
         <span className="flex size-4 shrink-0 items-center justify-center text-text-subtle">
-          {isThread ? <ThreadStateIcon display={node.thread?.display} /> : <NodeIcon kind={kind} color={node.color} own={node.custom_color} done={done} />}
+          {isThread ? <WorkingThreadStateIcon threadId={node.id} display={node.thread?.display} /> : <NodeIcon kind={kind} color={node.color} own={node.custom_color} done={done} />}
         </span>
         <span className={cx('truncate', unread && 'font-semibold text-text', done && !unread && QUIET_NAME)}>{node.name}</span>
         {where !== undefined && <RowPlace value={where} />}
@@ -641,7 +693,17 @@ export function NodeTree({ tree, rootId, orgId, view, expanded, onExpandedChange
   // What the last laying out was made from is kept: a row whose item did not change is not drawn again, and nodes that
   // did not move are not sorted again.
   const [memory] = useState(newLayoutMemory);
-  const rows = useMemo(() => buildRows(tree, rootId, expanded, locale, view, memory), [tree, rootId, expanded, locale, view, memory]);
+  // The layout is made again when the structure of the tree changes, and from the rows as they stand then: a thread that changes its
+  // state does not make it again, its row says it.
+  const rows = useMemo(() => {
+    const now = orgId === undefined ? undefined : useTreeStore.getState().byOrg.get(orgId);
+    return buildRows(now?.shape !== undefined && now.shape === tree.shape ? now : tree, rootId, expanded, locale, view, memory);
+  }, [tree, orgId, rootId, expanded, locale, view, memory]);
+  // What a row reads of how the tree stands is the latest after each drawing, as what a drop reads is.
+  const env = useRef<RowEnv | null>(null);
+  useLayoutEffect(() => {
+    env.current = { view, nodes: tree.nodes };
+  }, [view, tree.nodes]);
   // What a drop reads of the tree, the latest after each drawing, without drawing a row again for it.
   const drop = useRef<TreeDrop | null>(null);
   const { mutate: move } = useMovePlace({ refusalNotice: true });
@@ -666,7 +728,7 @@ export function NodeTree({ tree, rootId, orgId, view, expanded, onExpandedChange
       const item = row.item;
       switch (item.type) {
         case 'node':
-          return <NodeRow item={item} />;
+          return <NodeRow item={item} open={row.expanded} expandable={row.expandable} />;
         case 'doc':
           return <DocRow doc={item.doc} me={me} />;
         case 'children':
@@ -798,7 +860,9 @@ export function NodeTree({ tree, rootId, orgId, view, expanded, onExpandedChange
         )}
       </div>
       <TreeDropRef.Provider value={drop}>
-        <Tree label={t('navigation.tree')} rows={rows} currentId={current} onExpandedChange={onExpandedChange} nameOf={nameOf} renderRow={renderRow} wrapRow={wrapRow} />
+        <RowEnvRef.Provider value={env}>
+          <Tree label={t('navigation.tree')} rows={rows} currentId={current} onExpandedChange={onExpandedChange} nameOf={nameOf} renderRow={renderRow} wrapRow={wrapRow} />
+        </RowEnvRef.Provider>
       </TreeDropRef.Provider>
     </div>
   );

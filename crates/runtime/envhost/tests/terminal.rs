@@ -351,6 +351,52 @@ async fn a_shell_that_exits_with_nobody_attached_is_reported_with_what_it_printe
     assert_eq!(closed.bytes_out, exited.bytes_out);
 }
 
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_shell_that_ended_gives_up_its_pseudo_terminal_and_still_answers_a_late_attach_and_the_close()
+ {
+    let dir = tempfile::tempdir().unwrap();
+    let (reports, mut inbox) = Reports::channel(64);
+    let terminals = terminals(TerminalLinks {
+        reports: Some(reports),
+        ..TerminalLinks::default()
+    });
+    let ids: Vec<Id> = (0..5).map(|_| orch_types::new_id()).collect();
+    for id in &ids {
+        terminals.open(spec(*id, dir.path(), false)).unwrap();
+    }
+    let one = terminals.open(spec(orch_types::new_id(), dir.path(), false));
+    assert!(one.is_ok());
+    assert_eq!(terminals.screens_held(), 6);
+    for id in &ids {
+        let screen = terminals.attach(*id, true).unwrap();
+        type_line(&screen, "echo bye-bye; exit 4");
+        drop(screen);
+    }
+    for _ in &ids {
+        let reported = tokio::time::timeout(Duration::from_secs(10), inbox.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(matches!(reported.report, Report::PtyExited(_)));
+    }
+    // The five that ended hold no pseudo-terminal; the one that runs still does.
+    assert_eq!(terminals.screens_held(), 1);
+    // A late attachment is shown how a shell ended and what it printed last, and the close answers.
+    for id in &ids {
+        let mut late = terminals.attach(*id, true).unwrap();
+        assert!(String::from_utf8_lossy(late.replay()).contains("bye-bye"));
+        assert!(matches!(
+            late.next().await,
+            Some(Event::Exit { code: Some(4) })
+        ));
+        let closed = terminals.close(*id).await.unwrap();
+        assert_eq!(closed.exit_code, Some(4));
+        assert!(closed.bytes_out > 0);
+    }
+    terminals.close_all().await;
+}
+
 #[cfg(target_os = "linux")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn closing_a_shell_ends_it_and_everything_it_started_and_keeps_its_output_only_if_asked() {

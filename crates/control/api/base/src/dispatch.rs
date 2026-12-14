@@ -875,6 +875,14 @@ impl Dispatcher {
     /// restart of the system as far as the row does: a command that ended
     /// before the call is answered at once.
     pub async fn wait(&self, id: Id) -> Result<CommandOutcome, DispatchError> {
+        let waiting = std::time::Instant::now();
+        let outcome = self.wait_unmeasured(id).await;
+        // One round trip to a machine, as the request that made it counts it (`Server-Timing`).
+        orch_telemetry::cost::note_machine_wait(waiting.elapsed());
+        outcome
+    }
+
+    async fn wait_unmeasured(&self, id: Id) -> Result<CommandOutcome, DispatchError> {
         let inner = &self.link.inner;
         // Told by the mirror that writes this command's end, and not by every other command's (C-turns:
         // a hundred waiting callers each read their row again whenever any command ended).

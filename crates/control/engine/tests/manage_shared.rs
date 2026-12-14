@@ -1219,7 +1219,8 @@ async fn copy_and_move_require_a_destination_and_other_commands_refuse_one() {
     .await;
     let (code, message) = refused(&too_many);
     assert_eq!(code, "invalid");
-    assert!(message.contains("at most 20"), "{message}");
+    // No count caps a selection now; naming one item twenty-one times is refused as the overlap it is.
+    assert!(message.contains("must not overlap"), "{message}");
 }
 
 #[tokio::test]

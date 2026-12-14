@@ -217,7 +217,7 @@ pub async fn trial(
         Ok((access, changed, sources))
     }
     .await;
-    sqlx::query("ROLLBACK TO SAVEPOINT thread_move_trial")
+    orch_db::pool::rollback_query("ROLLBACK TO SAVEPOINT thread_move_trial")
         .execute(&mut *conn)
         .await
         .map_err(DbError::from)?;

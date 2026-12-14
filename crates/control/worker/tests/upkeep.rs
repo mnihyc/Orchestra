@@ -177,8 +177,8 @@ async fn what_has_run_out_is_removed_and_what_has_not_is_left() {
         ("going", now + Duration::minutes(5)),
     ] {
         sqlx::query(
-            "INSERT INTO oidc_states (state, identity_provider_id, nonce, pkce_verifier, browser_hash, expires_at)
-             VALUES ($1, $2, 'n', 'v', decode('00', 'hex'), $3)",
+            "INSERT INTO oidc_states (state, callback_url, identity_provider_id, nonce, pkce_verifier, browser_hash, expires_at)
+             VALUES ($1, 'https://orch.example/auth/oidc/callback', $2, 'n', 'v', decode('00', 'hex'), $3)",
         )
         .bind(state)
         .bind(provider)

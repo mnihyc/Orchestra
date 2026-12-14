@@ -6,7 +6,7 @@ import { ACME, changeTree, expectAccessible, scenario, signIn } from './support.
 interface DefaultWrite { value: unknown; expected_revision?: number }
 type DefaultWindow = typeof window & { __providerDefaultWrites: DefaultWrite[] };
 
-const DOUBLE = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '41871'}`;
+const DOUBLE = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '31871'}`;
 /** A fixture operation has no external work; a missing local answer must end inside the normal test budget. */
 const CONTROL_TIMEOUT_MS = 10_000;
 async function appearance(locale: 'en' | 'zh-CN') {
@@ -44,6 +44,8 @@ for (const locale of ['en', 'zh-CN'] as const) {
     });
     page.on('requestfinished', (request) => pending.delete(request));
     page.on('requestfailed', (request) => pending.delete(request));
+    // The page opens at the first width it is inspected at: the views a wider screen shows beside it are part of that opening, not of a later resize.
+    await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto(`/project/${ACME.web}?view=list`);
     const main = page.locator('[data-main-area]');
     const header = main.locator('header').filter({ has: page.getByRole('heading', { name: 'Web', exact: true, level: 1 }) });
@@ -53,6 +55,8 @@ for (const locale of ['en', 'zh-CN'] as const) {
     await expect(main.locator('textarea')).toHaveCount(0);
     await expect(main.locator('[data-provider-default]')).toHaveCount(0);
     await expect(main.locator('[data-project-topics] table tbody tr').first()).toBeVisible();
+    // The views a wide screen shows beside the page (its chat and its documents) read when they are drawn, a little after the list: those reads are part of the opening.
+    await expect.poll(() => ['/chat-opening', '/document-pages'].every((tail) => openingReads.some((path) => path.endsWith(tail))), { timeout: CONTROL_TIMEOUT_MS }).toBe(true);
     let quiet = 0;
     await expect.poll(() => { quiet = pending.size === 0 ? quiet + 1 : 0; return quiet; }, { timeout: CONTROL_TIMEOUT_MS }).toBeGreaterThanOrEqual(2);
     expect(openingReads.filter((path) => /\/providers(?:\/|$)|\/start-options$/.test(path))).toEqual([]);

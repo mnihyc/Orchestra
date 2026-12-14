@@ -21,6 +21,16 @@ import { type OrgTree, pathTo } from '@/realtime/stores/tree';
 const openKey = (userId: string, orgId: string) => `orch.${userId}.tree.${orgId}`;
 const beginningKey = (userId: string, orgId: string) => `orch.${userId}.tree.${orgId}.begins`;
 
+/** What a first visit opens of a small tree (`firstExpanded`): asked with the tree's first read, so that it comes at once. */
+export const FIRST_VISIT_KINDS: readonly string[] = ['org', 'project'];
+
+/** What the tree's first read of an org brings beside its root: the places this device keeps open there, or on a first
+ * visit the kinds a small tree opens. */
+export function openAheadOf(userId: string | null, orgId: string): { places: readonly string[]; kinds: readonly string[] } {
+  const kept = readOpen(userId, orgId);
+  return kept === null ? { places: [], kinds: FIRST_VISIT_KINDS } : { places: [...kept].filter((id) => id !== orgId), kinds: [] };
+}
+
 /** The rows a person left open in the tree of an org, on this device; `null` where it keeps none. */
 export function readOpen(userId: string | null, orgId: string): Set<string> | null {
   if (userId === null) return null;

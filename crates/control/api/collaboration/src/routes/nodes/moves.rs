@@ -515,7 +515,7 @@ async fn changed_settings(
         .map_err(orch_db::DbError::from)?;
     hierarchy::move_under(conn, plan.moved.id, plan.to.id, ctx.now).await?;
     let after = resolve_all(conn, Place::Node(plan.moved.id)).await;
-    sqlx::query("ROLLBACK TO SAVEPOINT move_settings_preview")
+    orch_db::pool::rollback_query("ROLLBACK TO SAVEPOINT move_settings_preview")
         .execute(&mut *conn)
         .await
         .map_err(orch_db::DbError::from)?;

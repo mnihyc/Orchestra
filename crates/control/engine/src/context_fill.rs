@@ -569,6 +569,7 @@ async fn seen_safely(
             Ok(Some(seen))
         }
         Err(error) => {
+            orch_db::pool::discard_attempt();
             savepoint.rollback().await.map_err(orch_db::DbError::from)?;
             tracing::warn!(%error, %segment, "what Orch sent to a session could not be read");
             Ok(None)
@@ -810,6 +811,7 @@ impl Engine {
                 }))
             }
             Err(error) => {
+                orch_db::pool::discard_attempt();
                 savepoint.rollback().await.map_err(orch_db::DbError::from)?;
                 tracing::warn!(%error, %turn, "what filled the context could not be estimated");
                 Ok(None)
