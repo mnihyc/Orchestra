@@ -652,6 +652,11 @@ pub struct ThreadComposer {
     /// Absent while it can be, and while the environment has not reported its tools.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sandbox_shortfall: Option<crate::environment::SandboxReadiness>,
+    /// Where nobody set a tool access and the built-in default cannot be enforced where this thread runs, the
+    /// comparison it was fitted by (`fitted` is the level in use, and `sandbox_mode` says the same): what the
+    /// tooltip of the control says. Absent otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sandbox_fitted: Option<crate::environment::SandboxReadiness>,
 }
 
 /// Why a declared native approval choice is currently withheld.
@@ -661,7 +666,6 @@ pub enum ApprovalChoiceReason {
     ReviewerUnavailable,
     ReviewerAccessRequired,
     NotAllowedHere,
-    RequiredIsolationUnavailable,
     NotSupportedByBuild,
     AutoNotProven,
     AutoCheckNeedsHost,
@@ -675,7 +679,6 @@ pub enum ApprovalChoiceRequirement {
     NativeReviewer,
     ReviewerUse,
     PolicyAllowance,
-    IsolatedEnvironment,
     AgentBuild,
     AutoCheck,
 }

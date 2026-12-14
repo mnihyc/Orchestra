@@ -23,11 +23,17 @@ const EXTENSIONS = ['.ts', '.tsx', '/index.ts', '/index.tsx', '.json', ''];
 
 type Split = (opts: { code: string; codeSplitGroupings: unknown; targetFramework: string; filename: string; id: string }) => { code: string } | null;
 
-async function routeSplitter(root: string): Promise<(code: string, file: string) => string> {
+/** What the build keeps of a route file in the file itself: the router plugin's own split, without the screen it loads later. */
+export async function routeSplitter(root: string): Promise<(code: string, file: string) => string> {
   const core = join(root, 'node_modules/@tanstack/router-plugin/dist/esm/core');
   const compilers = await import(/* @vite-ignore */ pathToFileURL(join(core, 'code-splitter/compilers.js')).href) as { compileCodeSplitReferenceRoute: Split };
   const constants = await import(/* @vite-ignore */ pathToFileURL(join(core, 'constants.js')).href) as { defaultCodeSplitGroupings: unknown };
   return (code, file) => compilers.compileCodeSplitReferenceRoute({ code, codeSplitGroupings: constants.defaultCodeSplitGroupings, targetFramework: 'react', filename: file, id: file })?.code ?? code;
+}
+
+/** A route file of `src` (a file under `routes/` that makes a route, its name not starting with `-`): the build splits its screen off. */
+export function isRouteFile(src: string, file: string, code: string): boolean {
+  return file.includes(`${join(src, 'routes')}/`) && code.includes('createFileRoute(') && !basename(file).startsWith('-');
 }
 
 export function resolveImport(src: string, from: string, specifier: string): { file: string } | { pkg: string } | null {
@@ -73,8 +79,7 @@ export async function entryGraph(entry: string, root = process.cwd(), splitRoute
   for (let file = queue.shift(); file !== undefined; file = queue.shift()) {
     bytes += statSync(file).size;
     let code = readFileSync(file, 'utf8');
-    const isRoute = file.includes(`${join(src, 'routes')}/`) && code.includes('createFileRoute(') && !basename(file).startsWith('-');
-    if (isRoute) code = split(code, file);
+    if (isRouteFile(src, file, code)) code = split(code, file);
     for (const specifier of staticSpecifiers(file, code)) {
       const target = resolveImport(src, file, specifier);
       if (target === null) continue;

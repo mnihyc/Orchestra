@@ -748,6 +748,7 @@ pub(crate) fn event(
     if matches!(
         original,
         Event::InstructionSources(_)
+            | Event::ProgramCommands(_)
             | Event::ItemStarted(_)
             | Event::ItemUpdated(_)
             | Event::ItemCompleted(_)
