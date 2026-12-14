@@ -56,7 +56,7 @@ export function Switch({ name, label, checked, onCheckedChange, disabled = false
       >
         {/* The thumb remains white in both themes. */}
         <Primitive.Thumb data-choice-thumb className="block size-4 translate-x-0.5 rounded-full shadow-sm transition-transform data-[state=checked]:translate-x-3" />
-      </Primitive.Root></AdminActTooltip>{deviceChoiceOf(onCheckedChange) !== undefined && <DeviceToggleFacts writer={onCheckedChange} checked={checked} />}</span>
+      </Primitive.Root></AdminActTooltip>{deviceChoiceOf(onCheckedChange) !== undefined && <DeviceToggleFacts writer={onCheckedChange} checked={checked} {...(typeof (name ?? label) === 'string' ? { subject: (name ?? label) as string } : {})} />}</span>
       </>}
     </Choice>
     </div>

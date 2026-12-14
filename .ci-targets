@@ -1,0 +1,8 @@
+web typecheck
+web lint
+web-e2e tests/e2e/left-bar.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/left-bar-join.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/navigation-recent.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/navigation-review.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/tree-order.spec.ts --retries=0 --reporter=line
+web-e2e tests/performance/tree-scale.spec.ts --retries=0 --reporter=line

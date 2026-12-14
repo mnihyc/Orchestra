@@ -97,9 +97,10 @@ function FailureLine({ error, title, titleAs, message, onRetry, onReadback, retr
     ? action ?? (onRetry !== undefined && text.retryable ? <Button size="sm" icon={<RefreshCw aria-hidden />} pending={retrying} onClick={onRetry}>{t('common.tryAgain')}</Button> : undefined)
     : <Button size="sm" onClick={() => setReviewing(true)}>{review.label}</Button>;
   const primary = database === null ? message ?? text.message : text.message;
-  const explanation = text.diagnostic === undefined ? primary : <div className="flex min-w-0 flex-col gap-1"><div>{primary}</div><p className="wrap-anywhere whitespace-pre-line">{text.diagnostic}</p></div>;
+  // A screen that gives the refusal's own sentence as its message does not hear it twice.
+  const explanation = text.diagnostic === undefined || text.diagnostic === primary ? primary : <div className="flex min-w-0 flex-col gap-1"><div>{primary}</div><p className="wrap-anywhere whitespace-pre-line">{text.diagnostic}</p></div>;
   return <>
-    <StateLine role="alert" tone="danger" icon={<Icon aria-hidden />} title={title} titleAs={titleAs} message={review !== undefined ? explanation : <div className="flex min-w-0 flex-wrap items-center gap-1"><div className="min-w-0">{explanation}</div><FactDisclosure key={database?.occurrence_id} groups={groups} fragment={read.fragment} /></div>} action={next} compact={compact} className={className} />
+    <StateLine role="alert" tone="danger" icon={<Icon aria-hidden />} title={title} titleAs={titleAs} message={review !== undefined ? explanation : <div className="flex min-w-0 flex-wrap items-center gap-1"><div className="min-w-0">{explanation}</div><FactDisclosure key={database?.occurrence_id} label={t('ui.error.details')} groups={groups} fragment={read.fragment} /></div>} action={next} compact={compact} className={className} />
     {review !== undefined && reviewing && <Dialog open onOpenChange={setReviewing} title={review.label}>
       <div className="flex flex-col gap-3">{review.content}{groups.length > 0 && <FactDisclosureBody groups={groups} />}</div>
     </Dialog>}

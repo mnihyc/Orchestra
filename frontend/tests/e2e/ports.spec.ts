@@ -71,7 +71,7 @@ test('I show a port to a colleague in the project with its current audience coun
   await open(page); const dialog = await more(page, 'Place');
   await dialog.getByLabel('Find a place', { exact: true }).fill('Web');
   await dialog.getByRole('treeitem', { name: 'Web', exact: true }).click();
-  await expect(dialog.getByText('7 . This gives no other access to the environment.')).toBeVisible();
+  await expect(dialog.getByText('People who can enter: 7. This gives no other access to the environment.')).toBeVisible();
   await expect(dialog.getByText('Everyone who may view Web, including guests, can use this port after signing in.')).toBeVisible();
   await dialog.getByRole('button', { name: 'Allow the place' }).click();
   await expect(card(page).getByTestId('opening-place')).toBeVisible();
@@ -140,7 +140,7 @@ test('links and openings survive program replacement and environment stop; expir
   const address = await card(page).getByRole('heading').innerText(); await control('/replace-listener'); await page.getByRole('button', { name: 'Refresh', exact: true }).click(); expect((await control('/state'))?.openings[0]?.state).toBe('open');
   await control('/lifecycle', { outcome: 'stop' }); await page.getByRole('button', { name: 'Refresh', exact: true }).click(); await expect(card(page).getByTestId('opening-link').getByText('Environment stopped', { exact: true })).toBeVisible(); expect((await control('/state'))?.openings[0]?.desired).toBe(true);
   await control('/lifecycle', { outcome: 'restart' }); await page.getByRole('button', { name: 'Refresh', exact: true }).click(); expect(await card(page).getByRole('heading').innerText()).toBe(address);
-  await control('/lifecycle', { outcome: 'expiry' }); await page.getByRole('button', { name: 'Refresh', exact: true }).click(); await expect(card(page).getByTestId('opening-link').getByText('Closed', { exact: true })).toBeVisible();
+  await control('/lifecycle', { outcome: 'expiry' }); await page.getByRole('button', { name: 'Refresh', exact: true }).click(); await expect(card(page).getByTestId('opening-link').getByText('Closed', { exact: true }).first()).toBeVisible();
   await control('/lifecycle', { outcome: 'remove' }); expect((await control('/state'))?.openings[0]?.desired).toBe(false);
 });
 
@@ -262,7 +262,7 @@ test('a port’s own connections need no opening; managers match both peers and 
   await expect(port.getByText('Seen inside as 127.0.0.1:48123', { exact: true })).toHaveCount(0);
   expect((await control('/state'))?.openings).toHaveLength(0);
   await deny('ada', ['ports.manage']); await page.reload();
-  await expect(card(page).getByText(/2 connections/)).toBeVisible();
+  await expect(card(page).getByText(/Connections: 2/)).toBeVisible();
   await expect(page.getByText(/203.0.113.8:51900|48122/)).toHaveCount(0);
   await expect(card(page).getByText('Grace Hopper', { exact: true })).toHaveCount(0);
 });

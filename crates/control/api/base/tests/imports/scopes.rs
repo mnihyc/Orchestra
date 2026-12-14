@@ -436,14 +436,17 @@ async fn import_file_publication_keeps_original_saved_names_and_live_key_after_a
             .await
             .unwrap()
             .unwrap();
-        assert_eq!(
-            reply.status,
-            match mode {
-                "replaced" => StatusCode::FORBIDDEN,
-                "expired" => StatusCode::UNAUTHORIZED,
-                _ => StatusCode::OK,
+        // A source that moved while the reply waited is read again under the key's current access (the file list
+        // repeats its read, `native::Moves::Repeat`): the reply is the replacement's list, never the saved names the
+        // reader began with. A lapsed key is still refused.
+        match mode {
+            "expired" => assert_eq!(reply.status, StatusCode::UNAUTHORIZED),
+            "replaced" => {
+                assert_eq!(reply.status, StatusCode::OK);
+                assert_eq!(page(reply).items, vec!["replacement-only.md"]);
             }
-        );
+            _ => assert_eq!(reply.status, StatusCode::OK),
+        }
     }
 }
 

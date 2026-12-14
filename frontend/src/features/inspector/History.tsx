@@ -46,7 +46,7 @@ function History({ thread }: { thread: Thread }) {
       {/* A directly shared thread does not confer View of its org; use the current reader's normal people lookup. */}
       <PersonLocator label={t('threadViews.history.person')} value={person?.id ?? null} person={person} onChoose={setPerson} />
     </div>
-    <div className="min-h-0 flex-1 overflow-auto p-3">
+    <div className="focus-inset min-h-0 flex-1 overflow-auto p-3" role="region" tabIndex={0} aria-label={t('threadViews.history.lines')}>
       {query.data === undefined ? query.error === null ? <SkeletonRows read={query} rows={5} /> : <ErrorState compact error={query.error} onRetry={() => void query.refetch()} retrying={query.isRefetching} /> : <>
       {shown.length === 0 && <EmptyState compact icon={<HistoryIcon aria-hidden />} title={t(person !== null || kind !== '' || search.q !== '' ? 'threadViews.noMatches' : 'threadViews.history.empty')} />}
       <HistoryLines lines={shown} hasMore={query.hasNextPage} loading={query.isFetchingNextPage} error={query.error} onMore={() => void query.fetchNextPage()} renderDetails={(line) => {

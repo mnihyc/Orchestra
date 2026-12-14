@@ -367,7 +367,9 @@ test('a chat found from another org opens the chat in its own org by its served 
   await page.goto('/org/acme/messages');
   await page.getByRole('button', { name: 'New message' }).first().click();
   const make = page.getByRole('dialog', { name: 'New message' });
-  await make.getByRole('button', { name: /Dora Developer/ }).click();
+  // People are chosen in the shared picker: its list opens from its field.
+  await make.getByRole('combobox', { name: 'Search people' }).click();
+  await page.getByRole('option', { name: /Dora Developer/ }).click();
   await make.getByRole('button', { name: 'Message Dora Developer' }).click();
   await expect(page).toHaveURL(/chat=/);
   const chat = new URL(page.url()).searchParams.get('chat');

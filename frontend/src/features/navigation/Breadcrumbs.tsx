@@ -16,6 +16,8 @@ import { useTranslation } from 'react-i18next';
 
 import { nodeQuery } from '@/api/nodes';
 import type { NodeKind, ThreadDisplay } from '@/generated/api-types';
+import { useStoreWithEqualityFn } from 'zustand/traditional';
+import type { OrgTree } from '@/realtime/stores/tree';
 import { useNodePath, useTreeStore } from '@/realtime/stores/tree';
 import { useCurrentHeading } from '@/shell/screen';
 import { screenPath } from '@/shell/screenPath';
@@ -79,23 +81,46 @@ export function wayTo(
   });
 }
 
+/** What a crumb draws of a place's row: its name, colour, done topic and thread state, nothing of the work below it. */
+interface CrumbRow { name: string; color: number | null; custom_color?: string | null; topic: { status: string } | null; thread?: { display?: ThreadDisplay } | null }
+const NO_PARTS: readonly { id: string }[] = [];
+
+function crumbRow(byOrg: ReadonlyMap<string, OrgTree>, id: string): CrumbRow | undefined {
+  for (const tree of byOrg.values()) {
+    const row = tree.nodes.get(id);
+    if (row !== undefined && !row.deleted) return row;
+  }
+  return undefined;
+}
+
+function sameCrumbRow(held: CrumbRow | undefined, row: CrumbRow | undefined): boolean {
+  if (held === row) return true;
+  if (held === undefined || row === undefined) return false;
+  return held.name === row.name && held.color === row.color && held.custom_color === row.custom_color
+    && held.topic?.status === row.topic?.status && held.thread?.display === row.thread?.display;
+}
+
+const sameCrumbRows = (before: readonly (CrumbRow | undefined)[], after: readonly (CrumbRow | undefined)[]): boolean =>
+  before.length === after.length && after.every((row, at) => sameCrumbRow(before[at], row));
+
 export function Breadcrumbs({ className }: { className?: string }) {
   const { t } = useTranslation();
   const router = useRouter();
   const heading = useCurrentHeading();
   const nodeId = heading?.nodeId;
   const { path } = useNodePath(nodeId);
-  const byOrg = useTreeStore((state) => state.byOrg);
   const broken = nodeId !== undefined && (path.length === 0 || path[0]?.parent_id !== null);
   const own = useQuery({ ...nodeQuery(nodeId ?? ''), enabled: broken && heading?.path === undefined }).data;
+  // The rows of the places on the way, as the crumbs draw them: what a place carries of the work far below it changes with every
+  // thread there and does not draw the crumbs again.
+  const parts = heading === null ? NO_PARTS : heading.path ?? (broken ? own?.path ?? path : path);
+  const ids = parts.map((part) => part.id);
+  const rows = useStoreWithEqualityFn(useTreeStore, (state) => ids.map((id) => crumbRow(state.byOrg, id)), sameCrumbRows);
   if (heading === null) return <div className={className} />;
 
   const rowOf = (id: string) => {
-    for (const tree of byOrg.values()) {
-      const row = tree.nodes.get(id);
-      if (row !== undefined && !row.deleted) return row;
-    }
-    return undefined;
+    const at = ids.indexOf(id);
+    return at < 0 ? undefined : rows[at];
   };
   const way = heading.path === undefined
     ? wayTo(path, broken ? own?.path : undefined, rowOf)

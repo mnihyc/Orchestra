@@ -75,6 +75,9 @@ for (const width of [400, 1440] as const) {
     const received = page.locator('li[data-kind="admin_message"]').getByRole('link', { name: TITLE, exact: true });
     await received.focus(); await page.keyboard.press('Enter');
     await expect(page.getByRole('heading', { name: TITLE, exact: true })).toBeVisible();
+    // F1 asks the screen in view what its help is: wait until the message page has drawn its body and its reads are over.
+    await expect(page.getByText('service policy', { exact: true })).toBeVisible();
+    await page.waitForLoadState('networkidle');
     await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
     await page.keyboard.press('F1');
     const help = page.getByRole('region', { name: words.views.help.title, exact: true });

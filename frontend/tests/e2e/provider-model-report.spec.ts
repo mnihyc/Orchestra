@@ -7,7 +7,7 @@ import { id } from '../doubles/fixtures';
 import { MODEL_REPORT } from '../fixtures/model-report';
 import { bodySent, scenario, signIn } from './support';
 
-const DOUBLE = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '41871'}`;
+const DOUBLE = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '31871'}`;
 const PROVIDER = id(0x22, 1);
 const NAME = 'Reported model';
 

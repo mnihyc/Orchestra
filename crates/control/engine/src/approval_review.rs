@@ -16,39 +16,25 @@ pub(crate) struct ReviewSource {
 }
 
 impl Engine {
-    /// Native modes the thread can choose now, with the same model and confinement gates as opening it.
-    pub async fn offered_approval_modes(
+    /// Native modes the thread can choose now, with the same model gates as opening it.
+    pub fn offered_approval_modes(
         &self,
-        conn: &mut Conn,
-        environment: Option<Id>,
         descriptor: &AgentDescriptor,
         allowed: &[ApprovalMode],
         models: &[String],
     ) -> Result<Vec<ApprovalMode>, EngineError> {
-        Box::pin(self.offered_approval_modes_with_binding(
-            conn,
-            environment,
-            descriptor,
-            allowed,
-            models,
-            None,
-        ))
-        .await
+        self.offered_approval_modes_with_binding(descriptor, allowed, models, None)
     }
 
     /// Offer modes for a concrete binding using its exact selected reviewer model.
-    pub async fn offered_approval_modes_with_binding(
+    pub fn offered_approval_modes_with_binding(
         &self,
-        conn: &mut Conn,
-        environment: Option<Id>,
         descriptor: &AgentDescriptor,
         allowed: &[ApprovalMode],
         models: &[String],
         binding: Option<(orch_agent_contract::credentials::CredentialPath, &str)>,
     ) -> Result<Vec<ApprovalMode>, EngineError> {
-        let choices = self
-            .approval_choices_with_binding(conn, environment, descriptor, allowed, models, binding)
-            .await?;
+        let choices = self.approval_choices_with_binding(descriptor, allowed, models, binding)?;
         Ok(descriptor
             .approval_modes
             .iter()
@@ -68,11 +54,10 @@ impl Engine {
             }))
     }
 
-    /// Current facts from the same gates used by admission, retaining only declared modes.
-    pub async fn approval_choices_with_binding(
+    /// Current facts from the same gates used by admission, retaining only declared modes. Where the thread runs
+    /// decides none of them: what an agent reaches is the sandbox mode's matter, under its own ceiling.
+    pub fn approval_choices_with_binding(
         &self,
-        conn: &mut Conn,
-        environment: Option<Id>,
         descriptor: &AgentDescriptor,
         allowed: &[ApprovalMode],
         models: &[String],
@@ -174,32 +159,8 @@ impl Engine {
                 });
                 continue;
             }
-            if *mode == ApprovalMode::Bypass {
-                let Some(environment) = environment else {
-                    modes.push(ApprovalModeChoice {
-                        check: None,
-                        mode: name,
-                        available: false,
-                        reason: Some(Reason::RequiredIsolationUnavailable),
-                        requirement: Some(Requirement::IsolatedEnvironment),
-                    });
-                    continue;
-                };
-                if self
-                    .bypass_environment(conn, environment, *mode)
-                    .await?
-                    .is_some()
-                {
-                    modes.push(ApprovalModeChoice {
-                        check: None,
-                        mode: name,
-                        available: false,
-                        reason: Some(Reason::RequiredIsolationUnavailable),
-                        requirement: Some(Requirement::IsolatedEnvironment),
-                    });
-                    continue;
-                }
-            }
+            // Bypass is whoever chooses it's own responsibility, in every environment: what the agent can then reach
+            // without asking is decided by the sandbox mode, whose ceiling the machine's owner or the template sets.
             modes.push(ApprovalModeChoice {
                 check: None,
                 mode: name,
@@ -252,26 +213,6 @@ impl Engine {
             }
         }
         Ok(models)
-    }
-
-    /// Bypass needs actual confinement declared by the environment's current driver.
-    pub(crate) async fn bypass_environment(
-        &self,
-        conn: &mut Conn,
-        environment: Id,
-        mode: ApprovalMode,
-    ) -> Result<Option<String>, EngineError> {
-        if mode != ApprovalMode::Bypass {
-            return Ok(None);
-        }
-        let machine = orch_db::queries::environment_facts::of(conn, environment).await?;
-        let isolated = machine
-            .as_ref()
-            .is_some_and(|machine| machine.confinement() == "isolated");
-        Ok((!isolated).then(|| {
-            "Bypass needs an environment whose driver declares isolation; use On request here"
-                .to_owned()
-        }))
     }
 
     /// Native reviewer facts and, only where reported apart, its model's usage.

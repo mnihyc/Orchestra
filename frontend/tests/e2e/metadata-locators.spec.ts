@@ -5,7 +5,7 @@ import words from '../../src/i18n/en.json' with { type: 'json' };
 import { RUNS_ON } from '../doubles/fixtures.ts';
 import { asAdmin } from './admin-mode-support.ts';
 import { begin, MAIN, workspace } from './inspector-support.ts';
-import { scenario, signIn, arrived } from './support.ts';
+import { arrived, readsApartFromOpening, scenario, signIn } from './support.ts';
 import { showWorkbenchView } from './workbench-support.ts';
 
 const layouts = [{ width: 1440, theme: 'light' }, { width: 1440, theme: 'dark' }, { width: 400, theme: 'light' }, { width: 400, theme: 'dark' }] as const;
@@ -219,14 +219,14 @@ test('native Add Agent searches its complete machine and adapter choices without
     const machines = await machineReply.json() as Machine[], selected = machines.find((entry) => entry.id === RUNS_ON.laptop);
     if (selected === undefined || !selected.online || !selected.roles.includes('agent')) throw new Error('The native fixture needs its online agent machine');
     const machine = dialog.getByRole('combobox', { name: words.agentCreation.machine, exact: true });
-    // machinesQuery already supplies complete authorized rows. machineQuery can
-    // reuse that fresh row without another request when this field selects it.
+    // machinesQuery already supplies complete authorized rows, which the field shows at once. A machine row is a live answer
+    // (online state, revision), so choosing it reads that one row again to confirm it (src/api/freshness.ts); no more than once.
     await choose(page, machine, { query: selected.name, label: selected.name });
     await inspect(page, info, observed, machine, 'create-agent-machine', { query: selected.name, label: selected.name }, machines.filter((entry) => entry.roles.includes('agent')).length);
     program = dialog.getByRole('combobox', { name: words.agents.add.harness, exact: true });
     await choose(page, program, { query: codex.kind, label: codex.title });
     await inspect(page, info, observed, program, 'create-agent-reported', { query: codex.kind, label: codex.title });
-    expect(observed.calls.filter((call) => call.path === `/api/v1/machines/${selected.id}`)).toHaveLength(0);
+    expect(observed.calls.filter((call) => call.path === `/api/v1/machines/${selected.id}`).length).toBeLessThanOrEqual(1);
     await expect(name).toHaveValue('Retained profile draft'); expect(writes(observed)).toEqual([]);
     await dialog.getByRole('button', { name: words.common.cancel, exact: true }).click(); await expect(dialog).toHaveCount(0);
   } finally { observed.stop(); await info.attach('native-create-agent-calls', { body: JSON.stringify(observed.calls, null, 2), contentType: 'application/json' }); }
@@ -274,6 +274,8 @@ test('native agent metadata keeps pending/error identity, filters by raw kind an
     expect(new URL(page.url()).searchParams.has('harness')).toBe(false); expect(writes(observed)).toEqual([]);
 
     await layout(page, layouts[0]);
+    // A page's first reads come in its opening request on the built application; the pages below are read one by one, as the case waits for them.
+    await readsApartFromOpening(page);
     const agentPath = `/api/v1/agents/${RUNS_ON.codexOnLaptop}`, loaded = answer(page, agentPath);
     await page.goto(`/resources/agents/${RUNS_ON.codexOnLaptop}`); const response = await loaded; expect(response.status()).toBe(200); const original = await response.json() as Agent;
     expect(original.access.permissions).toContain('agent.manage');
