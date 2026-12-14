@@ -348,11 +348,7 @@ impl Engine {
                 crate::isolation::apply_choice(&mut definition, runtime.as_deref());
             }
             if !environment {
-                let mut env = definition
-                    .get("env")
-                    .and_then(Json::as_object)
-                    .cloned()
-                    .unwrap_or_default();
+                let mut variables = serde_json::Map::new();
                 if let Some(vars) = settings
                     .get::<Json>(keys::RUNTIME_VARIABLES)?
                     .and_then(|v| v.as_object().cloned())
@@ -362,7 +358,7 @@ impl Engine {
                     }) {
                         continue;
                     }
-                    env.extend(vars);
+                    variables.extend(vars);
                 }
                 let names = settings
                     .get::<Vec<String>>(keys::RUNTIME_SECRET_NAMES)?
@@ -371,7 +367,7 @@ impl Engine {
                 for name in names {
                     match secret_ids.get(&(input.target, format!("runtime:{name}"))) {
                         Some(id) if !name.starts_with("ORCH_") => {
-                            env.insert(name, json!({"$secret":id}));
+                            variables.insert(name, json!({"$secret":id}));
                         }
                         _ => {
                             missing = true;
@@ -382,7 +378,16 @@ impl Engine {
                 if missing {
                     continue;
                 }
-                definition["env"] = Json::Object(env);
+                // The unit was made from this very assembly; anything less reads as a template that changed.
+                let Ok(assembled) = crate::provider_runtime::assembled(
+                    &template.spec,
+                    settings.get::<Json>(keys::RUNTIME_NEEDS)?.as_ref(),
+                    settings.get::<Json>(keys::RUNTIME_RESOURCES)?.as_ref(),
+                    variables,
+                ) else {
+                    continue;
+                };
+                definition = assembled;
             }
             let resource_key = if environment {
                 keys::ENV_RESOURCES

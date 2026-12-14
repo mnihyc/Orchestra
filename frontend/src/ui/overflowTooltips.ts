@@ -5,6 +5,7 @@
 import { FLOATING_EDGE as EDGE, FLOATING_GAP as GAP, floatingClasses, floatingRoom } from '@/ui/floating';
 import { onPromptOpened } from '@/ui/PromptScope';
 import { AUTOMATIC_FOCUS } from '@/ui/focus';
+import { surfaceOpen } from '@/ui/surfaces';
 
 export const OVERFLOW_REST_MS = 400;
 /** Enough time to cross the same six-pixel gap used by the ordinary tooltip. */
@@ -200,6 +201,8 @@ export function installOverflowTooltips(doc: Document): () => void {
       tooltip.textContent = completeValue(source, focusTarget);
       tooltip.className = `${floatingClasses} z-(--layer-tooltip) overflow-auto rounded-sm bg-text px-2 py-1 text-xs whitespace-pre-wrap wrap-anywhere text-bg shadow-md`;
       Object.assign(tooltip.style, { position: 'fixed', left: `${EDGE}px`, top: `${EDGE}px` });
+      // The words of a clickable control (a row of a list) are its own: the hint stands over its neighbours, so it never takes their click.
+      if (source.closest(CONTROLS) !== null) tooltip.style.pointerEvents = 'none';
       doc.body.append(tooltip);
       const anchor = source.getBoundingClientRect();
       const size = tooltip.getBoundingClientRect();
@@ -276,7 +279,8 @@ export function installOverflowTooltips(doc: Document): () => void {
     hide();
     // This value hint sits above an inspection or prompt. Its Escape must finish
     // before that underlying layer handles the same key.
-    if (top) { event.preventDefault(); event.stopPropagation(); }
+    // With a list, a menu or a dialog open the key is that surface's: the hint closes and the same key goes on to it.
+    if (top && !surfaceOpen(doc)) { event.preventDefault(); event.stopPropagation(); }
   }
   function anchorVisible(source: HTMLElement): boolean {
     const box = source.getBoundingClientRect();

@@ -120,7 +120,8 @@ vi.mock('@/features/people/Templates', () => ({ Templates: () => null }));
 vi.mock('@/features/people/ImportDialog', () => ({ ImportDialog: () => null }));
 vi.mock('@/features/settings/org/Members', () => ({ Members: () => null }));
 vi.mock('@/features/org/Activity', () => ({ ActivityFeed: () => null, OrgActivity: () => null }));
-vi.mock('@/features/org/Work', () => ({ OrgWork: () => null }));
+// The org home reads Work's rows beside its overview, with the options Work names: the mock keeps what is not drawn here.
+vi.mock('@/features/org/Work', async (original) => ({ ...await original<object>(), OrgWork: () => null }));
 vi.mock('@/features/project/Activity', () => ({ ProjectActivity: () => null }));
 vi.mock('@/features/project/FolderCards', () => ({ FolderCards: () => null }));
 vi.mock('@/features/project/ProjectStar', () => ({ ProjectStar: () => null }));

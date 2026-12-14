@@ -22,9 +22,11 @@ for (const locale of ['en', 'zh-CN'] as const) for (const theme of ['light', 'da
     await header.getByRole('button', { name: words.actions.actions.named.replace('{{name}}', 'Main thread'), exact: true }).click();
     await page.getByRole('menuitem', { name: words.thread.header.placement, exact: true }).hover();
     await page.getByRole('menuitem', { name: words.change.menu.move, exact: true }).click();
+    // The act opens the thread's location field (aba8e846c4); a new environment chosen there is planned in the switch it opens.
+    await expect(page.getByRole('dialog', { name: words.change.directory.label, exact: true })).toBeVisible();
+    await page.getByRole('option', { name: words.start.where.newRow, exact: true }).click();
     const form = page.getByRole('dialog', { name: words.change.title.switch.replace('{{name}}', 'Main thread'), exact: true });
-    await form.getByRole('combobox', { name: words.change.where.label, exact: true }).click();
-    await page.getByRole('option', { name: words.changeCompact.destination.new, exact: true }).click();
+    await expect(form.getByRole('combobox', { name: words.change.where.label, exact: true })).toContainText(words.changeCompact.destination.new);
     await form.getByRole('textbox', { name: words.change.where.name }).fill('Moved work');
     const confirm = form.getByRole('button', { name: words.change.confirm.switch, exact: true });
     await expect(confirm).toBeEnabled();

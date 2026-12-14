@@ -167,6 +167,33 @@ fn exec_family(tool: &str) -> Option<ToolFamily> {
     })
 }
 
+/// The tools of the executor, of either tool set, that touch nothing but a background command the agent started
+/// itself: its output so far, and the stopping of it. They have no family of their own (a call of one is shown as a
+/// tool of the `exec` server), so they are known here by their names.
+const EXEC_BACKGROUND_TOOLS: [&str; 3] = ["TaskStop", "shell_output", "shell_stop"];
+
+impl Understood {
+    /// Whether the call is of a tool of Orch's executor that changes nothing of the environment's files and runs no
+    /// command: a read of a file, a search by name or by content, a listing, the output of a background command and
+    /// the stopping of one (`Read`, `Glob`, `Grep`, `TaskStop` of the one tool set; `read`, `list`, `search`,
+    /// `shell_output`, `shell_stop` of the other). A tool of the agent's own with the same family is not one of
+    /// these: what the agent asks for its own tools is its own to decide.
+    #[must_use]
+    pub fn free_by_executor(&self) -> bool {
+        match self {
+            Self::Exec(family) => matches!(
+                family,
+                ToolFamily::Read | ToolFamily::Glob | ToolFamily::Grep
+            ),
+            Self::Mcp { server, tool } => {
+                server == orch_agent_contract::loopback::EXEC_SERVER
+                    && EXEC_BACKGROUND_TOOLS.contains(&tool.as_str())
+            }
+            _ => false,
+        }
+    }
+}
+
 /// What a call is understood as: from the manifest's table by the tool's name, then from the servers' names, then
 /// from the protocol's kind.
 #[must_use]
@@ -816,6 +843,45 @@ mod tests {
             understand(&place, "thing", "thing", "execute"),
             Understood::Family(ToolFamily::Command)
         );
+    }
+
+    #[test]
+    fn the_executors_tools_that_only_read_are_known_by_the_names_of_either_tool_set() {
+        let program = program();
+        let servers = vec!["orch".to_owned(), "github".to_owned()];
+        let place = place(&program, &servers);
+        let free = |name: &str| understand(&place, name, "", "other").free_by_executor();
+        for tool in [
+            "Read",
+            "Glob",
+            "Grep",
+            "TaskStop",
+            "read",
+            "list",
+            "search",
+            "shell_output",
+            "shell_stop",
+        ] {
+            assert!(free(&format!("mcp__exec__{tool}")), "{tool}");
+        }
+        // A command and a change of files are not; nor is a tool of the executor that is not known.
+        for tool in ["Bash", "shell", "Write", "write", "Edit", "edit", "Fetch"] {
+            assert!(!free(&format!("mcp__exec__{tool}")), "{tool}");
+        }
+        // The agent's own tools, whatever their family, and the tools of other servers are their owners' to ask for.
+        assert_eq!(
+            understand(&place, "thing", "thing", "read"),
+            Understood::Family(ToolFamily::Read)
+        );
+        assert!(!understand(&place, "thing", "thing", "read").free_by_executor());
+        assert!(!understand(&place, "thing", "thing", "search").free_by_executor());
+        // The program's own `read` and `grep`, by its table.
+        assert!(!free("read"));
+        assert!(!free("grep"));
+        assert!(!free("mcp__github__Read"));
+        assert!(!free("mcp__github__shell_output"));
+        assert!(!free("mcp__orch__read_shared"));
+        assert!(!free("mystery"));
     }
 
     #[test]

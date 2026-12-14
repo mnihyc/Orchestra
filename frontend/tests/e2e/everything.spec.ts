@@ -6,7 +6,7 @@ import { ACME, id } from '../doubles/fixtures.ts';
 import { asAdmin, signInForManagement } from './admin-mode-support.ts';
 import { PEOPLE, expectAccessible, scenario, signIn } from './support.ts';
 
-const DOUBLE = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '41871'}`;
+const DOUBLE = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '31871'}`;
 
 test.beforeEach(async () => { await scenario(); });
 

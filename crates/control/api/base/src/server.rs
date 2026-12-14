@@ -179,7 +179,8 @@ pub(crate) fn http_routes(registry: Registry) -> Router<App> {
 /// Counts a request of the API and the time it took to answer, by the route it matched (its
 /// template, so that the series stay few) and the status it was answered with:
 /// `orch_http_requests_total` and `orch_http_request_seconds`. A request that matches no route is
-/// not counted.
+/// not counted. The answer carries its cost as a `Server-Timing` header ([`orch_telemetry::cost`]): the whole
+/// time, the database's part with its statement count, and the time spent waiting for machines with its round trips.
 async fn measured(
     matched: axum::extract::MatchedPath,
     request: axum::extract::Request,
@@ -187,7 +188,12 @@ async fn measured(
 ) -> axum::response::Response {
     let route = matched.as_str().to_owned();
     let started = std::time::Instant::now();
-    let response = next.run(request).await;
+    let (mut response, cost, listed) = orch_telemetry::cost::scope(next.run(request)).await;
+    let timing =
+        cost.server_timing(started.elapsed()) + &orch_telemetry::cost::listed_metrics(&listed);
+    if let Ok(value) = axum::http::HeaderValue::from_str(&timing) {
+        response.headers_mut().insert("server-timing", value);
+    }
     let status = response.status().as_u16().to_string();
     metrics::counter!(
         "orch_http_requests_total",

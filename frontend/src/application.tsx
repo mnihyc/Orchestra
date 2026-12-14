@@ -19,6 +19,7 @@ import { beginStartup } from '@/shell/startup';
 import { primeLoginDocument } from '@/shell/admission';
 import { loadShellFrame } from '@/shell/shellFrame';
 import { uncover } from '@/shell/keptShell';
+import { releaseStaticCard } from '@/shell/staticCard';
 
 mark('start/application-script');
 const appearance = startAppearance();
@@ -32,6 +33,9 @@ if (signedInScreen) {
   // A failed preload leaves the mounted shell's ordinary load and retry available.
   void (ready === undefined ? loadShellFrame() : ready.then(loadShellFrame)).catch(() => undefined);
 }
+// The sign-in card that the document carries goes when the sign-in screen draws its own (`features/auth/Login.tsx`), or when another
+// screen is what the address leads to.
+router.subscribe('onResolved', ({ toLocation }) => { if (!/^\/login\/?$/.test(toLocation.pathname)) releaseStaticCard(); });
 let readerLocale = appearance.locale;
 const stopLocale = client.onSession((event) => {
   if (event.type === 'signed_in') { readerLocale = event.result.user.locale; adoptAppearance(event.result.user); }
