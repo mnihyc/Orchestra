@@ -830,9 +830,9 @@ impl Context {
             })?
             .map_err(|error| self.safe(error, Some(&opened)))?;
             described = Some(self.descriptor(source.describe(), &opened)?);
-            let raw = serde_json::to_value(&report.models)
-                .map_err(|_| SourceError::new(SourceErrorCode::Malformed, "models"))?;
-            let clean = reports::models_with_limit(&raw, &opened.protected, usize::try_from(max_report_bytes).unwrap_or(usize::MAX)).map_err(|code| {
+            // The list is handed on as it is, not copied: each entry is taken out of it as it is read.
+            let raw = report.models.map_or(Json::Null, Json::Array);
+            let clean = reports::models_owned(raw, &opened.protected, usize::try_from(max_report_bytes).unwrap_or(usize::MAX)).map_err(|code| {
                 SourceError::new(code.parse().unwrap_or(SourceErrorCode::Malformed), format!("The normalized model listing exceeds its allowance or is malformed; providers.upstream_whole_bytes allows {max_report_bytes} bytes."))
             })?;
             let supported = clean.models.is_some();

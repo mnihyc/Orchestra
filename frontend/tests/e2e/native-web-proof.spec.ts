@@ -24,7 +24,7 @@ for (const locale of ['en', 'zh-CN'] as const) for (const theme of ['light', 'da
       { title: 'Search the web', turn: 'web-proof-turn', at: AT });
     if (proof.kind !== 'tool_call') throw new Error('The proven search is a tool');
     const search: Item = { ...proof, payload: { ...proof.payload, raw: { ...rawOf(proof),
-      output: { inline: '', total_len: Buffer.byteLength(ORIGINAL), truncated: true, blob: HASH } } } };
+      output: { inline: '', total_len: Buffer.byteLength(ORIGINAL), truncated: true, blob: HASH, retained: { offset: 0, len: Buffer.byteLength(ORIGINAL) } } } } };
     const opened = toolCall('proven-page', { kind: 'web_search', action: { type: 'open_page', url: ADDRESS }, query: ADDRESS, results: [] },
       { title: 'Open page', turn: 'web-proof-turn', at: AT });
     const failed = toolCall('failed-search', { kind: 'web_search', action: { type: 'search' }, query: 'An HTTP failure', results: [] },

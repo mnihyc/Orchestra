@@ -73,7 +73,7 @@ test('Files and Terminal open from the environment without naming a thread in ei
   await expect(page.getByRole('tree', { name: /^Files of/ })).toBeVisible();
   await openEnvironmentTerminal(page);
   await expect(page.getByTestId('environment-terminal')).toBeVisible();
-  await page.getByRole('button', { name: 'Open a new shell', exact: true }).first().click();
+  await page.getByRole('button', { name: 'Open a new terminal', exact: true }).first().click();
   await expect(page.locator('.xterm-rows')).toContainText('$');
   expect(through).toEqual([]);
 });
@@ -86,5 +86,5 @@ test('a thread viewer without environment doors sees their exact refusal on the 
   await expect(page.getByTestId('files-panel')).toHaveCount(0);
   await expect(page.getByText(/takes|requires|ask/i).first()).toBeVisible();
   await openEnvironmentTerminal(page);
-  await expect(page.getByRole('button', { name: 'Open a new shell', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Open a new terminal', exact: true })).toHaveCount(0);
 });

@@ -71,7 +71,7 @@ for (const locale of ['en', 'zh-CN'] as const) for (const theme of ['light', 'da
     const line = view.container.querySelector(`[data-fold="${current.id}"]`);
     expect(line).toHaveTextContent(i18n.t('timeline.group.steps'));
     expect(line).toHaveTextContent(i18n.t('timeline.group.commands', { count: 1 }));
-    expect(line).toHaveTextContent(i18n.t('timeline.group.edited', { count: 1 }));
+    expect(line).toHaveTextContent(i18n.t('timeline.group.reported', { count: 1 }));
     expect(view.container.querySelector(`[data-work] [data-item="${cmd.id}"]`)).not.toBeNull();
     expect(screen.queryByText('Current streamed output')).not.toBeInTheDocument();
     expect(view.container.querySelector(`[data-item="ask-${tag}"]`)).not.toBeNull();

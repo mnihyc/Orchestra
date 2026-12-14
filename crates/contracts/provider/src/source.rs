@@ -623,6 +623,20 @@ impl ModelsReport {
         }
     }
 
+    /// The same report of a list that is given up: each model is dropped as its entry is made, so the list and its
+    /// entries are never both whole in memory.
+    #[must_use]
+    pub fn listed_owned(models: Vec<ModelSuggestion>) -> Self {
+        Self {
+            models: Some(
+                models
+                    .into_iter()
+                    .filter_map(|model| serde_json::to_value(&model).ok())
+                    .collect(),
+            ),
+        }
+    }
+
     /// The report of a source that does not list models.
     #[must_use]
     pub fn unlisted() -> Self {

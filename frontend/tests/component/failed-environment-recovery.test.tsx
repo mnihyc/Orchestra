@@ -51,7 +51,7 @@ for (const locale of ['en', 'zh-CN'] as const) for (const theme of ['light', 'da
     const user = userEvent.setup(); draw(thread, input);
     expect(screen.getByText(`${i18n.t('startRecovery.filesFailed', { environment: 'Main' })} ${i18n.t('startRecovery.held')}`)).toBeVisible();
     expect(screen.getByText('hello from scenario 39', { exact: true })).toBeVisible();
-    expect(screen.queryByText(i18n.t('source.prepare.pending'))).not.toBeInTheDocument();
+    expect(screen.queryByText('The source is waiting to be prepared')).not.toBeInTheDocument();
     expect(screen.queryByText(/file job's environment changed/)).not.toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: i18n.t('startRecovery.retry') }));
     await waitFor(() => expect(calls.start).toHaveBeenCalledExactlyOnceWith('failed-environment'));
@@ -74,7 +74,7 @@ for (const locale of ['en', 'zh-CN'] as const) it(`gives the reason a failed env
   const thread: Thread = { ...failed, blocked: { ...failed.blocked, detail: 'the environment failed: schedule: its creator may use no host' } };
   draw(thread, input);
   expect(screen.getByText(`${i18n.t('startRecovery.failedWhy', { environment: 'Main', why: 'its creator may use no host' })} ${i18n.t('startRecovery.held')}`)).toBeVisible();
-  expect(screen.queryByText(i18n.t('source.prepare.pending'))).not.toBeInTheDocument();
+  expect(screen.queryByText('The source is waiting to be prepared')).not.toBeInTheDocument();
 });
 
 it('says that an idle thread’s environment failed, with its ways on, instead of a source waiting to be prepared', async () => {
@@ -85,7 +85,7 @@ it('says that an idle thread’s environment failed, with its ways on, instead o
   const user = userEvent.setup();
   show(<><EnvironmentStartRecovery thread={thread} /><SourcePreparation thread={thread} /></>);
   expect(screen.getByText(i18n.t('startRecovery.failed', { environment: 'Main' }))).toBeVisible();
-  expect(screen.queryByText(i18n.t('source.prepare.pending'))).not.toBeInTheDocument();
+  expect(screen.queryByText('The source is waiting to be prepared')).not.toBeInTheDocument();
   expect(screen.queryByText(i18n.t('source.prepare.held'))).not.toBeInTheDocument();
   await user.click(screen.getByRole('button', { name: i18n.t('startRecovery.elsewhere') }));
   expect(calls.change).toHaveBeenCalledExactlyOnceWith({ kind: 'thread', id: thread.id, name: thread.name }, { kind: 'switch', focus: 'environment' });

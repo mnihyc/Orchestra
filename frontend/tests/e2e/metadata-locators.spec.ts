@@ -219,14 +219,14 @@ test('native Add Agent searches its complete machine and adapter choices without
     const machines = await machineReply.json() as Machine[], selected = machines.find((entry) => entry.id === RUNS_ON.laptop);
     if (selected === undefined || !selected.online || !selected.roles.includes('agent')) throw new Error('The native fixture needs its online agent machine');
     const machine = dialog.getByRole('combobox', { name: words.agentCreation.machine, exact: true });
-    // machinesQuery already supplies complete authorized rows. machineQuery can
-    // reuse that fresh row without another request when this field selects it.
+    // machinesQuery already supplies complete authorized rows, which the field shows at once. A machine row is a live answer
+    // (online state, revision), so choosing it reads that one row again to confirm it (src/api/freshness.ts); no more than once.
     await choose(page, machine, { query: selected.name, label: selected.name });
     await inspect(page, info, observed, machine, 'create-agent-machine', { query: selected.name, label: selected.name }, machines.filter((entry) => entry.roles.includes('agent')).length);
     program = dialog.getByRole('combobox', { name: words.agents.add.harness, exact: true });
     await choose(page, program, { query: codex.kind, label: codex.title });
     await inspect(page, info, observed, program, 'create-agent-reported', { query: codex.kind, label: codex.title });
-    expect(observed.calls.filter((call) => call.path === `/api/v1/machines/${selected.id}`)).toHaveLength(0);
+    expect(observed.calls.filter((call) => call.path === `/api/v1/machines/${selected.id}`).length).toBeLessThanOrEqual(1);
     await expect(name).toHaveValue('Retained profile draft'); expect(writes(observed)).toEqual([]);
     await dialog.getByRole('button', { name: words.common.cancel, exact: true }).click(); await expect(dialog).toHaveCount(0);
   } finally { observed.stop(); await info.attach('native-create-agent-calls', { body: JSON.stringify(observed.calls, null, 2), contentType: 'application/json' }); }

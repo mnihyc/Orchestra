@@ -4,7 +4,7 @@ import { expect, type Page, type TestInfo, test } from '@playwright/test';
 import { PEOPLE, scenario, arrived, screenAddress } from './support.ts';
 import { signInForManagement as signIn } from './admin-mode-support.ts';
 
-const DOUBLE = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '41871'}`;
+const DOUBLE = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '31871'}`;
 
 test.beforeEach(async () => {
   await scenario();

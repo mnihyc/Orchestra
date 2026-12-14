@@ -172,6 +172,9 @@ for (const locale of ['en', 'zh-CN'] as const) for (const theme of ['light', 'da
       } else throw new Error('The setting write has no numeric value');
       await route.fulfill({ json: current });
     });
+    // A full settings page draws the controls of the rows near the screen; a screen tall enough for the whole list has every row near it.
+    const WHOLE_LIST = 30000;
+    await page.setViewportSize({ width: 1440, height: WHOLE_LIST });
     await page.goto('/org/acme.research/settings/defaults');
     const rows = page.locator('[data-setting-row]');
     await expect(rows).toHaveCount(146);
@@ -204,9 +207,10 @@ for (const locale of ['en', 'zh-CN'] as const) for (const theme of ['light', 'da
     expect(reachReads).toBe(0);
 
     for (const width of [1440, 400]) {
-      await page.setViewportSize({ width, height: 900 });
+      await page.setViewportSize({ width, height: WHOLE_LIST });
       await expect(page.locator('html')).toHaveAttribute('lang', locale);
       await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+      await expect(readonly).toHaveCount(readOnly.length);
       await settled(page);
       const description = approval.locator('[data-setting-description]');
       // Scrolling a newly focused row dismisses its tooltip; settle the row first.
@@ -236,7 +240,8 @@ for (const locale of ['en', 'zh-CN'] as const) for (const theme of ['light', 'da
       await expect(contents).toBeVisible();
       await expect(page.getByRole('combobox', { name: words.settings.editor.groupsNav, exact: true })).toHaveCount(0);
       const presentation = await contentsMode(contents);
-      expect(presentation.position).toBe('sticky');
+      // A list beside the sections stays in view as they scroll; where the page's own column is narrow the same names are one strip above them.
+      expect(presentation.position).toBe(presentation.wide ? 'sticky' : 'static');
       const destination = contents.locator('a[href]').last();
       const href = await destination.getAttribute('href');
       if (href?.startsWith('#') !== true) throw new Error('The contents link must name its settings section');
@@ -245,12 +250,14 @@ for (const locale of ['en', 'zh-CN'] as const) for (const theme of ['light', 'da
       await expect(page.locator('[id]:focus')).toHaveAttribute('id', href.slice(1));
       await expect(destination).toHaveAttribute('aria-current', 'location');
       expect(writes).toEqual([]); expect(listReads).toBe(1); expect(reachReads).toBe(0);
+      await page.setViewportSize({ width, height: 900 });
       await page.mouse.move(0, 0); await settled(page);
       const screenshot = info.outputPath(`settings-rows-${locale}-${theme}-${width}.png`);
       await page.screenshot({ path: screenshot, fullPage: false, caret: 'hide' });
       await info.attach(`settings-rows-${locale}-${theme}-${width}`, { path: screenshot, contentType: 'image/png' });
       await info.attach(`settings-rows-geometry-${width}`, { body: JSON.stringify({ viewport: width, presentation, rows: geometry }, null, 2), contentType: 'application/json' });
     }
+    await row.scrollIntoViewIfNeeded();
     await row.getByRole('spinbutton').fill('90');
     await row.getByRole('spinbutton').press('Enter');
     await expect(row.getByText(chinese ? '已保存' : 'Saved', { exact: true })).toBeVisible();

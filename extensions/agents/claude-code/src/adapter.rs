@@ -771,6 +771,15 @@ impl AgentAdapter for ClaudeCodeAdapter {
             .map_err(|error| AdapterError::Internal(error.to_string()))
     }
 
+    fn program_directory(&self, spec: &SessionSpec) -> Option<String> {
+        let started = self.started.as_ref()?;
+        sessions::through_executor(spec).then(|| {
+            sessions::working_directory(&started.setup, spec)
+                .display()
+                .to_string()
+        })
+    }
+
     async fn close_session(&mut self, thread: ThreadId) -> Result<(), AdapterError> {
         let idle = if let Some(session) = self.sessions.get(&thread) {
             session
