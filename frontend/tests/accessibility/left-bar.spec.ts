@@ -4,7 +4,7 @@ import { expect, type Locator, type Page, test } from '@playwright/test';
 import { chats } from '../e2e/chat-support.ts';
 import { ACME, expectAccessibleInBothThemes, scenario, signIn } from '../e2e/support.ts';
 
-const DOUBLE = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '41871'}`;
+const DOUBLE = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '31871'}`;
 
 /** A request only the fake API has. */
 async function double(path: string, body: unknown = {}): Promise<void> {

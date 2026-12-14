@@ -14,6 +14,7 @@ export function useChatLinks(): void {
     if (!request.panel && request.chat === '' && request.message === '') return;
     // A route boundary can clear the old page between render and this effect.
     if (node === undefined || currentHeading()?.nodeId !== node) return;
-    revealView('chat', { node });
+    // An address names where the chat is; it shows the view and leaves the focus where the person is working.
+    revealView('chat', { node }, { focus: false });
   }, [node, request.panel, request.chat, request.message]);
 }

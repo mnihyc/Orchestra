@@ -14,6 +14,15 @@
  * would. Where a run begins is decided by its first row alone, so that a row opened or removed changes
  * the run it lies in and no run after it.
  *
+ * Only the runs near the view are drawn as rows. A run that lies far from it is drawn as plain lines, one element for each row with
+ * the row's name for its text and the height of a row, so that the room, and the browser's search for a name, stay what they are
+ * while the page holds a few elements for the rows and not the some twenty that a row is made of. A run is drawn in full when it
+ * comes within one screen of the view and goes back to lines only when it is more than three screens away, so that a wheel turn, a
+ * page key or an arrow key never meets a line, and scrolling back and forth does not draw the same runs again. What the tree must
+ * reach is drawn first: the runs of the row that has the keyboard, of the row of the screen in view, of a row a key moves to, of a
+ * row that something inside holds the focus of, that was right-clicked, is carried or is dragged over, and `reachRow` draws the run
+ * of a row for what lies outside the tree, as the staying places and the reveal of a row do.
+ *
  * A tree can be one of ticks: a row that carries `tick` has a box before its name, ticked, empty or half
  * ticked (`'mixed'`, a row whose rows below are some ticked and some not), and a press on the row, or the space
  * bar on it, asks `onTick` for the other state. The arrow keys still go from row to row and open and close
@@ -22,8 +31,11 @@
 import { Check, ChevronRight, Minus } from 'lucide-react';
 import {
   type CSSProperties,
+  type DragEvent,
+  type FocusEvent,
   type KeyboardEvent,
   memo,
+  type MouseEvent,
   type ReactElement,
   type ReactNode,
   useCallback,
@@ -32,6 +44,7 @@ import {
   useRef,
   useState,
 } from 'react';
+import { flushSync } from 'react-dom';
 
 import { isComposing } from '@/lib/shortcuts';
 import { cx } from '@/ui/cx';
@@ -99,6 +112,14 @@ const RUN_ROWS = 40;
 /** The most rows in a run, so that a stretch of rows none of which begins one is still cut. */
 const RUN_MAX_ROWS = 120;
 
+/** How far from the view, in screens, a run is drawn in full: one, so that a wheel turn, a page key or an arrow key never meets a run of lines. */
+const DRAW_WITHIN_SCREENS = 1;
+/** How far a run that was drawn in full may go before it is lines again: three screens, so that scrolling back and forth does not draw the same runs again. */
+const KEEP_WITHIN_SCREENS = 3;
+/** What is sent to the tree, from the row of a line, to have the run of that row drawn in full (see `reachRow`). */
+const REACH_ROW = 'orch-tree-reach-row';
+const NO_RUNS: ReadonlySet<string> = new Set();
+
 /** Whether a row begins a run: about one row in `RUN_ROWS`, by a hash of its id (FNV-1a), which is the same wherever the row stands. */
 function beginsRun(id: string): boolean {
   let hash = 0x811c9dc5;
@@ -107,6 +128,20 @@ function beginsRun(id: string): boolean {
     hash = Math.imul(hash, 0x01000193);
   }
   return (hash >>> 0) % RUN_ROWS === 0;
+}
+
+/**
+ * Computed geometry: a step of the spacing scale for each level, and half a step for each level beyond the sixth, so that a
+ * tree that goes very deep (folders in folders) still leaves its names some room. A line that stands for a row adds the room of
+ * the row's arrow (its size and the gap after it), so that the name stands where it stands in the row.
+ */
+function indentOf(depth: number, flat: boolean, line: boolean): CSSProperties {
+  const deeper = Math.max(0, depth - FULL_STEP_LEVELS);
+  return {
+    paddingInlineStart: flat
+      ? 'var(--spacing-2)'
+      : `calc(var(--spacing-4) * ${depth - deeper} + var(--spacing-2) * ${deeper} + var(--spacing-1)${line ? ' + var(--spacing-5)' : ''})`,
+  };
 }
 
 interface RowProps<Item> {
@@ -157,12 +192,7 @@ function RowInner<Item>({
   onPick,
   onFocusRow,
 }: RowProps<Item>) {
-  // Computed geometry: a step of the spacing scale for each level, and half a step for each level beyond the sixth, so that a
-  // tree that goes very deep (folders in folders) still leaves its names some room.
-  const deeper = Math.max(0, row.depth - FULL_STEP_LEVELS);
-  const indent: CSSProperties = {
-    paddingInlineStart: flat ? 'var(--spacing-2)' : `calc(var(--spacing-4) * ${row.depth - deeper} + var(--spacing-2) * ${deeper} + var(--spacing-1))`,
-  };
+  const indent = indentOf(row.depth, flat, false);
   const element = (
     <div
       role="treeitem"
@@ -190,7 +220,9 @@ function RowInner<Item>({
             }
       }
       className={cx(
-        'group/row focus-inset relative mx-1 flex h-(--row-height) cursor-default items-center gap-1 rounded-md pr-2 text-base select-none',
+        // One line is the row's height; a name or a reason that a narrow list wraps (they are never cut) makes the row taller
+        // instead of running into the next one.
+        'group/row focus-inset relative mx-1 flex min-h-(--row-height) cursor-default items-center gap-1 rounded-md py-1 pr-2 text-base select-none',
         current ? 'bg-accent-subtle text-text' : row.disabled === true ? 'text-text-disabled' : 'text-text-muted hover:bg-bg-muted hover:text-text',
       )}
       onFocus={(event) => {
@@ -280,6 +312,11 @@ function stillSays<Item>(view: RowView<Item>, row: TreeRow<Item>, current: boole
 interface RunProps<Item> {
   flat: boolean;
   views: readonly RowView<Item>[];
+  /** Whether the rows are drawn in full: otherwise each is a plain line. */
+  full: boolean;
+  /** Tells the tree which element is the run that begins with a row, and when it is gone. */
+  watch: (key: string, element: HTMLElement | null) => void;
+  nameOf: (item: Item) => string;
   renderRow: TreeProps<Item>['renderRow'];
   wrapRow: TreeProps<Item>['wrapRow'];
   onToggle: (id: string, expanded: boolean) => void;
@@ -291,32 +328,50 @@ interface RunProps<Item> {
 /**
  * A run of rows, drawn again only when one of them is another view than it was. It stands in an element that has no role of its own
  * and that the browser may leave out of its layout, styling and painting while it is far out of view, and until then it keeps the
- * room its rows take (they all have the height of a row).
+ * room its rows take (they all have the height of a row). Far from the view it holds one plain line for each row, with its name
+ * and the room of a row: no components, no icons, no menus. The lines are for the eyes and for the browser's search for a name; a
+ * reader of the screen is told of the rows that are drawn.
  */
-function RunInner<Item>({ flat, views, renderRow, wrapRow, onToggle, onTick, onPick, onFocusRow }: RunProps<Item>) {
+function RunInner<Item>({ flat, views, full, watch, nameOf, renderRow, wrapRow, onToggle, onTick, onPick, onFocusRow }: RunProps<Item>) {
+  const key = views[0]?.row.id ?? '';
+  const ref = useCallback((element: HTMLDivElement | null) => watch(key, element), [watch, key]);
   return (
     <div
+      ref={ref}
       role="none"
+      data-tree-run={key}
       className="shrink-0 [content-visibility:auto]"
       style={{ containIntrinsicBlockSize: `calc(var(--row-height) * ${views.length})` }}
     >
-      {views.map((view) => (
-        <Row
-          flat={flat}
-          key={view.row.id}
-          row={view.row}
-          current={view.current}
-          tabbable={view.tabbable}
-          position={view.position}
-          setSize={view.setSize}
-          renderRow={renderRow}
-          wrapRow={wrapRow}
-          onToggle={onToggle}
-          onTick={onTick}
-          onPick={onPick}
-          onFocusRow={onFocusRow}
-        />
-      ))}
+      {full
+        ? views.map((view) => (
+            <Row
+              flat={flat}
+              key={view.row.id}
+              row={view.row}
+              current={view.current}
+              tabbable={view.tabbable}
+              position={view.position}
+              setSize={view.setSize}
+              renderRow={renderRow}
+              wrapRow={wrapRow}
+              onToggle={onToggle}
+              onTick={onTick}
+              onPick={onPick}
+              onFocusRow={onFocusRow}
+            />
+          ))
+        : views.map((view) => (
+            <div
+              key={view.row.id}
+              aria-hidden
+              data-tree-plain={view.row.id}
+              className="mx-1 min-h-(--row-height) truncate pr-2 text-base leading-(--row-height) text-text-muted"
+              style={indentOf(view.row.depth, flat, true)}
+            >
+              {nameOf(view.row.item)}
+            </div>
+          ))}
     </div>
   );
 }
@@ -324,6 +379,9 @@ function RunInner<Item>({ flat, views, renderRow, wrapRow, onToggle, onTick, onP
 const Run = memo(RunInner, (before, after) => {
   if (
     before.flat !== after.flat ||
+    before.full !== after.full ||
+    before.watch !== after.watch ||
+    before.nameOf !== after.nameOf ||
     before.renderRow !== after.renderRow ||
     before.wrapRow !== after.wrapRow ||
     before.onToggle !== after.onToggle ||
@@ -336,6 +394,148 @@ const Run = memo(RunInner, (before, after) => {
   }
   return before.views.every((view, at) => view === after.views[at]);
 }) as typeof RunInner;
+
+/** The nearest ancestor that scrolls, which is what the tree is looked at through; none where the page itself scrolls. */
+function scrollerOf(element: HTMLElement): HTMLElement | null {
+  for (let at = element.parentElement; at !== null; at = at.parentElement) {
+    const { overflowY } = getComputedStyle(at);
+    if (overflowY === 'auto' || overflowY === 'scroll' || overflowY === 'overlay') return at;
+  }
+  return null;
+}
+
+/** Whether an element lies within some screens of the view: what an observer would say of it, for a run no observer has spoken of yet. */
+function liesWithin(element: HTMLElement, scroller: HTMLElement | null, screens: number): boolean {
+  if (element.getClientRects().length === 0) return false;
+  const view = scroller?.getBoundingClientRect();
+  const top = view?.top ?? 0;
+  const bottom = view?.bottom ?? window.innerHeight;
+  const room = (bottom - top) * screens;
+  const box = element.getBoundingClientRect();
+  return box.bottom >= top - room && box.top <= bottom + room;
+}
+
+/** The set with the keys added, or taken away; the same set where that changes nothing, so that nothing is drawn again for it. */
+function withKeys(set: ReadonlySet<string>, keys: readonly string[], add: boolean): ReadonlySet<string> {
+  if (keys.every((key) => set.has(key) === add)) return set;
+  const next = new Set(set);
+  for (const key of keys) {
+    if (add) next.add(key);
+    else next.delete(key);
+  }
+  return next;
+}
+
+interface RunWatch {
+  /** The run elements, by the id of the row each begins with. */
+  elements: Map<string, HTMLElement>;
+  /** The runs that were looked at, by an observer or by the first look: no other is looked at again. */
+  looked: Set<string>;
+}
+
+interface RunObservers {
+  scroller: HTMLElement | null;
+  drawing: IntersectionObserver;
+  keeping: IntersectionObserver;
+}
+
+/**
+ * Which runs lie near the view: those that come within `DRAW_WITHIN_SCREENS` of it, and stay so until they are more than
+ * `KEEP_WITHIN_SCREENS` away, which two observers of the one scroller say, each by the margin of its own. A run that no observer has
+ * spoken of is looked at when it is first drawn, before it is first painted, so that rows in view are never lines for a frame. Where
+ * a page has no observers, every run is near.
+ */
+function useNearRuns(windowed: boolean) {
+  const [near, setNear] = useState<ReadonlySet<string>>(NO_RUNS);
+  const [watching] = useState<RunWatch>(() => ({ elements: new Map(), looked: new Set() }));
+  const observers = useRef<RunObservers | null>(null);
+  const scroller = useRef<HTMLElement | null | undefined>(undefined);
+
+  // The observers are made when there is a run to watch, over the scroller that the first run lies in.
+  const observe = useCallback(() => {
+    if (!windowed || observers.current !== null) return;
+    const first = watching.elements.values().next();
+    if (first.done === true) return;
+    scroller.current ??= scrollerOf(first.value);
+    const root = scroller.current;
+    // What the last report of each run says is what counts: a run that left and came back in one report is near.
+    const report = (enters: boolean) => (entries: IntersectionObserverEntry[]) => {
+      const latest = new Map<string, boolean>();
+      for (const entry of entries) {
+        const key = (entry.target as HTMLElement).dataset.treeRun;
+        if (key === undefined) continue;
+        watching.looked.add(key);
+        latest.set(key, entry.isIntersecting);
+      }
+      const keys = [...latest].filter(([, inside]) => (enters ? inside : !inside)).map(([key]) => key);
+      if (keys.length > 0) setNear((before) => withKeys(before, keys, enters));
+    };
+    const made = {
+      scroller: root,
+      drawing: new IntersectionObserver(report(true), { root, rootMargin: `${DRAW_WITHIN_SCREENS * 100}% 0px` }),
+      keeping: new IntersectionObserver(report(false), { root, rootMargin: `${KEEP_WITHIN_SCREENS * 100}% 0px` }),
+    };
+    observers.current = made;
+    for (const element of watching.elements.values()) {
+      made.drawing.observe(element);
+      made.keeping.observe(element);
+    }
+  }, [windowed, watching]);
+
+  const watch = useCallback(
+    (key: string, element: HTMLElement | null) => {
+      if (!windowed) return;
+      if (element !== null) {
+        watching.elements.set(key, element);
+        observers.current?.drawing.observe(element);
+        observers.current?.keeping.observe(element);
+        observe();
+        if (!watching.looked.has(key)) {
+          watching.looked.add(key);
+          if (liesWithin(element, scroller.current ?? null, DRAW_WITHIN_SCREENS)) setNear((before) => withKeys(before, [key], true));
+        }
+        return;
+      }
+      const gone = watching.elements.get(key);
+      if (gone === undefined) return;
+      watching.elements.delete(key);
+      watching.looked.delete(key);
+      observers.current?.drawing.unobserve(gone);
+      observers.current?.keeping.unobserve(gone);
+      // A run of that name that comes again lies where it lies then: it is not near for what was said of the run that went.
+      setNear((before) => withKeys(before, [key], false));
+    },
+    [windowed, watching, observe],
+  );
+
+  useEffect(() => {
+    observe();
+    return () => {
+      observers.current?.drawing.disconnect();
+      observers.current?.keeping.disconnect();
+      observers.current = null;
+    };
+  }, [observe]);
+  return { near, watch };
+}
+
+/** The id of the row that an event happened in, if it happened in one. */
+function rowOfEvent(event: { target: EventTarget }): string | null {
+  return event.target instanceof Element ? (event.target.closest('[data-tree-row]')?.getAttribute('data-tree-row') ?? null) : null;
+}
+
+/**
+ * Draws the run of a row of a tree in full where it stands as plain lines, and gives the row: for what lies outside the tree and
+ * acts on a row that may be far from the view (it scrolls to it, or gives it the keyboard). Where the row is drawn already it is
+ * given as it is. A row of no tree is not found.
+ */
+export function reachRow(id: string, within: ParentNode = document): HTMLElement | null {
+  const named = (attribute: string) => `[${attribute}="${CSS.escape(id)}"]`;
+  const row = within.querySelector<HTMLElement>(named('data-tree-row'));
+  if (row !== null) return row;
+  within.querySelector(named('data-tree-plain'))?.dispatchEvent(new Event(REACH_ROW, { bubbles: true }));
+  return within.querySelector<HTMLElement>(named('data-tree-row'));
+}
 
 export function Tree<Item>({
   flat = false,
@@ -352,7 +552,13 @@ export function Tree<Item>({
 }: TreeProps<Item>) {
   const container = useRef<HTMLDivElement>(null);
   const [focusId, setFocusId] = useState<string | null>(null);
+  // The row that something inside has the focus of, that was right-clicked or dragged over, and the row that is carried: their runs are
+  // drawn in full whatever the observers say, for a menu, a field or a drag that is theirs would be taken away with them.
+  const [touchedId, setTouchedId] = useState<string | null>(null);
+  const [carriedId, setCarriedId] = useState<string | null>(null);
   const typed = useRef({ text: '', at: 0 });
+  const windowed = typeof IntersectionObserver !== 'undefined';
+  const { near, watch } = useNearRuns(windowed);
 
   // Where each row stands among the rows under the same one, for a screen reader's "3 of 7".
   const [positionMemory] = useState(newPositionsMemory);
@@ -384,6 +590,12 @@ export function Tree<Item>({
   useEffect(() => { pick.current = onPick; }, [onPick]);
   const picking = onPick !== undefined;
   const onChoice = useCallback((row: TreeRow<Item>) => { if (row.disabled !== true && row.tickLocked !== true) pick.current?.(row); }, []);
+  // And the name of a row, for the lines that stand for rows far from the view.
+  const names = useRef(nameOf);
+  useEffect(() => {
+    names.current = nameOf;
+  }, [nameOf]);
+  const nameOfRow = useCallback((item: Item) => names.current(item), []);
 
   // Each row as what it is drawn from, the same object as before where nothing about it changed, in runs.
   const [kept] = useState(() => new Map<string, RowView<Item>>());
@@ -426,19 +638,55 @@ export function Tree<Item>({
     return made;
   }, [rows, currentId, tabId, places, kept]);
 
+  // The runs that are drawn in full: those near the view, and those of the rows the tree must reach.
+  const full = useMemo(() => {
+    const reach = [tabId, currentId, touchedId, carriedId].filter((id): id is string => id !== null);
+    const keys = new Set<string>();
+    for (const views of runs) {
+      const key = views[0]?.row.id;
+      if (key !== undefined && reach.some((id) => views.some((view) => view.row.id === id))) keys.add(key);
+    }
+    return keys;
+  }, [runs, tabId, currentId, touchedId, carriedId]);
+
   const elementOf = useCallback(
     (id: string) => container.current?.querySelector<HTMLElement>(`[data-tree-row="${CSS.escape(id)}"]`) ?? null,
     [],
   );
 
+  // A row that is to be given the keyboard or scrolled to is drawn first, in the same breath: the run it lies in is made in full before
+  // the focus or the scroll goes to it, whatever the observers say.
   const focusRow = useCallback(
     (id: string | undefined) => {
       if (id === undefined) return;
-      setFocusId(id);
+      if (elementOf(id) === null) flushSync(() => setFocusId(id));
+      else setFocusId(id);
       elementOf(id)?.focus();
     },
     [elementOf],
   );
+  const reach = useCallback(
+    (id: string) => {
+      if (elementOf(id) === null) flushSync(() => setTouchedId(id));
+    },
+    [elementOf],
+  );
+  useEffect(() => {
+    const tree = container.current;
+    if (tree === null) return;
+    const onReach = (event: Event) => {
+      const id = event.target instanceof Element ? event.target.getAttribute('data-tree-plain') : null;
+      if (id === null) return;
+      event.stopPropagation();
+      reach(id);
+    };
+    tree.addEventListener(REACH_ROW, onReach);
+    return () => tree.removeEventListener(REACH_ROW, onReach);
+  }, [reach]);
+  const onTouch = (event: FocusEvent<HTMLDivElement> | MouseEvent<HTMLDivElement> | DragEvent<HTMLDivElement>) => {
+    const id = rowOfEvent(event);
+    if (id !== null) setTouchedId(id);
+  };
 
   // The row of the screen in view is brought into view when the screen changes.
   useEffect(() => {
@@ -528,12 +776,27 @@ export function Tree<Item>({
   };
 
   return (
-    <div ref={container} role="tree" aria-label={label} className={cx('flex flex-col', className)} onKeyDown={onKeyDown}>
+    <div
+      ref={container}
+      role="tree"
+      aria-label={label}
+      className={cx('flex flex-col', className)}
+      onKeyDown={onKeyDown}
+      onFocus={onTouch}
+      onContextMenu={onTouch}
+      onDragEnter={onTouch}
+      onDragStart={(event) => setCarriedId(rowOfEvent(event))}
+      onDragEnd={() => setCarriedId(null)}
+      onDrop={() => setCarriedId(null)}
+    >
       {runs.map((views) => (
         <Run
           flat={flat}
           key={views[0]?.row.id}
           views={views}
+          full={!windowed || full.has(views[0]?.row.id ?? '') || near.has(views[0]?.row.id ?? '')}
+          watch={watch}
+          nameOf={nameOfRow}
           renderRow={renderRow}
           wrapRow={wrapRow}
           onToggle={onToggle}

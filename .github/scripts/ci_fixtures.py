@@ -89,7 +89,15 @@ def fixture_plan(planned):
 
 def target_commands(path):
     selected = [shlex.split(line, comments=True) for line in Path(path).read_text().splitlines()]
-    return [["cargo", "test", *line[1:]] for line in selected if line and line[0] == "test"]
+    planned = [["cargo", "test", *line[1:]] for line in selected if line and line[0] == "test"]
+    shards = [line[1] for line in selected if len(line) > 1 and line[0] == "shard"]
+    if shards:
+        metadata = json.loads(subprocess.run(
+            ["cargo", "metadata", "--locked", "--no-deps", "--format-version=1"],
+            check=True, capture_output=True, text=True).stdout)
+        for shard in shards:
+            planned += SHARDS.commands(metadata, shard)
+    return planned
 
 
 def describe_fixtures(planned):

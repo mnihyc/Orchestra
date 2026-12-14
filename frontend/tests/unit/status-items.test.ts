@@ -6,6 +6,7 @@ import { loadWorkspace, saveWorkspace } from '@/features/workbench/persistence';
 import { shippedLayout } from '@/features/workbench/Arrangements';
 import { useWorkbench } from '@/features/workbench/store';
 import { statusContext } from './status-items-fixtures';
+import { planProvider } from './provider-plan-fixtures';
 
 it('prefers reported output counts and explicitly marks the streamed estimate', () => {
   const context = statusContext();
@@ -33,14 +34,15 @@ it('omits idle turn measurements and unknown cost, and preserves a priced estima
   expect(STATUS_ITEMS.find((item) => item.id === 'thread_cost')?.read(context)).toBeNull();
 });
 
-it('keeps a paused turn’s usage breakdown and frozen working time while omitting its speed', () => {
+it('keeps a paused turn’s usage breakdown and the wait of its oldest request on the one clock while omitting its speed', () => {
   const context = statusContext();
   if (context.turn === null) throw new Error('The current turn is required');
   context.thread.state = 'waiting_approval';
   context.turn.waiting_since = '2026-10-25T00:00:07Z';
   context.now = Date.parse('2026-10-25T00:10:07Z');
   expect(STATUS_ITEMS.find((item) => item.id === 'speed')?.read(context)).toBeNull();
-  expect(STATUS_ITEMS.find((item) => item.id === 'elapsed')?.read(context)?.text).toBe('7s');
+  // The clock counts how long the oldest waiting request has waited (ten minutes), not the working time the wait froze.
+  expect(STATUS_ITEMS.find((item) => item.id === 'elapsed')?.read(context)?.text).toBe('10m');
   expect(STATUS_ITEMS.find((item) => item.id === 'usage')?.read(context)?.text).toBe('Usage');
 });
 
@@ -75,4 +77,14 @@ it('says how full the context is as a share of its window, and as the tokens alo
   expect(read({ context_used: 152_000, context_window: 400_000 })?.text).toBe('Context 38%');
   expect(read({ context_used: 152_000, context_window: null })?.text).toBe('Context 152k');
   expect(read({ context_used: null, context_window: 400_000 })).toBeNull();
+});
+
+it('marks the usage chip with the program\'s standing warning and says it in the chip\'s tooltip', () => {
+  const provider = planProvider();
+  const read = (usageReport?: 'warning' | 'rejected' | null) => STATUS_ITEMS.find((item) => item.id === 'provider_window')?.read({ ...statusContext(), provider, ...(usageReport === undefined ? {} : { usageReport }) });
+  expect(read()).toMatchObject({ warning: false });
+  expect(read()?.hint).toBeUndefined();
+  expect(read(null)?.hint).toBeUndefined();
+  expect(read('warning')).toMatchObject({ warning: true, hint: expect.stringContaining('near its limit') as string });
+  expect(read('rejected')).toMatchObject({ warning: true, hint: expect.stringContaining('at its limit') as string });
 });

@@ -273,6 +273,125 @@ async fn an_input_that_says_nothing_or_too_much_is_refused() {
     assert_eq!(huge.code, ErrorCode::RequestInvalid);
 }
 
+/// The sender's saved draft of a thread goes with an input only when the request says it was sent; any other input, and a refused one, leaves it.
+#[tokio::test]
+async fn an_accepted_input_takes_the_senders_draft_with_it_and_a_refused_one_leaves_it() {
+    use orch_api_contract::threads::{
+        ThreadDraftGet, ThreadDraftSet, ThreadDraftSetBody, ThreadInputCreate,
+        ThreadInputCreateBody,
+    };
+    let s = Scene::new().await;
+    let id = s.thread().await.base.id;
+    let save = |words: &str| {
+        let body = ThreadDraftSetBody {
+            native_action: None,
+            content: text(words),
+            delivery: Delivery::Queue,
+            review_comments: None,
+        };
+        let app = &s.rig.world.app;
+        let token = s.ada.token.clone();
+        let words = words.to_owned();
+        async move {
+            app.call(ThreadDraftSet, &[&id])
+                .token(&token)
+                .body(&body)
+                .send()
+                .await
+                .ok();
+            words
+        }
+    };
+    let draft = || async {
+        s.rig
+            .world
+            .app
+            .call(ThreadDraftGet, &[&id])
+            .token(&s.ada.token)
+            .send()
+            .await
+            .ok()
+    };
+
+    // A refused input (it says nothing) leaves the draft as it was.
+    save("Look into it").await;
+    let refused = s
+        .say(&s.ada, id, "", Delivery::Queue, "none")
+        .await
+        .problem();
+    assert_eq!(refused.code, ErrorCode::RequestInvalid);
+    assert_eq!(
+        draft().await.expect("the draft stays").content,
+        text("Look into it")
+    );
+
+    // An input that does not say the draft was sent (a retry, another device, a key) leaves it.
+    let plain = s
+        .say(&s.ada, id, "Something else", Delivery::Queue, "plain")
+        .await;
+    assert_eq!(plain.status, 201);
+    assert_eq!(
+        draft().await.expect("the draft stays").content,
+        text("Look into it")
+    );
+
+    // Another person's draft is theirs and stays when the sender's goes with their input.
+    s.rig
+        .world
+        .app
+        .call(ThreadDraftSet, &[&id])
+        .token(&s.eve.token)
+        .body(&ThreadDraftSetBody {
+            native_action: None,
+            content: text("Eve's own"),
+            delivery: Delivery::Queue,
+            review_comments: None,
+        })
+        .send()
+        .await
+        .ok();
+    let send = |client_id: &str| {
+        s.rig
+            .world
+            .app
+            .call(ThreadInputCreate, &[&id])
+            .token(&s.ada.token)
+            .body(&ThreadInputCreateBody {
+                plan: false,
+                content: text("Look into it"),
+                delivery: Delivery::Queue,
+                client_id: client_id.to_owned(),
+                bypass: None,
+                native_action: None,
+                draft_sent: true,
+            })
+            .send()
+    };
+    assert_eq!(send("sent").await.status, 201);
+    assert!(draft().await.is_none(), "the draft went with the input");
+    let theirs = s
+        .rig
+        .world
+        .app
+        .call(ThreadDraftGet, &[&id])
+        .token(&s.eve.token)
+        .send()
+        .await
+        .ok();
+    assert_eq!(
+        theirs.expect("Eve's draft stays").content,
+        text("Eve's own")
+    );
+
+    // A repeated value answers the input that stands and takes nothing more: what was written since stays.
+    save("The next message").await;
+    assert_eq!(send("sent").await.status, 200);
+    assert_eq!(
+        draft().await.expect("the next draft stays").content,
+        text("The next message")
+    );
+}
+
 #[tokio::test]
 async fn a_steer_goes_into_the_turn_that_runs_and_an_interrupt_stops_it_and_goes_first() {
     let s = Scene::new().await;
@@ -2230,6 +2349,7 @@ fn input_request(
     words: &str,
 ) -> orch_api_contract::threads::ThreadInputCreateBody {
     orch_api_contract::threads::ThreadInputCreateBody {
+        draft_sent: false,
         content: text(words),
         delivery: Delivery::Queue,
         client_id: client_id.to_owned(),
