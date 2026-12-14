@@ -134,13 +134,15 @@ it('lets a person inspect why the sole current agent cannot run', async () => {
   expect(row).toHaveAccessibleDescription('Executor Builder version 2 is missing.');
 });
 
-it('says why an agent that does not work with the provider is off where that is known, and says nothing where it is not', async () => {
+it('says why an agent that does not work with the provider is off: its own reason where it has one, else that the provider does not offer it', async () => {
   const choices = [agent('a0', 'Codex'), agent('a3', 'Claude Code'), agent('a1', 'Earlier agent', { fits: false, usable: false, reason: 'disabled' }), agent('a2', 'Other agent', { fits: false, usable: false })];
   show(<AgentChip choices={choices} value="a0" name="Codex" provider="OpenAI third" onChoose={vi.fn()} open />);
   const menu = await screen.findByRole('menu', { name: i18n.t('composer.row.agentName') });
   const earlier = within(menu).getByRole('menuitemradio', { name: /^Earlier agent/ });
   expect(earlier).toBeDisabled(); expect(earlier.closest('li')).toHaveTextContent(i18n.t('composer.pick.agent.why.disabled'));
-  expect(within(menu).getByRole('menuitemradio', { name: 'Other agent' }).closest('li')).not.toHaveTextContent(i18n.t('composer.pick.agent.why.disabled'));
+  const other = within(menu).getByRole('menuitemradio', { name: /^Other agent/ }).closest('li');
+  expect(other).toHaveTextContent(i18n.t('composer.pick.agent.why.notOffered'));
+  expect(other).not.toHaveTextContent(i18n.t('composer.pick.agent.why.disabled'));
 });
 
 it('shows a provider that runs one agent only as that agent, chosen and not to be changed', () => {

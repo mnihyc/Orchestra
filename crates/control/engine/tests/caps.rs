@@ -948,8 +948,12 @@ async fn a_report_applied_again_after_a_rolled_back_try_still_stops_the_turn_its
     .await;
     clock.advance(Duration::from_std(check_every).unwrap());
     let event = reported(start.turn_id, 1_500);
+    // As a connector stamps it: the opening the engine admitted for the session.
+    let opening = world
+        .opening_of_report(world.segment_of(thread).await, &event)
+        .await;
     let delivered = orch_link::streams::DeliveredEvent {
-        native_opening_id: None,
+        native_opening_id: opening,
         seq: 1_000,
         at: orch_types::Time::new(world.clock.now()),
         kind: event.kind().as_str().to_owned(),
