@@ -41,7 +41,7 @@ for (const locale of ['en', 'zh-CN'] as const) for (const theme of ['light', 'da
     await expect(recovery).toContainText(words.startRecovery.held);
     await expect(page.getByText(`${words.startRecovery.filesFailed.replace('{{environment}}', 'Sandbox')} ${words.startRecovery.held}`, { exact: true })).toHaveCount(1);
     await expect(page.getByText(TEXT, { exact: true })).toBeVisible();
-    await expect(page.getByText(words.source.prepare.pending, { exact: true })).toHaveCount(0);
+    await expect(page.getByText((locale === 'en' ? 'The source is waiting to be prepared' : '源代码等待准备'), { exact: true })).toHaveCount(0);
     await expect(page.getByText(/file job's environment changed/)).toHaveCount(0);
     await info.attach(`failed-setup-${way}-${locale}-${theme}-${width}.png`, { body: await page.screenshot({ fullPage: true }), contentType: 'image/png' });
     if (way === 'retry') {
@@ -60,13 +60,11 @@ for (const locale of ['en', 'zh-CN'] as const) for (const theme of ['light', 'da
         })());
       });
       await recovery.getByRole('button', { name: words.startRecovery.elsewhere, exact: true }).click();
-      const dialog = page.getByRole('dialog');
-      await expect(dialog).toBeVisible();
-      await dialog.getByRole('combobox', { name: words.change.where.label, exact: true }).click();
-      await page.getByRole('option', { name: words.changeCompact.destination.use, exact: true }).click();
-      await dialog.getByRole('combobox', { name: words.change.where.another, exact: true }).click();
-      await dialog.getByRole('combobox', { name: words.change.where.another, exact: true }).fill('Workspace');
+      // Run somewhere else asks where the thread works: its list of environments is open at once, and the choice of one opens the plan of the switch.
       await page.getByRole('option', { name: /^Workspace\b/ }).click();
+      const dialog = page.getByRole('dialog', { name: words.change.title.switch.replace('{{name}}', 'Main thread'), exact: true });
+      await expect(dialog).toBeVisible();
+      await expect(dialog.getByRole('combobox', { name: words.change.where.another, exact: true })).toHaveValue('Workspace');
       // Explicitly choose not to copy from the failed setup in the reviewed plan.
       await dialog.getByRole('radio', { name: words.changeCompact.files.none, exact: true }).click();
       const confirm = dialog.getByRole('button', { name: words.change.confirm.switch, exact: true });

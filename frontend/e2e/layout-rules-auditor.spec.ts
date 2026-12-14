@@ -1,7 +1,7 @@
 /** Negative controls prove the rules fail for the owner's classes rather than merely taking screenshots. */
 import { expect, test } from '@playwright/test';
 import { inspectLayout, trackLayoutPointer, type LayoutInput } from './layout-rules-dom.ts';
-import { auditHighlightedOptions, auditHoverIcons, auditOpenMenus, auditPage, duplicateAccessibleNames, pressLayoutKey } from './layout-rules-helpers.ts';
+import { auditHighlightedOptions, crashedSections, auditHoverIcons, auditOpenMenus, auditPage, duplicateAccessibleNames, pressLayoutKey } from './layout-rules-helpers.ts';
 
 const input: LayoutInput = { duplicateAllowList: [], rawValues: ['mock-large', 'on_request'] };
 
@@ -813,4 +813,13 @@ test('a wrapping row retains its first heading line and cannot hide displaced bu
     }, { kind: displacement, origin });
     expect((await page.evaluate(inspectLayout, { ...input, mode: 'icons' as const })).faults.map((fault) => fault.text)).toEqual(['Heading actions']);
   }
+});
+
+test('a section that crashed into its error boundary after the first heading is reported', async ({ page }) => {
+  await page.setContent('<main><h1>Members</h1><section><p>Fine</p></section><section><div role="alert">This part could not be displayed. Try again; your other work is still open.</div></section></main>');
+  expect((await crashedSections(page, 'en')).map((fault) => fault.rule)).toEqual(['crashed-section']);
+  await page.setContent('<main><h1>Members</h1><div role="alert">此部分暂时无法显示。请重试；其他工作仍保持打开。</div></main>');
+  expect((await crashedSections(page, 'zh-CN')).map((fault) => fault.rule)).toEqual(['crashed-section']);
+  await page.setContent('<main><h1>Members</h1><p>Everything shows.</p></main>');
+  expect(await crashedSections(page, 'en')).toEqual([]);
 });

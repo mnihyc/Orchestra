@@ -210,7 +210,7 @@ async fn change(
     audit_machine(
         &ctx,
         &mut tx,
-        AuditAction::MachineGatewayChanged,
+        orch_db::audit::action!(AuditAction::MachineGatewayChanged),
         id,
         &format!(
             "{who} changed the primary gateway of {} to {called}",

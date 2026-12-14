@@ -25,6 +25,7 @@ orch-agent-contract.workspace = true
 orch-agent-programs.workspace = true
 orch-api-contract.workspace = true
 orch-config.workspace = true
+orch-heap.workspace = true
 orch-connector-core.workspace = true
 orch-envhost.workspace = true
 orch-executor-codex.workspace = true
@@ -56,6 +57,10 @@ url.workspace = true
 [target.'cfg(unix)'.dependencies]
 orch-driver-docker.workspace = true
 
+# The static Linux build's allocator (musl's own is slow under many threads and large heaps).
+[target.'cfg(target_env = "musl")'.dependencies]
+mimalloc.workspace = true
+
 [dev-dependencies]
 orch-model-contract.workspace = true
 orch-db.workspace = true
@@ -68,6 +73,7 @@ hyper-util.workspace = true
 orch-link.workspace = true
 orch-testkit.workspace = true
 tempfile.workspace = true
+tokio-util.workspace = true
 tokio-rustls.workspace = true
 
 [build-dependencies]

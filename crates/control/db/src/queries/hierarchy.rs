@@ -75,7 +75,7 @@ pub async fn thread_environments(
 /// The nodes `ids` and every node on the way from their root orgs down to
 /// them, each once. A node that does not exist is not among them.
 pub async fn with_ancestors(conn: &mut Conn, ids: &[Id]) -> Result<Vec<NodeRow>, DbError> {
-    if super::read_facts::with_opening(conn, |_| ()).is_some() {
+    if super::read_facts::with_ancestry(conn, |_| ()).is_some() {
         return Ok(governed_rows(conn, ids)
             .await?
             .into_iter()
@@ -139,7 +139,7 @@ pub async fn with_ancestor_governance(
 }
 
 async fn governed_rows(conn: &mut Conn, ids: &[Id]) -> Result<Vec<GovernedNode>, DbError> {
-    if let Some(rows) = super::read_facts::with_opening(conn, |facts| {
+    if let Some(rows) = super::read_facts::with_ancestry(conn, |facts| {
         let mut ancestors = std::collections::BTreeSet::new();
         for id in ids {
             ancestors.extend(facts.ancestors.get(id)?.node.path.iter().copied());
@@ -154,7 +154,7 @@ async fn governed_rows(conn: &mut Conn, ids: &[Id]) -> Result<Vec<GovernedNode>,
         return Ok(rows);
     }
     let rows: Vec<GovernedNode> = ancestor_rows(conn, ids).await?;
-    let _ = super::read_facts::with_opening(conn, |facts| {
+    let _ = super::read_facts::with_ancestry(conn, |facts| {
         facts
             .ancestors
             .extend(rows.iter().map(|row| (row.node.id, row.clone())));
@@ -323,6 +323,7 @@ pub async fn archive_by(
     by: Option<Id>,
     at: DateTime<Utc>,
 ) -> Result<bool, DbError> {
+    crate::pool::discard_attempt_facts();
     let done = sqlx::query(
         "UPDATE nodes SET archived_at = $3, archived_by = $2, revision = revision + 1, updated_at = $3
           WHERE id = $1 AND archived_at IS NULL",
@@ -338,6 +339,7 @@ pub async fn archive_by(
 /// Brings `id` back from the archive. The answer says whether it was
 /// archived itself.
 pub async fn unarchive(conn: &mut Conn, id: Id, at: DateTime<Utc>) -> Result<bool, DbError> {
+    crate::pool::discard_attempt_facts();
     let done = sqlx::query(
         "UPDATE nodes SET archived_at = NULL, archived_by = NULL, revision = revision + 1, updated_at = $2
           WHERE id = $1 AND archived_at IS NOT NULL",
@@ -357,6 +359,7 @@ pub async fn set_first_owner(
     owner: Id,
     at: DateTime<Utc>,
 ) -> Result<(), DbError> {
+    crate::pool::discard_attempt_facts();
     sqlx::query(
         "UPDATE nodes SET owner_id = $2, revision = revision + 1, updated_at = $3 WHERE id = $1",
     )
@@ -756,6 +759,7 @@ pub struct NewNode<'a> {
 /// of its tree. The Owners row and the epoch are the caller's (the access
 /// engine writes them). A parent that is not there is a missing reference.
 pub async fn create(conn: &mut Conn, new: &NewNode<'_>) -> Result<(), DbError> {
+    crate::pool::discard_attempt_facts();
     let title_source = if new.name_by_person { "user" } else { "auto" };
     let inserted = match new.parent {
         None => sqlx::query(
@@ -836,6 +840,7 @@ pub async fn create(conn: &mut Conn, new: &NewNode<'_>) -> Result<(), DbError> {
 /// row is never held while the transaction runs. What is returned is the
 /// number it takes unless another commit of that tree comes first.
 pub async fn stamp(conn: &mut Conn, node: Id) -> Result<i64, DbError> {
+    crate::pool::discard_attempt_facts();
     let (_org, seq): (Id, i64) = sqlx::query_as(
         "WITH node AS MATERIALIZED (SELECT id, org_id FROM nodes WHERE id = $1 FOR NO KEY UPDATE)
          SELECT n.org_id, COALESCE((SELECT o.tree_seq FROM orgs o WHERE o.node_id = n.org_id), 0) + 1
@@ -915,6 +920,7 @@ pub async fn change_text(
     expected: i64,
     at: DateTime<Utc>,
 ) -> Result<Option<i64>, DbError> {
+    crate::pool::discard_attempt_facts();
     Ok(sqlx::query_scalar(
         "UPDATE nodes SET name = COALESCE($2, name), description = COALESCE($3, description),
                 title_source = CASE WHEN $2::text IS NULL THEN title_source ELSE 'user' END,
@@ -1077,6 +1083,7 @@ pub async fn move_under(
     parent: Id,
     at: DateTime<Utc>,
 ) -> Result<(), DbError> {
+    crate::pool::discard_attempt_facts();
     sqlx::query(
         "UPDATE nodes SET path = (SELECT p.path FROM nodes p WHERE p.id = $2)
                                  || path[array_position(path, $1)::int:array_upper(path, 1)]
@@ -1773,12 +1780,17 @@ pub async fn delete_shortcut(conn: &mut Conn, id: Id) -> Result<bool, DbError> {
 
 /// What is known of a thing a shortcut points to that does not open for its reader: whether it is gone (deleted, to
 /// the trash or for good, or lying in a place that was), and the root org it lies in, where it still lies anywhere.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ClosedTarget {
     /// Whether it is gone; a thing restored from the trash is no longer gone.
     pub gone: bool,
     /// Its root org.
     pub org_id: Option<Id>,
+    /// What it is called: a place's or a thread's name, a document's title, a chat's name; as it was when it went.
+    /// Never told to a reader as such: only to one who would find it in the trash where it lies.
+    pub name: Option<String>,
+    /// Where it lies: a place's or a thread's parent, a document's place; none for a chat.
+    pub place: Option<Id>,
 }
 
 /// What is known of the things named by kind and identity that do not open for a reader: each is looked up by its
@@ -1791,7 +1803,11 @@ pub async fn closed_targets(
         return Ok(std::collections::HashMap::new());
     }
     let (kinds, ids): (Vec<String>, Vec<Id>) = targets.iter().cloned().unzip();
-    let rows: Vec<(String, Id, Option<Id>, bool)> = sqlx::query_as(
+    #[allow(
+        clippy::type_complexity,
+        reason = "one row of the statement, as it is selected"
+    )]
+    let rows: Vec<(String, Id, Option<Id>, bool, Option<String>, Option<Id>)> = sqlx::query_as(
         "WITH wanted(kind, id) AS (SELECT * FROM unnest($1::text[], $2::uuid[]))
          SELECT w.kind, w.id,
                 CASE w.kind
@@ -1808,7 +1824,15 @@ pub async fn closed_targets(
                      WHERE c.id = w.id AND (SELECT state.live FROM orch_path_state(p.path) state))
                   ELSE EXISTS (
                     SELECT 1 FROM nodes n
-                     WHERE n.id = w.id AND (SELECT state.live FROM orch_path_state(n.path) state)) END AS gone
+                     WHERE n.id = w.id AND (SELECT state.live FROM orch_path_state(n.path) state)) END AS gone,
+                CASE w.kind
+                  WHEN 'document' THEN (SELECT d.title FROM documents d WHERE d.id = w.id)
+                  WHEN 'chat' THEN (SELECT c.name FROM chats c WHERE c.id = w.id)
+                  ELSE (SELECT n.name FROM nodes n WHERE n.id = w.id) END AS name,
+                CASE w.kind
+                  WHEN 'document' THEN (SELECT d.node_id FROM documents d WHERE d.id = w.id)
+                  WHEN 'chat' THEN NULL::uuid
+                  ELSE (SELECT n.parent_id FROM nodes n WHERE n.id = w.id) END AS place
            FROM wanted w",
     )
     .bind(&kinds)
@@ -1817,7 +1841,17 @@ pub async fn closed_targets(
     .await?;
     Ok(rows
         .into_iter()
-        .map(|(kind, id, org_id, gone)| ((kind, id), ClosedTarget { gone, org_id }))
+        .map(|(kind, id, org_id, gone, name, place)| {
+            (
+                (kind, id),
+                ClosedTarget {
+                    gone,
+                    org_id,
+                    name,
+                    place,
+                },
+            )
+        })
         .collect())
 }
 
@@ -2117,6 +2151,7 @@ pub async fn kept_archive_states(conn: &mut Conn, group: Id) -> Result<Vec<KeptA
 
 /// Puts back how the nodes stood before a deletion, once they are brought back, and forgets it.
 pub async fn put_back_archive_states(conn: &mut Conn, kept: &[KeptArchive]) -> Result<(), DbError> {
+    crate::pool::discard_attempt_facts();
     let ids: Vec<Id> = kept.iter().map(|one| one.id).collect();
     let at: Vec<Option<DateTime<Utc>>> = kept.iter().map(|one| one.archived_at).collect();
     let by: Vec<Option<Id>> = kept.iter().map(|one| one.archived_by).collect();
@@ -2153,6 +2188,7 @@ pub async fn delete_subtree_by(
     by: Option<Id>,
     at: DateTime<Utc>,
 ) -> Result<i64, DbError> {
+    crate::pool::discard_attempt_facts();
     let group = orch_types::new_id();
     let done=sqlx::query("UPDATE nodes SET deleted_at=$3,deleted_by=$2,deletion_id=$4,updated_at=$3 WHERE $1=ANY(path) AND deleted_at IS NULL")
         .bind(node).bind(by).bind(at).bind(group).execute(&mut *conn).await?;
@@ -2367,6 +2403,7 @@ pub async fn restore_prepared_subtree_before<E: From<DbError>>(
     at: DateTime<Utc>,
     before: impl FnOnce() -> Result<(), E>,
 ) -> Result<i64, E> {
+    crate::pool::discard_attempt_facts();
     let ids = prepared.nodes.iter().map(|row| row.id).collect::<Vec<_>>();
     before()?;
     let restored: Vec<Id> = sqlx::query_scalar("UPDATE nodes SET deleted_at=NULL,deleted_by=NULL,deletion_id=NULL,updated_at=$3,archived_at=CASE WHEN id=$1 THEN COALESCE(archived_at,$3) ELSE archived_at END,archived_by=CASE WHEN id=$1 THEN COALESCE(archived_by,$4) ELSE archived_by END WHERE id=ANY($5) AND deleted_at IS NOT NULL AND (($2::uuid IS NULL AND id=$1) OR deletion_id=$2) RETURNING id")
@@ -2403,6 +2440,7 @@ pub async fn move_members_up(
     by: Id,
     at: DateTime<Utc>,
 ) -> Result<i64, DbError> {
+    crate::pool::discard_attempt_facts();
     let moved: Vec<Id> = sqlx::query_scalar(
         "UPDATE org_members m SET domain_id = $2, moved_at = $4, moved_by = $3
            FROM nodes d
@@ -2967,6 +3005,7 @@ pub mod testing {
         name: &str,
         owner: Id,
     ) -> Result<(), DbError> {
+        crate::pool::discard_attempt_facts();
         match parent {
             None => {
                 sqlx::query(
@@ -3097,6 +3136,7 @@ pub mod testing {
         by: Id,
         at: DateTime<Utc>,
     ) -> Result<(), DbError> {
+        crate::pool::discard_attempt_facts();
         sqlx::query("UPDATE nodes SET deleted_at = $3, deleted_by = $2 WHERE $1 = ANY(path)")
             .bind(id)
             .bind(by)

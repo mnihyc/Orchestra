@@ -67,7 +67,7 @@ pub fn place(access: &Access, base: &Path, path: &str, need: Need) -> Result<Pla
             "the path has a NUL character".to_owned(),
         ));
     }
-    let shown = Access::absolute(path, base);
+    let shown = access.absolute(path, base);
     let real = access.permit(&shown, need)?;
     Ok(Place { shown, real })
 }
@@ -662,6 +662,7 @@ mod tests {
                 tool_set: ToolSet::Plain,
                 directory: rig.work.display().to_string(),
                 cwd: None,
+                program_directory: None,
                 sandbox_mode: mode,
                 mounts,
                 generation: None,

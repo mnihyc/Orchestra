@@ -23,9 +23,13 @@ async function open(page: Page): Promise<void> {
 test('the three levels are explained, and every way out begins off', async ({ page }) => {
   await signIn(page);
   await page.goto(`/thread/${ACME.mainThread}`);
-  await page.getByRole('button',{name:'Notifications for this thread',exact:true}).click();
+  // A thread's notifications are in its menu, which opens them in a dialog with the thread's bell.
+  await page.locator('[data-thread-header] [data-thread-more]').click();
+  await page.getByRole('menuitem',{name:'Notifications for this thread',exact:true}).click();
+  const notifications=page.getByRole('dialog',{name:'Notifications for this thread',exact:true});
+  await notifications.getByRole('button',{name:'Notifications for this thread',exact:true}).click();
   await page.getByRole('menuitemradio',{name:'All',exact:true}).click();
-  await expect(page.getByRole('button',{name:'Notifications for this thread',exact:true})).toHaveAccessibleDescription('All');
+  await expect(notifications.getByRole('button',{name:'Notifications for this thread',exact:true})).toHaveAccessibleDescription('All');
   await page.goto('/settings/notifications');
   const exceptions=page.getByRole('list',{name:'Exceptions',exact:true});
   await exceptions.getByRole('combobox').click();
@@ -230,7 +234,11 @@ test('a webhook of one’s own is added, said wrong at its fields, changed, test
   // Changed: the secret that is set is said, and left empty it stays.
   await mine.getByRole('button', { name: 'Edit' }).click();
   const edit = page.getByRole('dialog', { name: 'Change My room' });
-  await expect(edit.getByText('A secret is set. Leave this empty to keep it, or type a new one.')).toBeVisible();
+  // The saved secret shows as dots that are set, with Replace beside it.
+  const secret = edit.locator('[data-secret-set]');
+  await expect(secret.getByRole('textbox')).toHaveValue('•'.repeat(12));
+  await expect(secret.getByText('Set', { exact: true })).toBeVisible();
+  await expect(secret.getByRole('button', { name: 'Replace', exact: true })).toBeVisible();
   await edit.getByLabel('Name').fill('Our room');
   await edit.getByLabel('Address').fill('https://hooks.example.org/fail');
   await edit.getByRole('button', { name: 'Save' }).click();

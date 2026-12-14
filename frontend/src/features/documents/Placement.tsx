@@ -15,13 +15,14 @@ import { EmptyState } from '@/ui/EmptyState';
 import { moveDocument, previewMove, previewPrivate, setPrivate, type Document } from '@/api/documents';
 import { LossLine, organizationOf } from '@/features/org/Move';
 import { holds } from '@/lib/permissions';
+import { useTreeBelow, useTreeFind } from '@/realtime/live';
 import { useOrgTree } from '@/realtime/stores/tree';
 import { Button } from '@/ui/Button';
 import { Choice } from '@/ui/Choice';
 import { ConfirmDialog } from '@/ui/ConfirmDialog';
 import { cx } from '@/ui/cx';
 import { Dialog } from '@/ui/Dialog';
-import { ErrorAlert } from '@/ui/ErrorState';
+import { ErrorAlert, ErrorState } from '@/ui/ErrorState';
 import { Input } from '@/ui/Input';
 import { SkeletonRows } from '@/ui/Skeleton';
 import { toast } from '@/ui/Toast';
@@ -84,6 +85,9 @@ export function MoveDialog({ doc, open, onOpenChange }: DialogProps) {
   const root = doc.path[0]?.id ?? null;
   const tree = useOrgTree(root);
   const [query, setQuery] = useState('');
+  // Every place of the org is a place to choose, whether or not the left bar has its branch open; the words go to the server too.
+  const below = useTreeBelow(open ? root : null, root);
+  useTreeFind(open ? root : null, query);
   const [target, setTarget] = useState<string | null>(null);
   const places = useMemo(
     () =>
@@ -128,7 +132,9 @@ export function MoveDialog({ doc, open, onOpenChange }: DialogProps) {
       <div className="flex flex-col gap-3">
         <Input label={t('documents.move.search')} value={query} onChange={(event) => setQuery(event.target.value)} />
         <div className="max-h-(--list-max-height) overflow-y-auto rounded-lg border border-border">
-          {places.length === 0 && <EmptyState compact className="px-3" title={t('documents.move.none')} />}
+          {!below.loaded && below.error === null && <SkeletonRows rows={3} />}
+          {below.error !== null && !below.loaded && <ErrorState compact error={below.error} />}
+          {places.length === 0 && below.loaded && <EmptyState compact className="px-3" title={t('documents.move.none')} />}
           <div role="listbox" aria-label={t('documents.move.places')} className="flex flex-col">
             {places.map((node) => (
               <Choice presentation="picker" key={node.id} name={node.name} description={t(`documents.move.kind_${node.kind}` as 'documents.move.kind_project')} compact>{(content, control) => <button

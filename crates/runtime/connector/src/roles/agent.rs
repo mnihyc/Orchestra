@@ -743,10 +743,6 @@ impl AgentRole {
                 kept: false,
             });
             self.apply_tool_snapshot(call,body.thread_id).await?;
-            self.hosting
-                .services()
-                .loopback
-                .set_reach(&binding.session_key, crate::loopback::Reach::of(&body));
             let spec = SessionSpec {
                 opening_id: command,
                 opening_command: Some(call.context.id),
@@ -764,6 +760,19 @@ impl AgentRole {
                 mcp: body.mcp.iter().map(|server| server.name.clone()).collect(),
                 skills,
             };
+            let mut reach = crate::loopback::Reach::of(&body);
+            if body.exec.executor.is_some() {
+                let wanted = spec.clone();
+                reach.program_directory = process
+                    .call(move |adapter| {
+                        Box::pin(async move { Ok(adapter.program_directory(&wanted)) })
+                    })
+                    .await?;
+            }
+            self.hosting
+                .services()
+                .loopback
+                .set_reach(&binding.session_key, reach);
             let recorded_directory = spec.settings.directory.clone();
             let recorded_cwd = spec.settings.cwd.clone();
             let recorded_capture = spec.settings.output_capture_bytes;
@@ -1812,10 +1821,9 @@ impl RoleHandler for AgentRole {
         facts.provider_home_storage =
             Some(orch_driver_contract::descriptor::EnvironmentDataStorage {
                 made_by_orch: Some(orch_driver_contract::descriptor::MadeDataKind::Directory),
-                existing_directory: cfg!(target_os = "linux"),
-                reason: (!cfg!(target_os = "linux")).then(|| {
-                    "this native harness can use its own home; retaining a borrowed home through process retirement is unavailable on this system".into()
-                }),
+                existing_directory: orch_envhost::RUNTIME_VERIFIED,
+                reason: (!orch_envhost::RUNTIME_VERIFIED)
+                    .then(|| crate::harnesses::BORROWED_HOME_UNSUPPORTED.into()),
             });
     }
 

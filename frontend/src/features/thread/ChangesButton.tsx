@@ -1,51 +1,48 @@
-/** Changes in the header row: the lines the selected review turn added and removed, opening that same Changes view.
+/** Changes in the header row: how many files the thread has changed since it started, and the lines, opening the Changes view on them.
  *
- * The counts are read from the file changes of the rows the page holds, each edit counted once, as the footer of a
- * turn counts them. A partial turn shows unknown counts; a turn that changed nothing shows the mark alone.
+ * It is the thread's, not a turn's (the end of a turn says the turn's): each turn counts as every screen counts it, by the
+ * files the server observed it change and the totals it wrote at its end, and by what the file tools reported where it
+ * observed nothing; the files of the turns are the union, and the lines their sum. A thread that changed nothing shows
+ * the mark and a dash.
  */
 import { FileDiff } from 'lucide-react';
 import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import type { Item } from '@/generated/api-types';
-import { turnChanges } from '@/features/timeline/turnChanges';
+import { observationOf, partialReason, recordingNoticeOf, scopeCoverage, turnChanges, filesCountLabel } from '@/features/timeline/turnChanges';
 import { useFormatContext } from '@/lib/appearance';
 import { formatNumber } from '@/lib/format';
 import { threadRowFrame, useThreadPart } from '@/realtime/stores/thread';
 import { Button } from '@/ui/Button';
 import { Tooltip } from '@/ui/Tooltip';
 
-export interface LineCounts {
-  files: number;
-  added: number;
-  removed: number;
-}
-
-/** What this turn's file changes added and removed, and how many distinct paths were changed. */
-export function turnLineCounts(items: ReadonlyMap<string, Item>, order: readonly string[], turnId: string): LineCounts {
-  const changes = turnChanges(items, order, turnId, { stream: 'main' });
-  return { files: changes.files.length, added: changes.added, removed: changes.removed };
-}
-
-export function ChangesButton({ threadId, turnId, onOpen }: { threadId: string; turnId: string | null; onOpen: () => void }) {
+export function ChangesButton({ threadId, onOpen }: { threadId: string; onOpen: () => void }) {
   const { t } = useTranslation();
   const { locale } = useFormatContext();
   const items = useThreadPart(threadId, (view) => threadRowFrame(view).items);
   const order = useThreadPart(threadId, (view) => view.order);
-  const turn = useThreadPart(threadId, (view) => turnId === null ? undefined : view.turns.get(turnId));
-  const hasOlder = useThreadPart(threadId, (view) => view.hasOlder);
-  const hasNewer = useThreadPart(threadId, (view) => view.hasNewer);
-  const complete = !hasNewer && (!hasOlder || turn !== undefined && order.some((id) => {
-    const item = items.get(id);
-    return item?.kind === 'user_message' && item.turn_id === turnId && item.payload.input_id === turn.input_id;
-  }));
-  const counts = useMemo(() => turnId === null ? { files: 0, added: 0, removed: 0 } : !complete ? null : turnLineCounts(items, order, turnId), [items, order, turnId, complete]);
-  const added = counts === null ? '' : formatNumber(counts.added, locale), removed = counts === null ? '' : formatNumber(counts.removed, locale);
-  const name = counts === null ? t('thread.frame.changesUnknown') : counts.files === 0 ? t('views.changes.title') : t('thread.frame.changesCounts', { added, removed });
+  const turns = useThreadPart(threadId, (view) => view.turns);
+  const notice = useThreadPart(threadId, (view) => recordingNoticeOf(view.turns.values()));
+  const total = useMemo(() => {
+    const paths = new Set<string>();
+    let added = 0, removed = 0;
+    for (const turn of turns.values()) {
+      const counted = turnChanges(items, order, turn.id, observationOf(turn));
+      for (const file of counted.files) paths.add(file.change.path);
+      added += counted.added; removed += counted.removed;
+    }
+    return { files: paths.size, added, removed };
+  }, [items, order, turns]);
+  const coverage = useMemo(() => scopeCoverage(turns.values()), [turns]);
+  const none = total.files === 0;
+  const lines = total.added > 0 || total.removed > 0;
+  const name = none ? t('views.changes.title') : `${filesCountLabel(t, coverage, total.files)}${lines ? ` · ${t('thread.turnFiles.toolLines', { added: formatNumber(total.added, locale), removed: formatNumber(total.removed, locale) })}` : ''}`;
+  const reason = none || coverage === 'observed' ? null : partialReason(t, notice);
   return (
-    <Tooltip content={name}>
+    <Tooltip content={reason === null ? name : `${name} — ${reason}`}>
       <Button size="sm" variant="ghost" aria-label={name} icon={<FileDiff aria-hidden />} onClick={onOpen}>
-        {counts === null ? <span className="text-text-muted">–</span> : counts.files > 0 && <><span className="text-success-text">{`+${added}`}</span><span className="text-danger-text">{`−${removed}`}</span></>}
+        {none ? <span className="text-text-muted">–</span>
+          : <><span className="tabular-nums">{formatNumber(total.files, locale)}</span>{lines && <><span className="text-success-text">{`+${formatNumber(total.added, locale)}`}</span><span className="text-danger-text">{`−${formatNumber(total.removed, locale)}`}</span></>}</>}
       </Button>
     </Tooltip>
   );
