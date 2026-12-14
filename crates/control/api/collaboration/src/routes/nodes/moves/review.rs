@@ -90,7 +90,7 @@ pub(super) async fn effects(
     hierarchy::move_under(conn, node, parent, ctx.now).await?;
     epoch::bump(conn).await.map_err(ApiError::internal)?;
     let result = crate::routes::access::share_preview::effects(conn, principal, &before).await;
-    sqlx::query("ROLLBACK TO SAVEPOINT move_access_preview")
+    orch_db::pool::rollback_query("ROLLBACK TO SAVEPOINT move_access_preview")
         .execute(&mut *conn)
         .await
         .map_err(DbError::from)?;

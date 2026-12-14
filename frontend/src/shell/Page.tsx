@@ -24,7 +24,7 @@ import { compactControls } from '@/ui/FilterBar';
 /** The scrolling column of a screen. It is as wide as reading is comfortable, and keeps a margin on a small screen. */
 export function Page({ children, className, wide = false }: { children: ReactNode; className?: string; wide?: boolean }) {
   return (
-    <ScrollArea className="h-full">
+    <ScrollArea data-page-scroll className="h-full">
       <div className={cx('mx-auto flex w-full min-w-0 flex-col gap-6 p-(--page-padding)', !wide && 'max-w-(--container-page)', className)}>{children}</div>
     </ScrollArea>
   );

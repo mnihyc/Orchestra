@@ -3,7 +3,7 @@ import { screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Activity, useEffect, useState } from 'react';
 import { expect, it, vi } from 'vitest';
-import { registerRowOpener, useRowOpener } from '@/features/finder/pageRows';
+import { currentRowOpener, registerRowOpener, useRowOpener, type RowOpener } from '@/features/finder/pageRows';
 import { show } from './support';
 
 it('retains a covered page target and retires it before another finder opening after the page closes', async () => {
@@ -39,4 +39,29 @@ it('retains a covered page target and retires it before another finder opening a
   expect(screen.getByRole('status')).toHaveTextContent('No page rows');
   await user.click(screen.getByRole('button', { name: 'Find' }));
   expect(screen.queryByRole('button', { name: 'Archive row' })).not.toBeInTheDocument();
+});
+
+it('gives a session drawn after its page was covered the target taken when the finder was asked for', async () => {
+  const open = vi.fn(), user = userEvent.setup();
+  let taken: RowOpener | null = null;
+  function PermissionPage() {
+    useEffect(() => registerRowOpener(open, ['topic.archive']), []);
+    return <p>Permission page</p>;
+  }
+  // The session exists only while the finder is open, as the finder's own does: nothing of it saw the page registered.
+  function Session() {
+    const opener = useRowOpener(true, taken);
+    return <p role="status">{opener === null ? 'No page rows' : 'Page rows ready'}</p>;
+  }
+  function App() {
+    const [active, setActive] = useState(false);
+    return <>
+      <button onClick={() => { taken = currentRowOpener(); setActive(true); }}>Find</button>
+      <Activity mode={active ? 'hidden' : 'visible'}><PermissionPage /></Activity>
+      {active && <Session />}
+    </>;
+  }
+  show(<App />);
+  await user.click(screen.getByRole('button', { name: 'Find' }));
+  expect(screen.getByRole('status')).toHaveTextContent('Page rows ready');
 });

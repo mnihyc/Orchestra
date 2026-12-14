@@ -1061,6 +1061,7 @@ pub async fn insert_copy(conn: &mut Conn, new: &NewCopy<'_>) -> Result<CopyRow, 
 
 /// Changes only the hint on the actual current document-reading entries of a guarded live share.
 pub async fn read_first(conn: &mut Conn, entries: &[Id], value: bool) -> Result<(), DbError> {
+    crate::pool::discard_attempt_facts();
     sqlx::query("UPDATE permission_entries SET read_first=$2, revision=revision+1 WHERE id=ANY($1) AND holder_kind='agents' AND permission='doc.view' AND removed_at IS NULL AND read_first IS DISTINCT FROM $2")
         .bind(entries).bind(value).execute(conn).await?;
     Ok(())

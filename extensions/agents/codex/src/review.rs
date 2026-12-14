@@ -251,6 +251,7 @@ mod tests {
             "item/commandExecution/requestApproval",
             &json!({"threadId":"thread","itemId":"ask-rule","command":"deploy","cwd":"/workspace","reason":"An explicit ask rule matches"}),
             Vec::new(),
+            "/workspace",
         );
         assert!(
             asked.is_some(),

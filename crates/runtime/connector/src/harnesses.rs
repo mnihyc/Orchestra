@@ -138,6 +138,33 @@ impl std::fmt::Debug for AdapterRegistration {
     }
 }
 
+/// What a program said of its own sign-in where a person runs it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SignInReading {
+    /// Whether it says it is signed in; `None` where it could not be asked or did not say.
+    pub signed_in: Option<bool>,
+    /// When the sign-in lapses, where the program says so.
+    pub lapses_at: Option<orch_types::Time>,
+}
+
+/// How an adapter that can say reads the sign-in of the program at a path.
+pub type SignInReader = dyn Fn(PathBuf) -> BoxFuture<'static, SignInReading> + Send + Sync;
+
+/// How an adapter says whether its program is signed in, and what to watch to notice that it may have changed.
+#[derive(Clone)]
+pub struct SignInSource {
+    /// Asks the program, which only reads: it starts no sign-in, renews no token and re-links nothing.
+    pub read: Arc<SignInReader>,
+    /// The files whose change of time or size may change the answer.
+    pub watch: Arc<dyn Fn() -> Vec<PathBuf> + Send + Sync>,
+}
+
+impl std::fmt::Debug for SignInSource {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SignInSource").finish_non_exhaustive()
+    }
+}
+
 /// Two adapters of one kind.
 #[derive(Debug, thiserror::Error)]
 #[error("an adapter for the harness kind {0:?} is registered already")]
@@ -154,6 +181,8 @@ pub struct AdapterRegistry {
     /// the system with the machine's facts, so that the program is listed and its builds are checked like any
     /// other's.
     manifests: BTreeMap<&'static str, orch_agent_programs::ProgramManifest>,
+    /// The adapters that can say whether their program is signed in, by kind.
+    sign_ins: BTreeMap<&'static str, SignInSource>,
 }
 
 impl AdapterRegistry {
@@ -183,6 +212,17 @@ impl AdapterRegistry {
                 .map(|name| orch_agent_programs::intern(name))
                 .collect(),
         );
+    }
+
+    /// Says how the adapter of `kind` reads the sign-in of its program; an adapter that cannot say has none.
+    pub fn set_sign_in(&mut self, kind: &'static str, source: SignInSource) {
+        self.sign_ins.insert(kind, source);
+    }
+
+    /// How the adapter of `kind` reads the sign-in of its program, where it can.
+    #[must_use]
+    pub fn sign_in_of(&self, kind: &str) -> Option<SignInSource> {
+        self.sign_ins.get(kind).cloned()
     }
 
     /// Keeps the manifest of the program of `kind`, to be told to the system.
@@ -285,6 +325,10 @@ pub fn command_error(error: &AdapterError) -> CommandError {
         details: None,
     }
 }
+
+/// Why a borrowed home is not offered for a native harness where the runtime is not verified: what the facts declare,
+/// and what a start that asks for one is refused with.
+pub(crate) const BORROWED_HOME_UNSUPPORTED: &str = "this native harness cannot retain a borrowed home through process retirement on this system; it can use its own home";
 
 fn unavailable(detail: impl Into<String>) -> CommandError {
     CommandError::new(ErrorCode::HarnessUnavailable, detail)
@@ -1792,9 +1836,11 @@ impl Hosting {
         if let Some(orch_agent_contract::facts::EnvironmentDataSource::ExistingDirectory { path }) =
             &source
         {
+            // The platform cannot do it, as the facts declare: unsupported, not a missing harness.
             if !orch_envhost::RUNTIME_VERIFIED {
-                return Err(unavailable(
-                    "this native harness cannot retain a borrowed home through process retirement on this system; it can use its own home",
+                return Err(CommandError::new(
+                    ErrorCode::Unsupported,
+                    BORROWED_HOME_UNSUPPORTED,
                 ));
             }
             let policy=services.policy.policy().ok_or_else(||unavailable("an existing harness home needs a checked runtime binding; apply the provider runtime update"))?;
@@ -2287,6 +2333,7 @@ impl Hosting {
                     version: program.version.clone(),
                     sha256: None,
                     daemon: false,
+                    sign_in: None,
                 }),
         );
         if let Some(policy) = self.ctx.services.policy.policy() {
@@ -2299,6 +2346,7 @@ impl Hosting {
                         version: "unknown".to_owned(),
                         sha256: None,
                         daemon: false,
+                        sign_in: None,
                     }
                 }));
         }

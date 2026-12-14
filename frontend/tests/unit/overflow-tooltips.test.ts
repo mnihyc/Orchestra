@@ -106,6 +106,21 @@ describe('lost text, rather than a clipping class', () => {
 
 describe('the single delegated reader', () => {
 
+  it('lets a click pass through the hint of words inside a control, and keeps the hint of a standalone label hoverable', () => {
+    const row = document.createElement('button');
+    const inside = label('A result line that is cut before its last word');
+    row.append(inside.element);
+    document.body.append(row);
+    const alone = label('A standalone value that is cut before its last word');
+    install();
+    fireEvent.pointerOver(inside.element, { pointerType: 'mouse' }); vi.advanceTimersByTime(OVERFLOW_REST_MS);
+    expect(tip()).toHaveStyle({ pointerEvents: 'none' });
+    fireEvent.pointerOut(inside.element, { pointerType: 'mouse' }); vi.advanceTimersByTime(OVERFLOW_REST_MS);
+    fireEvent.pointerOver(alone.element, { pointerType: 'mouse' }); vi.advanceTimersByTime(OVERFLOW_REST_MS);
+    expect(tip()).not.toBeNull();
+    expect(tip()).not.toHaveStyle({ pointerEvents: 'none' });
+  });
+
   it('opens settings links without measuring every label and still reveals a clipped name until it fits', () => {
     const link = document.createElement('a');
     link.href = '#defaults';
