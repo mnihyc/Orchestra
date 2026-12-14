@@ -214,7 +214,7 @@ check "the profiles of the two harnesses are there" test -n "$CODEX_AGENT" -a "$
 
 step "POST /environments from the Default template on the bundled host"
 MADE="$(call POST /environments "$(jq -cn --arg home "$PROJECT_ID" --arg template "$TEMPLATE_ID" --arg host "$HOST_ID" \
-  '{name:"Main",home_node_id:$home,template_id:$template,host_id:$host}')")"
+  '{name:"Main",home_node_id:$home,template_id:$template,host_id:{type:"single",resource:{kind:"host",id:$host}}}')")"
 ENV_ID="$(printf '%s' "$MADE" | jq -r .id)"
 JOB_ID="$(printf '%s' "$MADE" | jq -r '.job.id // empty')"
 check "the environment was made and a job runs" test -n "$ENV_ID" -a "$ENV_ID" != null -a -n "$JOB_ID"

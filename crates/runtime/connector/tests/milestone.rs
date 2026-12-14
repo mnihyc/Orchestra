@@ -34,12 +34,13 @@ async fn a_scripted_turn_is_streamed_to_the_system_in_order_and_ends() {
     rig.wait_for(thread, segment, "turn.completed", 1).await;
 
     let applied = rig.applied(thread, segment);
-    // Each request the turn made of its model is reported beside the items, in the same stream.
+    // Each request the turn made of its model is reported beside the items, in the same stream; so is the sandbox the
+    // session, and then the turn, were given, once the harness took each.
     assert!(applied.iter().any(|e| e.kind == "model.request"));
     let kinds: Vec<&str> = applied
         .iter()
         .map(|e| e.kind.as_str())
-        .filter(|kind| *kind != "model.request")
+        .filter(|kind| !matches!(*kind, "model.request" | "session.sandbox"))
         .collect();
     assert_eq!(
         kinds,
@@ -53,6 +54,15 @@ async fn a_scripted_turn_is_streamed_to_the_system_in_order_and_ends() {
             "item.completed",
             "turn.completed"
         ]
+    );
+    let sandboxes: Vec<&serde_json::Value> = applied
+        .iter()
+        .filter(|e| e.kind == "session.sandbox")
+        .map(|e| &e.body["turn_id"])
+        .collect();
+    assert_eq!(
+        sandboxes,
+        [&serde_json::Value::Null, &serde_json::json!(turn)]
     );
     // Every event arrived once, in the order it was made, without a hole.
     for (place, event) in applied.iter().enumerate() {

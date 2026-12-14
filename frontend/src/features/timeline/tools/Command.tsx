@@ -17,11 +17,14 @@ import { traceRequest } from '@/api/trace';
 import type { Item } from '@/generated/api-types';
 import { useTimelineContext } from '@/features/timeline/context';
 import { outputRetention } from '@/features/timeline/output';
+import { stepApprovals, stepAsks, stepRunMs } from '@/features/timeline/approvalSteps';
 import { useRecordedItem } from '@/features/timeline/historical';
 import { describeStep } from '@/features/timeline/titles';
 import { stripAnsi } from '@/lib/ansi';
-import { useAppearance } from '@/lib/appearance';
+import { useAppearance, useFormatContext } from '@/lib/appearance';
 import { formatBytes } from '@/lib/format';
+import { formatSpan, useRunningClock } from '@/lib/time';
+import { useThreadPart } from '@/realtime/stores/thread';
 import { AnsiText } from '@/ui/AnsiText';
 import { Button } from '@/ui/Button';
 import { CodeBlock } from '@/ui/CodeBlock';
@@ -48,6 +51,11 @@ export function CommandDisplay({ item }: { item: CommandItem }) {
   const scroller = useRef<HTMLPreElement>(null);
   const following = useRef(true);
   const running = item.status === 'in_progress' && !recorded;
+  // Nothing of its output comes before its end (its program gives none): while it runs the row says so, with the time of its run, and the box comes with the output.
+  const format = useFormatContext();
+  const decided = useThreadPart(threadId, (view) => stepApprovals(view).approvalOf.get(item.id));
+  const asks = useThreadPart(threadId, (view) => running && stepAsks(view, item));
+  const now = useRunningClock(running && !asks);
 
   const output = tool.kind === 'command' ? tool.output : null;
   const total = output?.total_len ?? 0;
@@ -87,7 +95,9 @@ export function CommandDisplay({ item }: { item: CommandItem }) {
     <div className="flex flex-col gap-2">
       {!saidAbove && <CodeBlock code={tool.command} lang="sh" />}
       {tool.cwd !== '' && <p className="text-sm text-text-muted">{t('timeline.command.in', { directory: tool.cwd })}</p>}
-      {(shown !== '' || running || total > 0 || output.blob !== null) && (
+      {running && shown === '' && (asks ? <p role="status" className="text-sm text-text-muted">{t('composer.row.waitingForYou')}</p>
+        : <p role="status" data-command-running className="text-sm text-text-muted">{t('timeline.command.running', { time: formatSpan(stepRunMs(item, decided, now) ?? 0, format) })}</p>)}
+      {(shown !== '' || total > 0 || output.blob !== null) && (
         <div className="overflow-hidden rounded-lg border border-border bg-bg-inset">
           <div className="flex min-h-(--caption-height) items-center justify-between gap-2 border-b border-border px-3 text-xs text-text-muted">
             <span>{t('timeline.command.output')}</span>

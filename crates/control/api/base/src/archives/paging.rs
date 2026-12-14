@@ -532,6 +532,18 @@ fn child(
         modified_at: if deeper { None } else { modified_at },
     })
 }
+/// Whether `entry` is given in this pass: the first pass gives each directory once, the second the rest.
+fn once(
+    given: &mut std::collections::HashSet<String>,
+    directories: bool,
+    entry: &ArchiveEntry,
+) -> bool {
+    if directories {
+        entry.kind == ArchiveEntryKind::Dir && given.insert(entry.path.clone())
+    } else {
+        entry.kind != ArchiveEntryKind::Dir
+    }
+}
 fn stream(
     store: &Arc<dyn BlobStore>,
     meta: BlobMeta,
@@ -563,29 +575,35 @@ fn stream(
                 compression: None,
                 encrypted,
             })?;
-            for entry in archive.files().map_err(unreadable)? {
-                if cancel.is_cancelled() {
-                    return Err(ArchiveError::Stale);
-                }
-                let entry = entry.map_err(unreadable)?;
-                let Ok(name) = entry.name() else {
-                    continue;
-                };
-                let kind = if entry.is_dir() {
-                    ArchiveEntryKind::Dir
-                } else if entry.is_symlink() {
-                    ArchiveEntryKind::Link
-                } else {
-                    ArchiveEntryKind::File
-                };
-                if let Some(entry) = child(
-                    key,
-                    &name,
-                    kind,
-                    i64::try_from(entry.size()).ok(),
-                    entry.last_modified().and_then(time_of_dos),
-                ) {
-                    emit(entry)?;
+            // Directories come first and each once, whatever order the archive keeps them in: the names are read
+            // again for the files, and only the directories already given are remembered.
+            let mut given = std::collections::HashSet::new();
+            for directories in [true, false] {
+                for entry in archive.files().map_err(unreadable)? {
+                    if cancel.is_cancelled() {
+                        return Err(ArchiveError::Stale);
+                    }
+                    let entry = entry.map_err(unreadable)?;
+                    let Ok(name) = entry.name() else {
+                        continue;
+                    };
+                    let kind = if entry.is_dir() {
+                        ArchiveEntryKind::Dir
+                    } else if entry.is_symlink() {
+                        ArchiveEntryKind::Link
+                    } else {
+                        ArchiveEntryKind::File
+                    };
+                    if let Some(entry) = child(
+                        key,
+                        &name,
+                        kind,
+                        i64::try_from(entry.size()).ok(),
+                        entry.last_modified().and_then(time_of_dos),
+                    ) && once(&mut given, directories, &entry)
+                    {
+                        emit(entry)?;
+                    }
                 }
             }
         }
@@ -595,34 +613,38 @@ fn stream(
                 compression,
                 encrypted: false,
             })?;
-            let mut archive = tar::Archive::new(decompress(open(), compression)?);
-            for entry in archive.entries().map_err(unreadable)? {
-                if cancel.is_cancelled() {
-                    return Err(ArchiveError::Stale);
-                }
-                let entry = entry.map_err(unreadable)?;
-                let header = entry.header();
-                let kind = match header.entry_type() {
-                    tar::EntryType::Directory => ArchiveEntryKind::Dir,
-                    tar::EntryType::Symlink | tar::EntryType::Link => ArchiveEntryKind::Link,
-                    tar::EntryType::Regular
-                    | tar::EntryType::Continuous
-                    | tar::EntryType::GNUSparse => ArchiveEntryKind::File,
-                    _ => continue,
-                };
-                let path = entry
-                    .path()
-                    .map_err(unreadable)?
-                    .to_string_lossy()
-                    .into_owned();
-                if let Some(entry) = child(
-                    key,
-                    &path,
-                    kind,
-                    header.size().ok().and_then(|size| i64::try_from(size).ok()),
-                    header.mtime().ok().and_then(time_of_unix),
-                ) {
-                    emit(entry)?;
+            let mut given = std::collections::HashSet::new();
+            for directories in [true, false] {
+                let mut archive = tar::Archive::new(decompress(open(), compression)?);
+                for entry in archive.entries().map_err(unreadable)? {
+                    if cancel.is_cancelled() {
+                        return Err(ArchiveError::Stale);
+                    }
+                    let entry = entry.map_err(unreadable)?;
+                    let header = entry.header();
+                    let kind = match header.entry_type() {
+                        tar::EntryType::Directory => ArchiveEntryKind::Dir,
+                        tar::EntryType::Symlink | tar::EntryType::Link => ArchiveEntryKind::Link,
+                        tar::EntryType::Regular
+                        | tar::EntryType::Continuous
+                        | tar::EntryType::GNUSparse => ArchiveEntryKind::File,
+                        _ => continue,
+                    };
+                    let path = entry
+                        .path()
+                        .map_err(unreadable)?
+                        .to_string_lossy()
+                        .into_owned();
+                    if let Some(entry) = child(
+                        key,
+                        &path,
+                        kind,
+                        header.size().ok().and_then(|size| i64::try_from(size).ok()),
+                        header.mtime().ok().and_then(time_of_unix),
+                    ) && once(&mut given, directories, &entry)
+                    {
+                        emit(entry)?;
+                    }
                 }
             }
         }

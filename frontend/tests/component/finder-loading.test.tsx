@@ -163,11 +163,12 @@ it('shows an addressed topic from its native read while the shell bootstrap is s
 it('starts a resource list from its address before any list body or bootstrap result', async () => {
   const target = parsePageAddress('/resources/providers?status=ready&sort=created&direction=desc');
   if (target === null) throw new Error('The providers address must be registered.');
-  calls.get.mockImplementation((path) => path === '/everything' ? new Promise<unknown>(() => undefined) : Promise.reject(new Error(`Unexpected list opening: ${path}`)));
+  // The list also asks the agent program names its rows carry, beside the rows.
+  calls.get.mockImplementation((path) => path === '/everything' || path === '/harness-kinds' ? new Promise<unknown>(() => undefined) : Promise.reject(new Error(`Unexpected list opening: ${path}`)));
   const release = startAddressedPageReads(target, 'early-provider-list');
   try {
-    await waitFor(() => expect(calls.get).toHaveBeenCalledOnce());
-    expect(calls.get.mock.calls[0]?.[0]).toBe('/everything');
+    await waitFor(() => expect(calls.get).toHaveBeenCalledTimes(2));
+    expect(calls.get.mock.calls.map((call) => call[0])).toEqual(['/everything', '/harness-kinds']);
     expect(calls.get.mock.calls[0]?.[1]?.params?.query).toMatchObject({ kinds: 'provider', resource_state: 'ready', sort: 'created', direction: 'desc' });
     expect(applicationQueries.getQueryData(['shell-bootstrap', 'loading-reader'])).toBeUndefined();
   } finally { release(); applicationQueries.clear(); }

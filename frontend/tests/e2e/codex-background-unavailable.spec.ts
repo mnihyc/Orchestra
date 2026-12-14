@@ -20,12 +20,17 @@ for (const locale of ['en', 'zh-CN'] as const) for (const theme of ['light', 'da
     await emit(ACME.mainThread, { background: value });
     await page.route(`**/api/v1/threads/${ACME.mainThread}/background*`, route => route.fulfill({ json: value }));
     await page.goto(`/thread/${ACME.mainThread}`);
+    // The head is one row since d6eb142c5f: the background work is a line at the top of the conversation's scrolling
+    // part, and the running work opens from the thread's menu, under View.
     const header = page.locator('[data-thread-header]');
-    await expect(header.getByText(label, { exact: true })).toBeVisible();
+    const work = page.locator('[data-thread-notes] [data-background-work]');
+    await expect(work.getByText(label, { exact: true })).toBeVisible();
     const cause = words.running.unavailableWithReason.replace('{{reason}}', reason);
-    await expect(header.getByText(cause, { exact: true })).toBeVisible();
-    await expect(header.getByRole('button', { name: words.backgroundWake.endNamed.replace('{{name}}', label), exact: true })).toHaveCount(0);
-    await header.getByRole('button', { name: words.running.title, exact: true }).click();
+    await expect(work.getByText(cause, { exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: words.backgroundWake.endNamed.replace('{{name}}', label), exact: true })).toHaveCount(0);
+    await header.locator('[data-thread-more]').click();
+    await page.getByRole('menuitem', { name: words.thread.header.view, exact: true }).click();
+    await page.getByRole('menuitem', { name: words.running.title, exact: true }).click();
     const dialog = page.getByRole('dialog', { name: words.running.title, exact: true });
     await expect(dialog.getByText(cause, { exact: true })).toBeVisible();
     await expect(dialog.getByRole('checkbox')).toHaveCount(0);
