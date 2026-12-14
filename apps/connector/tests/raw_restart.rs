@@ -677,7 +677,8 @@ async fn seed_segment(pool: &sqlx::PgPool, thread: Id, segment: Id) {
 #[tokio::test]
 async fn a_session_open_installs_the_server_raw_floor_before_a_real_connector_restart() {
     use orch_link::commands::CommandFailure;
-    use orch_link_contract::commands::{ErrorCode, SerialKey, SessionOpen};
+    use orch_link_contract::commands::{Cmd, ErrorCode, SerialKey, SessionOpen};
+    use orch_link_contract::native_target::{NativeTarget, SessionTarget};
     let database = TestDb::fresh().await;
     let (system, enrollment_port) = start_system(database.pool.clone()).await;
     let data = tempfile::tempdir().unwrap();
@@ -736,10 +737,16 @@ async fn a_session_open_installs_the_server_raw_floor_before_a_real_connector_re
     let deadline = Time::new(
         system.clock.now() + chrono::Duration::seconds(i64::try_from(PATIENCE.as_secs()).unwrap()),
     );
-    let mut issued = link
-        .commands()
-        .issue_typed(new_id(), &SerialKey::Thread(thread), deadline, &open)
-        .unwrap();
+    // As the system sends it: with the physical opening it accepted the command as, this command's own.
+    let id = new_id();
+    let mut command = Cmd::new(id, &SerialKey::Thread(thread), deadline, &open).unwrap();
+    command.native_target = Some(NativeTarget::Session(SessionTarget {
+        thread_id: thread,
+        segment_id: Some(segment),
+        opening_id: Some(id),
+        opening_epoch: Some(1),
+    }));
+    let mut issued = link.commands().issue(command);
     let result = tokio::time::timeout(PATIENCE, issued.wait_for::<SessionOpen>())
         .await
         .unwrap();

@@ -29,6 +29,7 @@ skipOverflowFallback();
 
 const io = vi.hoisted(() => ({
   environment: vi.fn<(body: NewEnvironment, key: string) => Promise<{ id: string; name: string }>>(),
+  setting: vi.fn(),
   thread: vi.fn<(topic: string, body: CreateThread, key: string) => Promise<{ id: string; topic_id: string; environment: { id: string; name: string } }>>(),
   topic: vi.fn<(parent: string) => Promise<{ id: string; name: string }>>(),
   topicThread: vi.fn<(parent: string, body: CreateThread, key: string) => Promise<{ id: string; topic_id: string; environment: { id: string; name: string } }>>(),
@@ -44,7 +45,7 @@ vi.mock('@/api/resources', async (original) => ({ ...await original<typeof Resou
 }));
 vi.mock('@tanstack/react-router', async (original) => ({ ...await original<object>(), useNavigate: () => io.navigate }));
 vi.mock('@/api/environments', async (original) => ({ ...await original<object>(), createEnvironment: io.environment }));
-vi.mock('@/api/threads', async (original) => ({ ...await original<object>(), createThread: io.thread }));
+vi.mock('@/api/threads', async (original) => ({ ...await original<object>(), createThread: io.thread, setThreadSetting: io.setting }));
 vi.mock('@/api/nodes', async (original) => ({ ...await original<object>(), createTopic: io.topic, createTopicAndThread: io.topicThread }));
 vi.mock('@/api/access', async (original) => ({ ...await original<object>(), permissionsQuery: {
   queryKey: ['start-submit-permissions'], queryFn: () => Promise.resolve(CATALOGUE.reply),
@@ -93,6 +94,15 @@ it('binds a first thread’s explicit audience to its new topic, preserving late
   expect(holders.length).toBeGreaterThan(0);
   expect(holders).toEqual(holders.map(() => ({ kind: 'role', role: 'viewer', at: null })));
   expect(io.topicThread.mock.calls[0]?.[1].first_input).toMatchObject({ content: [{ type: 'text', text: selected.message }] });
+});
+
+it('makes the thread with the tool access chosen in the dialog in the one create request', async () => {
+  const selected = { ...plan(), toolAccess: 'read_only' as const };
+  show(<Starter selected={selected} />);
+  await userEvent.click(screen.getByRole('button', { name: 'Start this setup' }));
+  await waitFor(() => expect(io.navigate).toHaveBeenCalledOnce());
+  expect(io.thread.mock.calls[0]?.[1]).toMatchObject({ settings: { 'sandbox.mode': 'read_only' } });
+  expect(io.setting).not.toHaveBeenCalled();
 });
 
 beforeEach(() => {
