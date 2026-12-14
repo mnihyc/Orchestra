@@ -209,7 +209,7 @@ pub(super) async fn check_destination(
     conn: &mut orch_db::Conn,
     principal: &Principal,
     to: &Destination,
-) -> ApiResult<()> {
+) -> ApiResult<orch_link_contract::commands::FsAccess> {
     let door = door::writable(
         ctx,
         conn,
@@ -230,7 +230,7 @@ pub(super) async fn check_destination(
             ));
         }
     }
-    Ok(())
+    Ok(door.access)
 }
 
 fn media_type(body: &UploadSessionCreateBody) -> ApiResult<Option<String>> {

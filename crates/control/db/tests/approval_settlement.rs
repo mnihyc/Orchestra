@@ -5,7 +5,10 @@
     reason = "a test fails by panicking"
 )]
 
-use orch_db::queries::{approvals, identity, notifications::people};
+use orch_db::queries::{
+    approvals, identity,
+    notifications::{inbox, people},
+};
 use orch_testkit::{clock, database::TestDb};
 use orch_types::new_id;
 use serde_json::json;
@@ -123,6 +126,25 @@ async fn one_decision_removes_every_kinds_waiting_and_unread_copies_without_anot
                 (state, Some(bo), Some(at))
             );
             assert_eq!(row.decision, Some(decision));
+            // The decision queues the settlement of its recipients as durable work; the engine's pass over that work is
+            // carried out here as it carries it out: one receipt after another, each in a transaction of its own.
+            for receipt in inbox::pending_approval_settlements(&mut conn, 100)
+                .await
+                .unwrap()
+            {
+                let mut tx = db.pool.begin().await.unwrap();
+                let work = inbox::lock_approval_settlement(&mut tx, receipt)
+                    .await
+                    .unwrap()
+                    .unwrap();
+                inbox::settle_approval(&mut tx, work.approval_id, work.settled_at)
+                    .await
+                    .unwrap();
+                inbox::finish_approval_settlement(&mut tx, work.id, at)
+                    .await
+                    .unwrap();
+                tx.commit().await.unwrap();
+            }
             let copies:Vec<(orch_types::Id,bool,bool)>=sqlx::query_as("SELECT user_id,read_at IS NOT NULL,data->>'_orch_approval_settled'='true' FROM notifications WHERE approval_id=$1 ORDER BY user_id").bind(id).fetch_all(&mut *conn).await.unwrap();
             assert_eq!(copies.len(), 2, "{kind}: settlement creates no notice");
             assert!(

@@ -120,7 +120,7 @@ export function AddSkill({ onClose, onCreated }: { onClose: () => void; onCreate
     },
     onSuccess: (skill) => { cache.setQueryData(skillKey(skill.id), skill); onCreated?.(skill); onClose(); },
   });
-  return <EditDialog title={t('resourceDetails.skill.add')} submitLabel={t('common.add')} changed valid={home !== '' && fields.ready} pending={save.isPending} error={null}
+  return <EditDialog title={t('resourceDetails.skill.add')} submitLabel={t('common.add')} changed valid={home !== '' && fields.ready} waits={fields.ready ? t('resources.edit.waitsHome') : t(`resourceDetails.skill.waits.${way}`)} pending={save.isPending} error={null}
     onSave={() => save.mutate()} onClose={() => { abort.current.abort(); onClose(); }}>
     <Input label={t('resources.edit.name')} value={way === 'new' ? fields.name : ''} readOnly={way !== 'new'} placeholder={way === 'new' ? undefined : t('resourceDetails.skill.form.sourceName')}
       maxLength={64} disabled={save.isPending} spellCheck={false} autoComplete="off" onChange={(event) => fields.setName(event.target.value)}
@@ -154,7 +154,7 @@ export function AddVersion({ skill, onClose, onMade }: { skill: Skill; onClose: 
       onClose();
     },
   });
-  return <EditDialog title={t('resourceDetails.skill.addVersion', { name: skill.name })} submitLabel={t('common.add')} changed valid={fields.ready} pending={save.isPending} error={null}
+  return <EditDialog title={t('resourceDetails.skill.addVersion', { name: skill.name })} submitLabel={t('common.add')} changed valid={fields.ready} waits={t(`resourceDetails.skill.waits.${way}`)} pending={save.isPending} error={null}
     onSave={() => save.mutate()} onClose={() => { abort.current.abort(); onClose(); }}>
     <Input label={t('resources.edit.name')} value={skill.name} readOnly />
     <SegmentedControl<Exclude<Way, 'new'>> label={t('resourceDetails.skill.form.from')} value={way} onValueChange={(next) => { setWay(next); save.reset(); }} startsKeyboard segments={[

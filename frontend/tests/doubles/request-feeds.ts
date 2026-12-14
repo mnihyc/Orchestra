@@ -63,7 +63,7 @@ export class RequestFeeds implements Part {
       }
       return { status: reply.status, body: { environment: row, library, seq: record(row) && typeof row.revision === 'number' ? row.revision : 1, complete: true, since: null, jobs: [] } };
     }
-    if (this.extraFixtures && /^\/(?:mcp-servers|mounts|skills)(?:\/|$)/.test(url.pathname)) {
+    if (this.extraFixtures && /^\/(?:mcp-servers|mounts|skills|pools)(?:\/|$)/.test(url.pathname)) {
       const own = await this.handle(person, 'GET', url.pathname);
       if (own !== null) return own;
     }
@@ -196,30 +196,33 @@ export class RequestFeeds implements Part {
   inventory(person: Person): EverythingResource[] {
     if (!this.extraFixtures || !this.world.places.access(person, ACME.org).permissions.includes('org.view')) return [];
     const rows = this.fixtures(person);
-    return rows === null ? [] : [{ kind: 'mcp_server', value: rows.mcp }, { kind: 'mount', value: rows.mount }, { kind: 'skill', value: rows.skill }];
+    return rows === null ? [] : [{ kind: 'mcp_server', value: rows.mcp }, { kind: 'mount', value: rows.mount }, { kind: 'skill', value: rows.skill }, { kind: 'pool', value: rows.pool }];
   }
 
   /** Baselines and HTTP use the same list envelope, including content visibility metadata. */
   private fixtureList(person: Person, path: string): Answer | null {
-    if (!this.extraFixtures || !['/mcp-servers', '/mounts', '/skills'].includes(path)) return null;
+    if (!this.extraFixtures || !['/mcp-servers', '/mounts', '/skills', '/pools'].includes(path)) return null;
     const rows = this.fixtures(person);
     if (rows === null) return null;
     if (path === '/mcp-servers') return { status: 200, body: [rows.mcp] };
     if (path === '/mounts') return { status: 200, body: [rows.mount] };
+    if (path === '/pools') return { status: 200, body: [rows.pool] };
     return { status: 200, body: [{ ...rows.skill, content_hidden: false }] };
   }
 
   handle(person: Person, method: string, path: string): Answer | Promise<Answer> | null {
     if (method === 'GET' && /^\/environments\/[^/]+\/sync$/.test(path)) return this.read(person, path);
-    if (!this.extraFixtures || method !== 'GET' || !/^\/(?:mcp-servers|mounts|skills)(?:\/|$)/.test(path)) return null;
+    if (!this.extraFixtures || method !== 'GET' || !/^\/(?:mcp-servers|mounts|skills|pools)(?:\/|$)/.test(path)) return null;
     const list = this.fixtureList(person, path);
     if (list !== null) return list;
     const rows = this.fixtures(person);
     if (rows === null) return null;
-    const { mcp, mount, skill, files, versions } = rows;
+    const { mcp, mount, skill, files, versions, pool, poolMembers } = rows;
     if (path === `/mcp-servers/${mcp.id}`) return { status: 200, body: mcp };
     if (path === `/mounts/${mount.id}`) return { status: 200, body: mount };
     if (path === `/mounts/${mount.id}/uses`) return { status: 200, body: { scopes: [], environments: [], hidden: 0 } };
+    if (path === `/pools/${pool.id}`) return { status: 200, body: pool };
+    if (path === `/pools/${pool.id}/members`) return { status: 200, body: poolMembers };
     if (path === `/skills/${skill.id}`) return { status: 200, body: skill };
     if (path === `/skills/${skill.id}/versions`) return { status: 200, body: versions };
     if (path.startsWith(`/skills/${skill.id}/versions/`)) {

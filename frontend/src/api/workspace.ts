@@ -369,6 +369,27 @@ export const changesQuery = (door: Door, all: boolean, turnId?: string, itemId?:
     },
   });
 
+/** What the turns of a scope changed, as their account: every edit the tools reported, oldest first, and the paths the turns
+ * observed changed that no tool reported (files a command wrote). One read for the Changes view, its summary and the status bar. */
+export interface ChangesAccount {
+  changes: EnvironmentChange[];
+  observed: string[];
+}
+
+export const changesAccountQuery = (door: Door, all: boolean, turnId?: string) =>
+  queryOptions({
+    queryKey: [...workspaceKeys.changes(door, all, turnId), 'account'] as const,
+    queryFn: async ({ signal }): Promise<ChangesAccount> => {
+      const reply = await ok(
+        api.GET('/environments/{id}/changes', {
+          params: { path: pathOf(door), query: { ...through(door), account: true, ...(all ? { all: true } : {}), ...(turnId === undefined ? {} : { turn_id: turnId }) } },
+          signal,
+        }),
+      );
+      return { changes: [...reply.changes].sort((one, other) => Date.parse(one.at) - Date.parse(other.at)), observed: reply.observed ?? [] };
+    },
+  });
+
 /** Git status of the repository at `path` (the root when empty). Best effort: the reason is in the answer. */
 export const gitStatusQuery = (door: Door) =>
   queryOptions({

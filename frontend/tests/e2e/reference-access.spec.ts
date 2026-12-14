@@ -6,7 +6,7 @@ import {id,me,userRef} from '../doubles/fixtures.ts';
 import type {Approval,ReferencePreview} from '../../src/generated/api-types';
 import english from '../../src/i18n/en.json' with {type:'json'};
 import chinese from '../../src/i18n/zh-CN.json' with {type:'json'};
-const DOUBLE=`http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT??'41871'}`;
+const DOUBLE=`http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT??'31871'}`;
 for(const width of [400,1440])for(const theme of ['light','dark'] as const)for(const locale of ['en','zh-CN'] as const)test(`private reference card fits ${width}px ${locale}/${theme}`,async({page,request})=>{
  await scenario();await page.setViewportSize({width,height:1000});
  const label=width===400&&theme==='dark'&&locale==='en'?'Shared_rollout_plan_'.repeat(10):'The title as shared';

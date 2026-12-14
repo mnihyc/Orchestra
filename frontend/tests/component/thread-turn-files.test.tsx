@@ -67,7 +67,7 @@ it('replaces and clears a turns file list and figures from its authoritative sna
   expect(turnChanges(held, order, 'one')).toMatchObject({ added: 1, removed: 1,
     files: [{ itemId: snap.id, change: { path: 'replacement.ts' } }] });
   held.set(snap.id, snapshotFile(snap.id, []));
-  expect(turnChanges(held, order, 'one')).toEqual({ files: [], added: 0, removed: 0, partial: true, coverage: 'tools', reported: 2 });
+  expect(turnChanges(held, order, 'one')).toEqual({ files: [], added: 0, removed: 0, partial: true, coverage: 'tools', reported: 2, unrecorded: false });
   expect(first.kind).toBe('tool_call');
 });
 
@@ -91,14 +91,14 @@ it('keeps observed shell paths alongside the native snapshot without counting su
   ]);
 });
 
-it('leaves Orch\u2019s own folder out of what the workspace shows changed, unless a tool of the turn changed it', () => {
+it('leaves Orch\u2019s own folder out of what the workspace shows changed, a tool of the turn having written there or not', () => {
   const notes = fileChange('notes-edit', { turn: 'one', changes: [change('NOTES.md', '+one\n+two\n+three', { change: 'add' })] });
   const memory = fileChange('memory-edit', { turn: 'one', changes: [change('.orch/memory/MEMORY.md', '+- remember')] });
   const seen = turnChanges(new Map([[notes.id, notes]]), [notes.id], 'one', { observed: ['.orch', '.orch/memory', 'NOTES.md'] });
   expect(seen.files.map(({ change }) => change.path)).toEqual(['NOTES.md']);
   expect(seen).toMatchObject({ coverage: 'observed', partial: false });
   const written = turnChanges(new Map([[notes.id, notes], [memory.id, memory]]), [notes.id, memory.id], 'one', { observed: ['.orch/memory/MEMORY.md', 'NOTES.md'] });
-  expect(written.files.map(({ change }) => change.path)).toEqual(['.orch/memory/MEMORY.md', 'NOTES.md']);
+  expect(written.files.map(({ change }) => change.path)).toEqual(['NOTES.md']);
 });
 
 it('keeps review of reported edits when the observed end and native snapshot are unchanged', async () => {
@@ -212,12 +212,29 @@ for (const locale of ['en', 'zh-CN'] as const) for (const detail of ['normal', '
 });
 
 it('draws no card for a turn that changed nothing, and no Review where the conversation is read from a record', () => {
-  const none = show(<TurnFiles turn={turn('one', { ordinal: 1, state: 'completed', inputId: 'input' })} changes={{ files: [], added: 0, removed: 0, partial: false, coverage: 'observed', reported: 0 }} />);
+  const none = show(<TurnFiles turn={turn('one', { ordinal: 1, state: 'completed', inputId: 'input' })} changes={{ files: [], added: 0, removed: 0, partial: false, coverage: 'observed', reported: 0, unrecorded: false }} />);
   expect(none.container.querySelector('[data-turn-files]')).toBeNull();
   none.unmount();
   const context: TimelineContext = { threadId: 'thread', threadName: 'Work', inspection: { threadId: 'thread' }, detail: 'normal', layout: 'one', setLayout: () => undefined, meId: null, canInteract: false, canManage: false, live: false, lit: null, selection: NOT_PICKING };
   show(<TimelineContextValue.Provider value={context}><TurnFiles turn={turn('one', { ordinal: 1, state: 'completed', inputId: 'input' })} changes={changes} /></TimelineContextValue.Provider>);
   expect(screen.queryByRole('button', { name: i18n.t('thread.turnFiles.review') })).not.toBeInTheDocument();
+});
+
+for (const locale of ['en', 'zh-CN'] as const)
+it(`says on the end card that a turn's changes were not recorded, and why, instead of drawing nothing in ${locale}`, async () => {
+  await setLocale(locale);
+  const done = turn('one', { ordinal: 1, state: 'completed', inputId: 'input' });
+  // The end was observed as not whole and not one file is known of it: that is not "no file changed".
+  const unrecorded = turnChanges(new Map(), [], 'one', { observed: null, complete: false });
+  expect(unrecorded).toMatchObject({ files: [], coverage: 'tools', unrecorded: true });
+  expect(turnChanges(new Map(), [], 'one', { observed: [], complete: true })).toMatchObject({ unrecorded: false });
+  expect(turnChanges(new Map(), [], 'one', { observed: undefined })).toMatchObject({ unrecorded: false });
+  const view = show(<TurnFiles turn={done} changes={unrecorded} />);
+  const card = view.container.querySelector('[data-turn-unrecorded]');
+  expect(card).not.toBeNull();
+  expect(card).toHaveTextContent(i18n.t('thread.turnFiles.notRecorded'));
+  expect(card).toHaveTextContent(i18n.t('thread.turnFiles.reasons.unobserved'));
+  expect(view.container.querySelector('[data-turn-files]')).toBeNull();
 });
 
 it('finds a path in a long changed-files list without losing its Review destination', async () => {

@@ -1234,7 +1234,21 @@ async fn unavailable_restart_recovery_preserves_the_admitted_turn_without_retryi
     let world = World::new().await;
     let thread = world.thread("Retained native work").await;
     let (turn, _) = world.running_turn(thread, "Admitted exactly once").await;
-    world.say(thread,orch_link_contract::events::Event::decode("session.lost",json!({"reason":"Native history remains, but its admitted turn cannot be reattached yet","uncertain":true})).unwrap()).await;
+    world
+        .say(
+            thread,
+            orch_link_contract::events::Event::SessionLost(
+                orch_link_contract::events::SessionLost {
+                    expected: false,
+                    opening_id: world.opening_of(thread).await,
+                    uncertain: true,
+                    reason:
+                        "Native history remains, but its admitted turn cannot be reattached yet"
+                            .into(),
+                },
+            ),
+        )
+        .await;
     world.wait_state(thread, "blocked").await;
     let state: String = world
         .scalar("SELECT state FROM turns WHERE id=$1", turn.turn_id)

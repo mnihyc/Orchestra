@@ -9,7 +9,7 @@ for (const locale of ['en', 'zh-CN'] as const) for (const theme of ['light', 'da
   test(`empty host facts ${locale}/${theme}/${width}`, async ({ page }, info) => {
     await scenario(); await page.setViewportSize({ width, height: 1000 });
     await page.emulateMedia({ colorScheme: theme }); await signIn(page);
-    expect((await page.request.post(`http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '41871'}/__double/request-feeds/fixtures`)).ok()).toBe(true);
+    expect((await page.request.post(`http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '31871'}/__double/request-feeds/fixtures`)).ok()).toBe(true);
     if (locale === 'zh-CN') {
       await page.goto('/settings/interface');
       await page.getByRole('combobox', { name: /^(Language|语言)$/ }).click();
@@ -17,7 +17,7 @@ for (const locale of ['en', 'zh-CN'] as const) for (const theme of ['light', 'da
     }
     const words = locale === 'en' ? english : chinese;
     // Native host projections feed joined openings as well as later detail reads.
-    expect((await page.request.post(`http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '41871'}/__double/resources/host-driver-facts`, {
+    expect((await page.request.post(`http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '31871'}/__double/resources/host-driver-facts`, {
       data: { id: RUNS_ON.buildHost, drivers: [], storages: [], kept_layers: [] },
     })).ok()).toBe(true);
     // EN: Open the host → Details → empty Drivers → Storage → empty Storage list.
