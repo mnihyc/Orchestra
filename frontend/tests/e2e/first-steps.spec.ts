@@ -4,7 +4,7 @@ import type { OrgOverviewResponse } from '../../src/generated/api-types.ts';
 
 import { ACME, deny, expectAccessibleInBothThemes, PEOPLE, replySent, scenario, signIn, screenAddress } from './support.ts';
 
-const DOUBLE = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '41871'}`;
+const DOUBLE = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '31871'}`;
 const CONTROL_TIMEOUT_MS = 10_000;
 async function control(path: string, body: Record<string, unknown> = {}) {
   const response = await fetch(`${DOUBLE}/__double/first-steps${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(CONTROL_TIMEOUT_MS) });
@@ -96,9 +96,9 @@ test('an unfinished root offers setup without repeating its name or probing a mo
   await signIn(page);
   await page.goto('/org/setup-team');
   const first = page.getByTestId('first-steps');
-  await expect(first.getByRole('button', { name: 'Use this team', exact: true })).toBeVisible();
+  await expect(first.getByRole('button', { name: 'Use this organization', exact: true })).toBeVisible();
   await expect(first.getByRole('link', { name: 'Open provider' })).toHaveCount(0);
-  await first.getByRole('button', { name: 'Use this team', exact: true }).click();
+  await first.getByRole('button', { name: 'Use this organization', exact: true }).click();
   await expect(first.getByText('Setup team', { exact: true })).toHaveCount(0);
   await expect(first.locator('[data-step="team"]')).toHaveCount(0);
   await expect(first.locator('[data-step="provider"]')).toContainText('Not done yet');
@@ -157,10 +157,10 @@ test('a new team is created in the existing form before its first provider or in
   await dialog.getByRole('button', { name: 'Create org', exact: true }).click();
   await expect(page).toHaveURL(screenAddress('/org/first-steps-team'));
   const first = page.getByTestId('first-steps');
-  await first.getByRole('button', { name: 'Use this team', exact: true }).click();
+  await first.getByRole('button', { name: 'Use this organization', exact: true }).click();
   await expect(first.locator('[data-step="provider"]')).toContainText('Not done yet');
   await expect(first.locator('[data-step="teammate"]')).toContainText('Not done yet');
-  await first.getByRole('link', { name: 'Invite teammate' }).click();
+  await first.getByRole('link', { name: 'Invite a member' }).click();
   await expect(page).toHaveURL(/tab=members/);
   await page.getByRole('button', { name: 'Invite…', exact: true }).click();
   await page.getByRole('dialog').getByRole('radio', { name: 'Link' }).click();
@@ -186,6 +186,10 @@ test('loading or failed observations do not invent missing setup, and lost View 
     const opening = await replySent(response) as OrgOverviewResponse;
     return opening.mode === 'overview' && opening.data.first_steps.status === 'failed';
   });
+  // A returning document asks the reads this device remembers inside POST /auth/session/open (fed6bdafc0); without them the
+  // page reads its overview itself, which is the read this case watches fail. The page writes its plan again as it unloads,
+  // so the plan is dropped as the next document starts.
+  await page.addInitScript(() => { try { localStorage.removeItem('orch.openings'); } catch { /* storage may be unavailable */ } });
   await page.reload();
   await failedRead;
   await expect(page.getByTestId('first-steps')).toHaveCount(0);
@@ -218,7 +222,7 @@ test('the current readable Start here title opens its normal document and disapp
   await expect(guide).toHaveCount(0);
 });
 
-for (const [locale, useTeam] of [['en', 'Use this team'], ['zh-CN', '使用此团队']] as const) {
+for (const [locale, useTeam] of [['en', 'Use this organization'], ['zh-CN', '使用此组织']] as const) {
 test(`the compact card works by keyboard at 1440 and 400 in both themes (${locale})`, async ({ page }) => {
   await setupTeam();
   await control('/appearance', { locale });

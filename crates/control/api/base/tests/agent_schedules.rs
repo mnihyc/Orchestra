@@ -382,6 +382,22 @@ async fn a_due_agent_input_records_current_permission_and_provider_allowance_ref
                 .unwrap(),
             1
         );
+        // A refusal at acceptance (the suspended person) is recorded by the pass itself. One the engine finds when it
+        // starts the turn (the provider's zero allowance) is recorded by the next pass, which reads what the thread
+        // came to; the run is `queued` between the two.
+        rig::eventually("the run says why its input cannot start", || async {
+            orch_api_core::input_schedules::run_due(&scene.rig.world.app.app)
+                .await
+                .unwrap();
+            let state: String =
+                sqlx::query_scalar("SELECT state FROM input_schedule_runs WHERE schedule_id=$1")
+                    .bind(id)
+                    .fetch_one(scene.rig.db.pool())
+                    .await
+                    .unwrap();
+            matches!(state.as_str(), "failed" | "blocked")
+        })
+        .await;
         let (state, reason): (String, Option<String>) =
             sqlx::query_as("SELECT state,reason FROM input_schedule_runs WHERE schedule_id=$1")
                 .bind(id)
@@ -481,6 +497,7 @@ async fn an_agent_schedule_keeps_the_actual_starters_key_deadline_instead_of_min
         .call(ThreadInputCreate, &[&thread])
         .token(&secret)
         .body(&ThreadInputCreateBody {
+            draft_sent: false,
             content: vec![ContentPart::Text {
                 text: "Schedule the requested follow-up".into(),
             }],

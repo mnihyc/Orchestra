@@ -194,6 +194,15 @@ async fn input_create(
     (): (),
     body: ThreadInputCreateBody,
 ) -> ApiResult<Answer<ThreadInputCreateResponse>> {
+    // What the thread's authority is read from (its governed ancestors, the pages and the caller's account) is read once per attempt
+    // until something it is read from is written.
+    orch_api_base::request_memo::attempts_remembered(input_create_remembering(ctx, body)).await
+}
+
+async fn input_create_remembering(
+    ctx: Ctx,
+    body: ThreadInputCreateBody,
+) -> ApiResult<Answer<ThreadInputCreateResponse>> {
     let thread = ctx.id("id")?;
     let builtin = {
         let mut conn = ctx.app.db.acquire().await?;
@@ -206,6 +215,7 @@ async fn input_create(
     }
     let (tx, guard) = transaction_guard::begin(&ctx).await?;
     let operands = guard.operation_data::<orch_engine::inputs::InputSourceOperands>()?;
+    let draft_sent = body.draft_sent;
     let submitted = ctx
         .app
         .engine
@@ -223,6 +233,7 @@ async fn input_create(
             body.native_action,
             ctx.key_receipt_required(),
             Some(operands.as_ref()),
+            draft_sent,
         )
         .await;
     match submitted {
@@ -894,6 +905,7 @@ async fn turn_retry(
             None,
             false,
             Some(&operands.sources),
+            false,
         )
         .await;
     match submitted {

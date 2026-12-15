@@ -26,8 +26,8 @@ it('compares one pair of tree snapshots once for all caption readers', () => {
   const inner = thread.thread;
   act(() => treeWriter.apply(ACME.org, [{ ...thread, tree_seq: thread.tree_seq + 1, thread: { ...inner, activity_seq: inner.activity_seq + 1 } }], 2));
 
-  // One native writer lookup, then one shared name comparison, independent of the number of captions.
-  expect(lookups.mock.calls.filter(([id]) => id === thread.id)).toHaveLength(2);
+  // One native writer lookup, one comparison of the tree's structure for the write, then one shared name comparison, independent of the number of captions.
+  expect(lookups.mock.calls.filter(([id]) => id === thread.id)).toHaveLength(3);
   expect(first.result.current).toBe(second.result.current);
   expect(second.result.current).toBe(third.result.current);
 });

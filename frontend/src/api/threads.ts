@@ -419,6 +419,8 @@ export interface InputBody {
   bypass?: LimitBypassRequest;
   /** Worked in plan mode: the agent proposes a plan and changes nothing until somebody proceeds. */
   plan?: boolean;
+  /** The person's own saved draft held exactly this: the server drops it with the input. */
+  draftSent?: boolean;
 }
 
 /** Says something to the agent: queued, steered into the turn that runs, or sent over it. */
@@ -434,6 +436,7 @@ export function sendInput(target: ThreadReadTarget, body: InputBody): Promise<Th
         client_id: body.clientId,
         ...(body.bypass === undefined ? {} : { bypass: body.bypass }),
         ...(body.plan === true ? { plan: true } : {}),
+        ...(body.draftSent === true ? { draft_sent: true } : {}),
       },
     }),
   ), (reply) => [reply.input]);
