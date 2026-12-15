@@ -49,6 +49,7 @@ members = [
     "crates/foundation/types",
     "crates/platform/config",
     "crates/platform/conformance",
+    "crates/platform/heap",
     "crates/platform/link",
     "crates/platform/pki",
     "crates/platform/plugin",
@@ -101,6 +102,7 @@ publish = false
 [workspace.dependencies]
 memmap2 = { version = "=0.9.11", default-features = false } # immutable process-private file views; 0.9.11 fixes RUSTSEC-2026-0186
 orch-private-file = { path = "crates/platform/private-file" }
+orch-heap = { path = "crates/platform/heap" }
 # Workspace crates.
 orch-access-contract = { path = "crates/contracts/access" }
 orch-adapter-acp = { path = "extensions/agents/acp" }
@@ -211,7 +213,7 @@ webpki-roots = "1"                                         # the public roots a 
 
 # Data.
 serde = { version = "1.0.229", features = ["derive"] }
-serde_json = { version = "1.0.151", features = ["preserve_order", "raw_value"] }
+serde_json = { version = "1.0.157", features = ["preserve_order", "raw_value"] }
 form_urlencoded = "1"                                      # the pairs of a query string
 ipnet = { version = "2", features = ["serde"] }            # address ranges of trusted proxies
 inventory = "0.3.24"                                       # linked registrations at production audit emission sites
@@ -285,6 +287,9 @@ flate2 = "1"                                               # looking into a tar.
 bzip2 = "0.6"                                              # looking into a tar.bz2
 liblzma = "0.4"                                            # looking into a tar.xz
 
+# The allocator of the static Linux programs: musl's own is slow under many threads and large heaps.
+mimalloc = "0.1.52"
+
 # Services.
 lettre = { version = "0.11", default-features = false, features = ["builder", "smtp-transport", "tokio1", "tokio1-rustls", "ring", "rustls-native-certs", "hostname"] }  # mail
 ece = "2.4"                                                # RFC 8291 browser push encryption, without a signing or HTTP stack
@@ -334,6 +339,15 @@ debug = "line-tables-only"
 
 [profile.dev.package."*"]
 debug = false
+
+# A password's Argon2id hash is made at the OWASP minimum cost (19 MiB, two passes) whatever the build: unoptimized it
+# takes about half a second, so a case that signs in beside other cases waits for the processors, not for anything the
+# server does; optimized it takes a few tens of milliseconds. The hash made is the same.
+[profile.dev.package.argon2]
+opt-level = 3
+
+[profile.dev.package.blake2]
+opt-level = 3
 
 [profile.release]
 strip = "symbols"

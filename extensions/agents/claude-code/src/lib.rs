@@ -24,6 +24,7 @@
 //! | [`provider`] | Signing in, the facts of a sign-in, credentials |
 //! | [`tools`] | The harness's tools as steps of a kind; which tools a session has |
 //! | [`discovery`] | Sessions and MCP servers the harness already has |
+//! | [`directory_files`] | What a process read of the directory's files at its start, to restart it only for a change |
 //! | [`history`] | Transcripts: export, import, resync |
 //! | [`parameters`] | The adapter's own parameters and how model and effort reach the harness |
 
@@ -37,6 +38,7 @@ mod confinement;
 pub mod context_usage;
 pub mod conversation;
 pub mod descriptor;
+pub mod directory_files;
 pub mod discovery;
 pub mod events;
 pub mod failure;

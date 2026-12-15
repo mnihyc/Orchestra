@@ -195,6 +195,107 @@ async fn an_answer_that_is_none_of_the_options_is_refused_and_the_request_still_
 }
 
 #[tokio::test]
+async fn a_read_by_the_executors_tool_is_answered_for_the_agent_and_a_command_still_waits_for_a_person()
+ {
+    let agent = Agent::new();
+    agent.script(vec![
+        tool_call("c1", "mcp__exec__Read", json!({ "file_path": "notes.txt" })),
+        permission("c1", "read"),
+        tool_done("c1", "completed", "alpha"),
+        tool_call("c2", "mcp__exec__Bash", json!({ "command": "make test" })),
+        permission("c2", "command"),
+        tool_done("c2", "completed", "ok"),
+        message("agent_message_chunk", "m1", "Done."),
+    ]);
+    let mut rig = Rig::start(program(json!({})), agent.clone()).await;
+    let session = rig.session().await;
+    rig.begin(&session, "read the notes, then test").await;
+    // The first and only thing a person is asked is the command: the read was answered on the way, with the agent's
+    // own option for the one call, and went on.
+    let asked = rig.until(|event| event.is("approval.requested")).await;
+    assert_eq!(
+        asked
+            .iter()
+            .filter(|event| event.is("approval.requested"))
+            .count(),
+        1
+    );
+    let request = asked.last().unwrap();
+    assert_eq!(request.body["request"]["request_kind"], "command");
+    assert_eq!(request.body["request"]["detail"]["command"], "make test");
+    assert_eq!(
+        agent.answer("read").unwrap(),
+        json!({ "outcome": { "outcome": "selected", "optionId": "allow-once" } })
+    );
+    assert!(agent.answer("command").is_none());
+    let read = asked
+        .iter()
+        .find(|event| event.is("item.completed") && event.body["native_ref"] == "tool:c1")
+        .expect("the read ended before anybody was asked");
+    assert_eq!(read.body["status"], "completed");
+    let reference = request.body["request_ref"].as_str().unwrap().to_owned();
+    rig.adapter
+        .resolve_approval(
+            session.thread,
+            &reference,
+            ApprovalDecision::Option {
+                option_id: "allow-once".into(),
+                note: None,
+            },
+        )
+        .await
+        .unwrap();
+    let rest = rig.until(|event| event.is("turn.completed")).await;
+    assert!(!rest.iter().any(|event| event.is("approval.requested")));
+    assert_eq!(rest.last().unwrap().body["status"], "completed");
+    assert_eq!(
+        agent.answer("command").unwrap()["outcome"]["optionId"],
+        "allow-once"
+    );
+}
+
+#[tokio::test]
+async fn a_read_the_agent_would_only_allow_for_good_is_put_to_a_person() {
+    let agent = Agent::new();
+    agent.script(vec![
+        tool_call("c1", "mcp__exec__read", json!({ "path": "notes.txt" })),
+        Action::Ask {
+            method: "session/request_permission",
+            params: json!({ "sessionId": "$SESSION", "toolCall": { "toolCallId": "c1" }, "options": [
+                { "optionId": "allow-always", "name": "Always allow", "kind": "allow_always" },
+                { "optionId": "reject-once", "name": "Reject", "kind": "reject_once" } ] }),
+            tag: "read",
+        },
+        tool_done("c1", "completed", "alpha"),
+    ]);
+    let mut rig = Rig::start(program(json!({})), agent.clone()).await;
+    let session = rig.session().await;
+    rig.begin(&session, "read the notes").await;
+    // The adapter gives no permission that the agent would keep: the request is a person's.
+    let asked = rig.until(|event| event.is("approval.requested")).await;
+    let request = asked.last().unwrap();
+    assert_eq!(request.body["request"]["options"][0]["id"], "allow-always");
+    assert!(agent.answer("read").is_none());
+    let reference = request.body["request_ref"].as_str().unwrap().to_owned();
+    rig.adapter
+        .resolve_approval(
+            session.thread,
+            &reference,
+            ApprovalDecision::Option {
+                option_id: "reject-once".into(),
+                note: None,
+            },
+        )
+        .await
+        .unwrap();
+    rig.until(|event| event.is("turn.completed")).await;
+    assert_eq!(
+        agent.answer("read").unwrap()["outcome"]["optionId"],
+        "reject-once"
+    );
+}
+
+#[tokio::test]
 async fn an_interrupt_asks_the_agent_to_stop_withdraws_what_waits_and_ends_the_turn_interrupted() {
     let agent = Agent::new();
     agent.script(vec![

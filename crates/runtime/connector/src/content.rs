@@ -539,9 +539,15 @@ impl BlobSource for FileSource {
         self.file
             .seek(std::io::SeekFrom::Start(u64::try_from(offset).unwrap_or(0)))
             .await?;
-        let mut buffer = vec![0u8; usize::try_from(len).unwrap_or(0)];
+        // The buffer grows with what the file gives: a piece asked for beyond the end of a small
+        // file is not allocated and zeroed whole.
+        let len = usize::try_from(len).unwrap_or(0);
+        let mut buffer = Vec::new();
         let mut filled = 0;
-        while filled < buffer.len() {
+        while filled < len {
+            if buffer.len() == filled {
+                buffer.resize(filled.saturating_mul(2).max(4096).min(len), 0);
+            }
             let read = self.file.read(&mut buffer[filled..]).await?;
             if read == 0 {
                 break;
@@ -560,7 +566,12 @@ pub async fn hash_file(path: &Path) -> std::io::Result<Hash> {
     let work = WORK.try_with(Arc::clone).ok();
     let total = i64::try_from(file.metadata().await?.len()).unwrap_or(i64::MAX);
     let mut done = 0i64;
-    let mut buffer = vec![0u8; HASH_READ_BYTES];
+    let mut buffer = vec![
+        0u8;
+        usize::try_from(total)
+            .unwrap_or(0)
+            .clamp(4096, HASH_READ_BYTES)
+    ];
     loop {
         check_work(&work)?;
         let read = file.read(&mut buffer).await?;
