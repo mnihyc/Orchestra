@@ -396,6 +396,8 @@ export function SettingRow({ as, def, setting: incoming, target, place, onChange
   const unsupportedScope = hereScope !== null && !def.scopes.some((scope) => scope === hereScope);
   const sourceReason = higherLock !== null ? <SourceSettingLink locked source={higherLock} def={def} target={target} fallback={place.name} />
     : writable && hasInheritance ? undefined
+    // The status line below already names the stricter place's setting, with the words that say what it does.
+    : stricterAbove && !edited && !busy ? undefined
     : provenance.kind === 'default' ? showsDefault ? undefined : <span>{t('settings.editor.from.default')}</span>
       : provenance.kind === 'here' ? <span>{t('settings.compact.setOn', { place: place.name })}</span>
       : <SourceSettingLink inherited={provenance.kind === 'inherited'} source={setting.source} def={def} target={target} fallback={place.name} />;

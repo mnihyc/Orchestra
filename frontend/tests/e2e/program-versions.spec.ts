@@ -177,7 +177,7 @@ for (const theme of ['light', 'dark'] as const) for (const width of [400, 1440])
   await capture(page, info, `builds-${width}-${theme}`);
   await page.getByRole('tab', { name: english.programList.settings, exact: true }).click();
   const program = page.locator('[data-harness-version="codex"]');
-  const longCount=program.getByRole('button',{name:`${LONG_VERSION} · 1 environment · 0 runtimes`,exact:true});
+  const longCount=program.getByRole('button',{name:`${LONG_VERSION} · 1 environment · 0 managed providers`,exact:true});
   await expect(longCount).toBeVisible();
   const edges=await longCount.evaluate((element)=>({right:element.getBoundingClientRect().right,parent:element.closest('[data-harness-version]')!.getBoundingClientRect().right}));
   // CSS layout dimensions round to whole pixels at the screen edge.

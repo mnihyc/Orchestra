@@ -91,7 +91,7 @@ test('Changes, Git, Processes with a menu, Resources', async ({ page }) => {
 test('a shell with something printed in it, in both themes', async ({ page }) => {
   await openThread(page);
   await showView(page, /^Terminal/);
-  await page.getByRole('button', { name: 'Open a new shell' }).first().click();
+  await page.getByRole('button', { name: 'Open a new terminal' }).first().click();
   await expect(page.locator('.xterm-rows')).toContainText('$');
   await page.locator('.xterm-helper-textarea').focus();
   await page.keyboard.type('colors\n');

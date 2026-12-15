@@ -225,7 +225,15 @@ async fn a_dockerfile_is_built_once_for_each_definition_and_found_again() {
     let Some(lab) = Lab::start().await else {
         return;
     };
-    let spec = json!({ "build": { "dockerfile": dockerfile("ARG WHO=nobody\nRUN echo built-for-$WHO > /built.txt"), "context": null, "args": { "WHO": "tests" }, "target": null } });
+    // A base of the lab's own, which the registry named in it cannot be asked about, so that what the host holds is
+    // what every build of this case starts from. `busybox:latest` is a name the registry moves: a host that holds an
+    // older one has it pulled again by the build that is made again (and by the cases of this program that look it
+    // up again beside this one), and an image made over another base is another image.
+    let base = format!("localhost:1/orch-test-{}/base:1", lab.token);
+    lab.track_image(&base);
+    name_image(&lab, BUSYBOX, &base).await;
+    let own = |lines: &str| format!("FROM {base}\n{lines}\n");
+    let spec = json!({ "build": { "dockerfile": own("ARG WHO=nobody\nRUN echo built-for-$WHO > /built.txt"), "context": null, "args": { "WHO": "tests" }, "target": null } });
     let (definition, alias) = track_build(&lab, &spec, None);
     let progress = Collected::default();
     let built = lab
@@ -242,7 +250,7 @@ async fn a_dockerfile_is_built_once_for_each_definition_and_found_again() {
     let record = built.built.clone().unwrap();
     assert_eq!(record.commit, None);
     assert_eq!(record.bases.len(), 1);
-    assert_eq!(record.bases[0].reference, "busybox:latest");
+    assert_eq!(record.bases[0].reference, base);
     assert!(record.bases[0].digest.starts_with("sha256:"));
     let lines = progress.lines();
     assert!(lines.iter().all(|(phase, _)| *phase == Phase::Build));
@@ -291,7 +299,7 @@ async fn a_dockerfile_is_built_once_for_each_definition_and_found_again() {
         Some("built-for-tests\n")
     );
     // Another definition is another build, and the spec's own name follows it.
-    let changed = json!({ "build": { "dockerfile": dockerfile("ARG WHO=nobody\nRUN echo built-for-$WHO > /built.txt"), "context": null, "args": { "WHO": "everyone" }, "target": null } });
+    let changed = json!({ "build": { "dockerfile": own("ARG WHO=nobody\nRUN echo built-for-$WHO > /built.txt"), "context": null, "args": { "WHO": "everyone" }, "target": null } });
     let (other_definition, other_alias) = track_build(&lab, &changed, None);
     assert_ne!(other_definition, definition);
     let rebuilt = lab

@@ -60,6 +60,7 @@ export function EditTemplate({ template, only, onClose }: EditTemplateProps) {
       title={only === 'name' ? t('resources.edit.renameTitle', { name: template.name }) : t('resources.edit.title', { name: template.name })}
       changed={nameChanged || descriptionChanged || onChanged}
       valid={name.trim() !== ''}
+      waits={t('resources.edit.waitsName')}
       pending={save.isPending}
       error={save.error}
       onSave={() => save.mutate()}

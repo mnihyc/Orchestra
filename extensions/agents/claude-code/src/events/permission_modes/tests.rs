@@ -160,3 +160,34 @@ fn a_permission_control_acknowledges_only_a_mode_the_program_actually_reports() 
     assert_eq!(modes(&events)[0].1["diverged"], false);
     assert_eq!(modes(&events)[0].1["changed"], true);
 }
+
+#[test]
+fn the_mode_reported_while_a_proceeded_plan_is_left_is_told_only_when_it_stands() {
+    let answer = |mode: &str| {
+        Frame::from_value(json!({"type":"control_response",
+        "response":{"subtype":"success","request_id":"mode-change","response":{"current_permission_mode":mode}}}))
+    };
+    // The program takes the thread's mode: nothing is told about the mode in between.
+    let mut mapper = mapper();
+    mapper.expect_permission_mode("plan");
+    mapper.begin_turn(new_id());
+    let _ = mapper.on_frame(&report(json!("plan")));
+    mapper.plan_is_being_left();
+    assert!(mapper.on_frame(&report(json!("default"))).is_empty());
+    mapper.plan_left("bypassPermissions");
+    let events = mapper.permission_mode_answer(&answer("bypassPermissions"));
+    assert_eq!(modes(&events)[0].1["diverged"], false);
+    mapper.plan_left_into_the_threads_mode();
+    assert!(mapper.plan_left_into_the_programs_mode().is_empty());
+    // The program refuses it: the mode in force is told.
+    let mut mapper = self::mapper();
+    mapper.expect_permission_mode("plan");
+    mapper.begin_turn(new_id());
+    let _ = mapper.on_frame(&report(json!("plan")));
+    mapper.plan_is_being_left();
+    assert!(mapper.on_frame(&report(json!("default"))).is_empty());
+    mapper.plan_left("bypassPermissions");
+    let events = mapper.plan_left_into_the_programs_mode();
+    assert_eq!(modes(&events)[0].1["value"], value("default"));
+    assert_eq!(modes(&events)[0].1["diverged"], true);
+}

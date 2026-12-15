@@ -1,9 +1,10 @@
 # Personal and hierarchical configuration
 
 Every scope uses `Frame.tsx`: personal, org/department, project, topic and Management. Section links
-are one list beside the content from 600px of room (it stays in view and scrolls by itself where it is
-longer than the window) and one strip of the same names above the content where narrower, which scrolls
-sideways; there is never a dropdown. A list inside the content of another list is a strip at every width.
+are one list beside the content from 600px of room (it stays in view and has no scroll of its own: where it is
+longer than the window it moves with the page until its end is in view and stays there) and one strip of the same
+names above the content where narrower, which scrolls sideways (a page of a few sections, such as a resource's,
+lets its strip take a second row instead); there is never a dropdown. A list inside the content of another list is a strip at every width.
 The groups of a long page of settings, and the sections of a template's settings, are all on one scroll
 under their headings with the same list or strip (`shell/ScrollSections.tsx`), marking the one the page is at. Every scope's sections replace the unrelated Navigation tree. `sidebarPresence.ts` follows
 the existing native visible-view lifetime, so a hidden/closed/moved bar restores the frame's fallback

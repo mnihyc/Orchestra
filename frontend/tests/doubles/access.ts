@@ -40,6 +40,7 @@ import { ACME, id as fixtureId, userRef } from './fixtures.ts';
 import type { Resources, ThreadBinding } from './resources.ts';
 import { Requests } from './requests.ts';
 import { Shares } from './shares.ts';
+import { pageOf } from './collection.ts';
 import { type Answer, type Part, type Person, Refusal, type World } from './world.ts';
 
 const ROLES: readonly Role[] = ['viewer', 'interactor', 'developer', 'admin'];
@@ -72,6 +73,8 @@ function withLevels(held: ReadonlySet<string>): Set<string> {
   }
   for (const def of defs) if (def.with !== null && all.has(def.with)) all.add(def.name);
   if (all.has('ports.manage')) all.add('ports.view');
+  // Whoever may use an environment may look at its files: the server's table says so.
+  if (all.has('environment.use')) all.add('files.view');
   return all;
 }
 
@@ -1193,19 +1196,20 @@ export class Access implements Part {
       // `under`: with the groups of the orgs inside it as well.
       const under = query.get('under') === 'true';
       const listed = this.groups.filter(({ group }) => group.org_id === orgId || (under && this.world.places.pathTo(group.org_id).some((row) => row.id === orgId)));
-      return { status: 200, body: listed.map((entry) => this.groupLabel(entry.group.id)) };
+      // A page of the groups (GroupPage), searched by `q`, as the contract answers.
+      return { status: 200, body: pageOf(listed.map((entry) => this.groupLabel(entry.group.id)), query, (group) => `${group.name} ${group.description}`) };
     }
     if ((found = /^GET \/nodes\/([^/]+)\/groups$/.exec(route))) {
       const id = found[1] ?? ''; const row = this.world.places.rowOf(id);
       this.world.places.need(person, id, `${row?.kind ?? 'org'}.view`);
       const org = [...this.world.places.pathTo(id)].reverse().find((place) => place.kind === 'org')?.id;
-      return { status: 200, body: this.groups.filter((entry) => entry.group.org_id === org).map((entry) => this.groupLabel(entry.group.id)) };
+      return { status: 200, body: pageOf(this.groups.filter((entry) => entry.group.org_id === org).map((entry) => this.groupLabel(entry.group.id)), query, (group) => `${group.name} ${group.description}`) };
     }
     if ((found = /^(GET|PUT|DELETE) \/groups\/([^/]+)\/holders$/.exec(route))) {
       const id = found[2] ?? ''; const group = this.groupOf(id);
       this.world.places.need(person, group.group.org_id, found[1] === 'GET' ? 'org.view' : 'members.manage');
       const page = this.pageOf('nodes', group.group.org_id, false);
-      if (found[1] === 'GET') return { status: 200, body: this.groupInputs(id).map((input) => this.holderOf(input, page).holder) };
+      if (found[1] === 'GET') return { status: 200, body: pageOf(this.groupInputs(id).map((input) => this.holderOf(input, page).holder), query, (holder) => JSON.stringify(holder)) };
       if (!['user', 'group', 'role', 'members'].includes(String(body.kind))) throw new Refusal(400, 'request.invalid', 'a group contains people, groups, roles or org members');
       const { expected_revision: expected, ...fields } = body;
       if (found[1] === 'PUT' && expected !== undefined && expected !== group.group.revision) throw new Refusal(409, 'conflict.stale_revision', 'The group changed.', { current: { id, revision: group.group.revision } });

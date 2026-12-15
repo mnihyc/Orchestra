@@ -2921,6 +2921,127 @@ async fn native_refresh_waits_for_one_new_copy_and_answers_every_waiting_request
 }
 
 #[tokio::test]
+async fn a_replaced_access_copy_signs_in_again_only_while_no_turn_runs() {
+    let mut setup = setup(working());
+    let mut start = setup.start_request();
+    start.provider_kind = Some(orch_agent_contract::descriptor::ProviderKind::Subscription);
+    setup
+        .adapter
+        .start(start, setup.sink.clone())
+        .await
+        .unwrap();
+    setup
+        .adapter
+        .set_credential(copied_chatgpt_token(1))
+        .await
+        .unwrap();
+    assert_eq!(setup.fake.state.calls("account/login/start").len(), 1);
+    let thread = new_id();
+    let mut spec = plain_spec(
+        "/workspace/web",
+        new_id(),
+        new_id(),
+        new_id(),
+        thread,
+        SessionMode::New,
+        None,
+    );
+    spec.provider = orch_agent_contract::session::ProviderAccess::Shared {
+        provider_id: new_id(),
+        form: "codex_access_token".into(),
+    };
+    spec.settings.arrangement = orch_agent_contract::descriptor::ArrangementType::CredentialShared;
+    setup.adapter.open_session(spec).await.unwrap();
+    setup
+        .adapter
+        .set_credential(copied_chatgpt_token(2))
+        .await
+        .unwrap();
+    assert_eq!(
+        setup.fake.state.calls("account/login/start").len(),
+        2,
+        "no turn runs: the replacement signs in"
+    );
+    let turn = TurnStart {
+        native_model: None,
+        native_wake: None,
+        plan: false,
+        thread_id: thread,
+        turn_id: new_id(),
+        text: "go".into(),
+        images: Vec::new(),
+        model: "mock-large".into(),
+        effort: Some("high".into()),
+        params: json!({}),
+        approval_mode: ApprovalMode::Ask,
+        sandbox_mode: orch_agent_contract::descriptor::SandboxMode::Workspace,
+    };
+    setup.adapter.start_turn(turn).await.unwrap();
+    setup.fake.state.notify(
+        "turn/started",
+        json!({ "threadId": "thr_1", "turn": { "id": "turn_1", "status": "inProgress" } }),
+    );
+    setup
+        .until(|event| {
+            matches!(
+                event,
+                AdapterEvent::Session {
+                    event: SessionEvent::TurnStarted(_),
+                    ..
+                }
+            )
+        })
+        .await;
+    let replacement = copied_chatgpt_token(3);
+    setup
+        .adapter
+        .set_credential(replacement.clone())
+        .await
+        .unwrap();
+    assert_eq!(
+        setup.fake.state.calls("account/login/start").len(),
+        2,
+        "a turn runs: the replacement is only kept"
+    );
+    setup.fake.state.notify(
+        "turn/completed",
+        json!({ "threadId": "thr_1", "turn": { "id": "turn_1", "status": "completed", "error": null } }),
+    );
+    setup
+        .until(|event| {
+            matches!(
+                event,
+                AdapterEvent::Session {
+                    event: SessionEvent::TurnCompleted(_),
+                    ..
+                }
+            )
+        })
+        .await;
+    let next = TurnStart {
+        native_model: None,
+        native_wake: None,
+        plan: false,
+        thread_id: thread,
+        turn_id: new_id(),
+        text: "again".into(),
+        images: Vec::new(),
+        model: "mock-large".into(),
+        effort: Some("high".into()),
+        params: json!({}),
+        approval_mode: ApprovalMode::Ask,
+        sandbox_mode: orch_agent_contract::descriptor::SandboxMode::Workspace,
+    };
+    setup.adapter.start_turn(next).await.unwrap();
+    assert_eq!(
+        setup.fake.state.calls("account/login/start").len(),
+        3,
+        "the kept copy is given to the program before the next turn"
+    );
+    setup.adapter.stop().await.unwrap();
+}
+
+#[tokio::test]
 async fn a_copied_sign_in_is_not_restored_after_logout_or_carried_into_another_provider() {
     let mut setup = setup(working());
     let start = setup.start_request();

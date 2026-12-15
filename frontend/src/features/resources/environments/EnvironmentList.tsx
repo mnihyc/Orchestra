@@ -12,9 +12,10 @@ import { useKnownPlaces } from '@/features/navigation/placeLabels';
 import { resourceLabels } from '@/features/resources/labels';
 import { PortsExposure } from '@/features/ports/Exposure';
 import { ResourceHint, ResourceName } from '@/features/resource-facts/ResourceFacts';
+import { environmentQuery } from '@/api/environments';
 import { machinesQuery } from '@/api/resources';
 import { useEnvironmentActs } from '@/features/resources/environments/acts';
-import { BUSY_POLL_MS, environmentChangesVisible, environmentDisplayStatus, environmentRemovalPhase, holding, howItRuns, isBusy, threadCounts } from '@/features/resources/environments/words';
+import { environmentChangesVisible, environmentDisplayStatus, environmentRemovalPhase, holding, howItRuns, isSettling, threadCounts } from '@/features/resources/environments/words';
 import { MakeEnvironmentDialog } from '@/features/resources/environments/MakeEnvironment';
 import { TemporaryStatus } from '@/features/resources/environments/Temporary';
 import { RegisterEnvironmentDialog } from '@/features/resources/machines/RegisterEnvironment';
@@ -68,6 +69,12 @@ export function EnvironmentStatusText({ environment }: { environment: Pick<Envir
   </span>;
 }
 
+/** A row that a job is working on holds the environment's own read while it is shown, so that the list follows it through the feed that the environment's page follows: the state it comes to, and its end, which takes the row away. A row at rest holds nothing. */
+function FollowWhileSettling({ id }: { id: string }) {
+  useQuery({ ...environmentQuery(id), staleTime: Infinity });
+  return null;
+}
+
 export function EnvironmentList({ search, onSearch }: { search: EnvironmentsSearch; onSearch: (patch: Partial<EnvironmentsSearch>) => void }) {
   const { t } = useTranslation();
   const kindLabel = t(`environments.list.showingKinds.${search.kind ?? 'all'}`);
@@ -91,6 +98,7 @@ export function EnvironmentList({ search, onSearch }: { search: EnvironmentsSear
         const withoutStatus = !shown.has('status');
         return (
           <div className="flex min-w-0 flex-col gap-1">
+            {isSettling(environment) && <FollowWhileSettling id={environment.id} />}
             <span className="flex flex-wrap items-center gap-2"><EnvironmentLink environment={environment} label={labels.get(environment.id) ?? environment.name} /><PortsExposure environment={environment} /></span>
             <TemporaryStatus environment={environment} />
             {environment.updates.filter((update) => update.what === 'harness').map((update) => <span key={update.name} className="text-sm wrap-anywhere text-text-muted"><RuntimeChange change={update} /></span>)}
@@ -201,7 +209,6 @@ export function EnvironmentList({ search, onSearch }: { search: EnvironmentsSear
         label={t('environments.list.label')}
         readRow={resourceReaders.environments}
         filter={{ state: search.status, kind: search.kind }}
-        poll={{ interval: BUSY_POLL_MS, while: (environment) => isBusy(environment.status) }}
         columns={columns}
         rowKey={(environment) => environment.id}
         rowClassName={(environment) => (environment.status === 'disabled' ? 'bg-bg-subtle' : undefined)}
