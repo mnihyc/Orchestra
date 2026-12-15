@@ -130,6 +130,248 @@ impl Limits {
     }
 }
 
+/// How many of a pool's connections are kept open and ready while its service is idle, and how long a connection
+/// serves. PostgreSQL answers a connection it has served for a while faster than a new one: the connection keeps the
+/// statements its pool prepared, and the catalogue, plans and functions they use. On the team fixture a page's
+/// first opening on new connections took 231 ms where the same opening took 148-168 ms on used ones, and a pool
+/// whose idle connections closed after ten minutes met every opening after a pause with new ones (D-3146).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Warm {
+    /// Connections kept open while the service is idle. A connection beyond them that sits idle is closed, one
+    /// each [`Warm::pass`]; zero keeps none, and an idle connection closes after ten minutes.
+    pub connections: u32,
+    /// How long a connection serves before it is replaced; none for no bound.
+    pub lifetime: Option<Duration>,
+    /// How many of the statements its siblings ran most a new connection prepares (and has PostgreSQL plan once)
+    /// before it serves.
+    pub statements: usize,
+    /// How often the pool's keeper looks at its idle connections.
+    pub pass: Duration,
+    /// Whether a connection plans each statement it keeps prepared once, and runs it on that plan from then on
+    /// (PostgreSQL's `plan_cache_mode = force_generic_plan`), instead of planning it again for the values of each of
+    /// its first five runs, and of every later run where the planner still prefers a plan made for the values. A
+    /// first screen's statements are large and the same for every person: on the team fixture planning was 60 % of
+    /// a Home visit's database time, each statement planned at five or more runs on each connection, while the plan
+    /// kept for a connection ran them in about the same time. A plan kept this way is made again when a table it
+    /// reads is changed or has its statistics renewed (`ANALYZE`, also autovacuum's), as PostgreSQL does for any
+    /// prepared statement, so it follows a table that has grown.
+    pub plan_once: bool,
+}
+
+impl Warm {
+    /// No connection kept open: the pool of a tool or of a test.
+    pub const NONE: Self = Self {
+        connections: 0,
+        lifetime: Some(Duration::from_secs(30 * 60)),
+        statements: 0,
+        pass: Duration::from_secs(60),
+        plan_once: false,
+    };
+
+    /// The API's: `connections` kept open, each serving for `lifetime`, preparing half the statements a connection
+    /// keeps prepared (the other half is room for the rest of what it runs), each planned once on it.
+    #[must_use]
+    pub const fn requests(connections: u32, lifetime: Option<Duration>, limits: Limits) -> Self {
+        Self {
+            connections,
+            lifetime,
+            statements: limits.prepared_statements / 2,
+            pass: Duration::from_secs(60),
+            plan_once: true,
+        }
+    }
+}
+
+/// Walks what the first person to be found holds, on a connection that has not served. PostgreSQL plans the statements
+/// of a function body the first time a session runs the function, and this one's (`access_holders`, which every
+/// request's identities come from) cost 26-43 ms the first time on a connection against 3-4 ms once planned, where
+/// the Opening of a thread has 20 ms for each statement. It has nothing to walk, and plans nothing, before there is a
+/// person; nothing is read that a request could see.
+const WARM_HOLDERS: &str = "SELECT count(*) FROM access_holders(
+    (SELECT id FROM users WHERE status = 'active' ORDER BY id LIMIT 1), now(), false)
+  WHERE EXISTS (SELECT 1 FROM users WHERE status = 'active')";
+
+/// Walks what a person holds once on `conn` ([`WARM_HOLDERS`]), and says on the session that it did, so that a later
+/// pass leaves it alone. A database without the function yet (one being migrated) or without a person leaves the
+/// connection as it was, to be tried again.
+async fn warm_holders(conn: &mut Conn) {
+    let walked: Result<Option<String>, sqlx::Error> =
+        sqlx::query_scalar("SELECT current_setting('orch.holders_walked', true)")
+            .persistent(false)
+            .fetch_one(&mut *conn)
+            .await;
+    if walked.ok().flatten().is_some_and(|said| !said.is_empty()) {
+        return;
+    }
+    let found: Result<i64, sqlx::Error> = sqlx::query_scalar(WARM_HOLDERS)
+        .persistent(false)
+        .fetch_one(&mut *conn)
+        .await;
+    if found.is_ok_and(|rows| rows > 0) {
+        let _ = sqlx::query("SELECT set_config('orch.holders_walked', 'on', false)")
+            .persistent(false)
+            .execute(&mut *conn)
+            .await;
+    }
+}
+
+/// A statement the pool's connections ran, as a new connection prepares it.
+#[derive(Debug)]
+struct Hot {
+    sql: String,
+    types: Vec<u32>,
+    runs: i64,
+}
+
+/// What a pool's keeper shares with the pool: that the pool opened a connection, the statements it learned, and the
+/// first screens' statements once the schema is in place for them ([`Db::warm`]).
+#[derive(Debug)]
+struct Keeper {
+    warm: Warm,
+    wake: tokio::sync::Notify,
+    hot: std::sync::Mutex<Vec<Hot>>,
+    first_screens: std::sync::OnceLock<crate::first_screens::Statements>,
+}
+
+/// A connection that has prepared this many statements has served: what it ran is worth preparing elsewhere.
+const LEARN_FROM: usize = 32;
+
+impl Keeper {
+    /// Learns what a served idle connection ran most, from PostgreSQL's own list of its prepared statements.
+    async fn learn(&self, conn: &mut Conn) {
+        let rows: Result<Vec<(String, Vec<i64>, i64)>, sqlx::Error> = sqlx::query_as(
+            "SELECT statement, parameter_types::oid[]::int8[], generic_plans + custom_plans FROM pg_prepared_statements
+              WHERE NOT from_sql ORDER BY generic_plans + custom_plans DESC LIMIT $1",
+        )
+        .bind(i64::try_from(self.warm.statements).unwrap_or(i64::MAX))
+        .persistent(false)
+        .fetch_all(&mut *conn)
+        .await;
+        let Ok(rows) = rows else {
+            return;
+        };
+        let Ok(mut hot) = self.hot.lock() else {
+            return;
+        };
+        // What this connection ran counts with what the others ran; older counts weigh half, so that what is no
+        // longer run gives way.
+        for each in hot.iter_mut() {
+            each.runs /= 2;
+        }
+        for (sql, types, runs) in rows {
+            match hot.iter_mut().find(|each| each.sql == sql) {
+                Some(each) => each.runs = each.runs.saturating_add(runs),
+                None => hot.push(Hot {
+                    sql,
+                    types: types
+                        .into_iter()
+                        .filter_map(|oid| u32::try_from(oid).ok())
+                        .collect(),
+                    runs,
+                }),
+            }
+        }
+        hot.sort_by_key(|each| std::cmp::Reverse(each.runs));
+        hot.truncate(self.warm.statements);
+    }
+
+    /// Prepares the learned statements on a connection that has not served, and has PostgreSQL plan each once, nothing
+    /// run: where the pool plans each statement once ([`Warm::plan_once`]) that plan is the one the connection keeps
+    /// ([`crate::first_screens::plan_kept`]), elsewhere it only readies what the statement uses (`EXPLAIN (GENERIC_PLAN)`). So its first
+    /// requests find them ready. A statement that does not prepare here is left for its first use, and to the next
+    /// connections too: the list keeps what prepares, so that a prepared connection holds all of it.
+    async fn prepare(&self, conn: &mut Conn) {
+        use sqlx::Executor as _;
+        let hot: Vec<(String, Vec<u32>)> = match self.hot.lock() {
+            Ok(hot) => hot
+                .iter()
+                .map(|each| (each.sql.clone(), each.types.clone()))
+                .collect(),
+            Err(_) => return,
+        };
+        let mut refused = Vec::new();
+        let mut prepared = Vec::new();
+        for (sql, types) in hot {
+            let types: Vec<_> = types
+                .into_iter()
+                .map(|oid| sqlx::postgres::PgTypeInfo::with_oid(sqlx::postgres::types::Oid(oid)))
+                .collect();
+            if (&mut *conn)
+                .prepare_with(sqlx::AssertSqlSafe(sql.clone()).into_sql_str(), &types)
+                .await
+                .is_err()
+            {
+                refused.push(sql);
+                continue;
+            }
+            prepared.push(sql);
+        }
+        if self.warm.plan_once {
+            let sqls: Vec<&str> = prepared.iter().map(String::as_str).collect();
+            crate::first_screens::plan_kept(conn, &sqls).await;
+        } else {
+            for sql in &prepared {
+                let _ = sqlx::raw_sql(sqlx::AssertSqlSafe(format!("EXPLAIN (GENERIC_PLAN) {sql}")))
+                    .execute(&mut *conn)
+                    .await;
+            }
+        }
+        if !refused.is_empty()
+            && let Ok(mut hot) = self.hot.lock()
+        {
+            hot.retain(|each| !refused.contains(&each.sql));
+        }
+    }
+}
+
+/// Keeps a pool's connections warm: prepares what its served connections ran on each idle connection that holds
+/// less than half of it (one the pool opened, in the background, never on a request's way), learns that list from
+/// them, and closes, one each pass, an idle connection beyond the warm ones. A pass follows each connection the pool
+/// opens and comes at least every `pass`; a connection busy during one is looked at on the next. It takes one idle
+/// connection at a time and gives it back at once, so that a request is never without one. Ends when the pool is
+/// closed.
+async fn keep_warm(pool: sqlx::PgPool, keeper: std::sync::Arc<Keeper>) {
+    loop {
+        tokio::select! {
+            () = keeper.wake.notified() => {}
+            () = tokio::time::sleep(keeper.warm.pass) => {}
+        }
+        if pool.is_closed() {
+            return;
+        }
+        let mut learned = false;
+        let idle = pool.num_idle();
+        // The one idle longest is taken first.
+        let mut beyond = u32::try_from(idle).unwrap_or(u32::MAX) > keeper.warm.connections;
+        for _ in 0..idle {
+            let Some(mut conn) = pool.try_acquire() else {
+                break;
+            };
+            if beyond {
+                beyond = false;
+                // A connection that does not close cleanly is gone all the same.
+                let _ = conn.close().await;
+                continue;
+            }
+            let served = sqlx::Connection::cached_statements_size(&*conn);
+            if !learned && served >= LEARN_FROM {
+                learned = true;
+                keeper.learn(&mut conn).await;
+            }
+            let known = keeper.hot.lock().map_or(0, |hot| hot.len());
+            if known > 0 && served < known / 2 {
+                keeper.prepare(&mut conn).await;
+            }
+            warm_holders(&mut conn).await;
+            // A connection opened since the first screens were planned on the others plans them too (once).
+            if let Some(statements) = keeper.first_screens.get() {
+                crate::first_screens::plan(&mut conn, statements).await;
+            }
+            conn.return_to_pool().await;
+        }
+    }
+}
+
 /// The pool's figures, exported by every service that holds one: its size, its connections in use and
 /// idle, the wait for a connection, and what the development guard reported.
 pub mod metrics_names {
@@ -160,6 +402,155 @@ tokio::task_local! {
     /// The request a task serves, and how many transactions of [`Db`] it holds open now.
     static SERVING: Serving;
     static READ_FACTS_UNCHANGED: Cell<bool>;
+    static ATTEMPT: AttemptState;
+}
+
+/// A writer's attempt: the generation that every discard moves on, and whether a guarded transaction of this attempt
+/// is open. What is remembered is valid only for one generation of one open transaction.
+struct AttemptState {
+    generation: Cell<u64>,
+    /// Moves on a write of a setting only: what the attempt remembered of stored settings is dropped by it,
+    /// while the authority facts stay.
+    settings_generation: Cell<u64>,
+    /// The transactions of this request that were armed, oldest first, each with its token and whether it is
+    /// still open: the newest open one is the transaction whose reads are remembered (a snapshot that runs
+    /// while the writer's transaction waits is newer, and ends before the writer goes on).
+    open: std::cell::RefCell<Vec<AttemptEntry>>,
+    next_token: Cell<u64>,
+}
+
+struct AttemptEntry {
+    token: u64,
+    open: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    /// Whether the guard has armed the authority watch in this transaction: only then are its reads remembered,
+    /// so that the first read of each fact is the one that armed the watch.
+    armed: bool,
+    /// Where the transaction's connection lies (the transaction is boxed, so this holds from `begin` to its end,
+    /// wherever the `Tx` value is moved): only a read on exactly this connection is served.
+    addr: usize,
+}
+
+/// Bits of a key that belong to a generation; the bits above are the token of the transaction.
+const GENERATION_BITS: u32 = 40;
+
+impl AttemptState {
+    /// The token of the open, armed transaction whose connection is `conn`.
+    fn token_of(&self, conn: &Conn) -> Option<u64> {
+        let at = std::ptr::from_ref(conn).addr();
+        self.open
+            .borrow()
+            .iter()
+            .rev()
+            .find(|entry| entry.open.load(Ordering::Acquire) && entry.addr == at)
+            .filter(|entry| entry.armed)
+            .map(|entry| entry.token)
+    }
+}
+
+/// Marks a guarded writer's transaction as the one whose reads are remembered; it closes when the
+/// transaction is committed, rolled back or dropped, so that a later connection never reads what it left.
+struct AttemptOpen {
+    open: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl Drop for AttemptOpen {
+    fn drop(&mut self) {
+        self.open.store(false, Ordering::Release);
+    }
+}
+
+/// Runs `work` as a request whose writer's attempts may remember the authority facts they read
+/// (see [`Tx::remember_attempt`] and [`attempt_generation`]). Without this scope nothing is remembered.
+pub async fn attempts_remembered<T, F: Future<Output = T>>(work: F) -> T {
+    let state = AttemptState {
+        generation: Cell::new(0),
+        settings_generation: Cell::new(0),
+        open: std::cell::RefCell::new(Vec::new()),
+        next_token: Cell::new(0),
+    };
+    ATTEMPT
+        .scope(state, crate::queries::read_facts::attempt(work))
+        .await
+}
+
+/// The generation of what a writer's attempt remembers, when `conn` is inside the open guarded transaction
+/// of such an attempt; a read made anywhere else (no scope, no transaction, an attempt that has ended) is
+/// never remembered and never served from the store.
+#[must_use]
+pub fn attempt_generation(conn: &Conn) -> Option<u64> {
+    use sqlx::Connection as _;
+    if !conn.is_in_transaction() {
+        return None;
+    }
+    ATTEMPT
+        .try_with(|attempt| {
+            let token = attempt.token_of(conn)?;
+            Some((token << GENERATION_BITS) | attempt.generation.get())
+        })
+        .ok()
+        .flatten()
+}
+
+/// The generation of what a writer's attempt remembers of stored settings, under the same conditions as
+/// [`attempt_generation`].
+#[must_use]
+pub fn attempt_settings_generation(conn: &Conn) -> Option<u64> {
+    attempt_generation(conn)?;
+    ATTEMPT
+        .try_with(|attempt| {
+            let token = attempt.token_of(conn)?;
+            Some((token << GENERATION_BITS) | attempt.settings_generation.get())
+        })
+        .ok()
+        .flatten()
+}
+
+/// The guard has armed the authority watch in the open transaction of the attempt that runs on `conn` (its identity
+/// statement recorded the epochs): from here its reads are remembered.
+pub fn attempt_watch_armed(conn: &Conn) {
+    let at = std::ptr::from_ref(conn).addr();
+    let _ = ATTEMPT.try_with(|attempt| {
+        if let Some(entry) = attempt
+            .open
+            .borrow_mut()
+            .iter_mut()
+            .rev()
+            .find(|entry| entry.open.load(Ordering::Acquire) && entry.addr == at)
+        {
+            entry.armed = true;
+        }
+    });
+}
+
+/// Ends reuse for the stored settings a writer's attempt remembered: called inside every function that writes
+/// the `settings` table, so that the next resolution reads the rows again.
+pub fn discard_attempt_settings() {
+    let _ = ATTEMPT.try_with(|attempt| {
+        attempt
+            .settings_generation
+            .set(attempt.settings_generation.get() + 1)
+    });
+}
+
+/// Ends reuse for everything a writer's attempt remembered, authority facts and stored settings.
+pub fn discard_attempt() {
+    discard_attempt_facts();
+    discard_attempt_settings();
+}
+
+/// A `ROLLBACK TO SAVEPOINT` statement. What an attempt remembered after the savepoint was taken may hold the state
+/// that is now undone, so the attempt forgets everything it remembered; use it for every rollback to a savepoint.
+pub fn rollback_query(
+    sql: &'static str,
+) -> sqlx::query::Query<'static, Postgres, sqlx::postgres::PgArguments> {
+    discard_attempt();
+    sqlx::query(sql)
+}
+
+/// Ends reuse for what a writer's attempt remembered: the next read of each fact reads the database again.
+/// Called inside every function that writes what those facts are read from.
+pub fn discard_attempt_facts() {
+    let _ = ATTEMPT.try_with(|attempt| attempt.generation.set(attempt.generation.get() + 1));
 }
 
 /// One effect-free snapshot's fact-reuse interval; a trial write ends reuse for this attempt.
@@ -179,6 +570,7 @@ pub async fn reading_facts<'a, T, F: Future<Output = T>>(
 /// A preview may be externally effect-free while making rollbackable permission changes.
 /// Once a trial begins, neither its old facts nor its tentative facts are reused in this attempt.
 pub(crate) fn discard_read_facts() {
+    discard_attempt_facts();
     let _ = READ_FACTS_UNCHANGED.try_with(|unchanged| unchanged.set(false));
 }
 
@@ -429,9 +821,11 @@ enum Transaction {
 /// A transaction. Dropped without `commit`, it is rolled back. It is the connection it runs on
 /// (`&mut *tx` is a [`Conn`]), and the development guard knows how long it is open.
 pub struct Tx {
-    inner: Transaction,
+    /// On the heap for its whole life, so that the connection's address is the same wherever the `Tx` is moved.
+    inner: Box<Transaction>,
     held: Held,
     repeatable: bool,
+    attempt: Option<AttemptOpen>,
 }
 
 impl std::fmt::Debug for Tx {
@@ -445,7 +839,7 @@ impl std::fmt::Debug for Tx {
 impl Deref for Tx {
     type Target = Conn;
     fn deref(&self) -> &Conn {
-        match &self.inner {
+        match &*self.inner {
             Transaction::Ordinary(tx) => tx,
             Transaction::Pooled(tx) => &tx.connection,
         }
@@ -454,7 +848,7 @@ impl Deref for Tx {
 
 impl DerefMut for Tx {
     fn deref_mut(&mut self) -> &mut Conn {
-        match &mut self.inner {
+        match &mut *self.inner {
             Transaction::Ordinary(tx) => tx,
             Transaction::Pooled(tx) => &mut tx.connection,
         }
@@ -474,18 +868,49 @@ impl Tx {
         check_nested("begin");
         let inner = finish_boundary(PooledTransaction::begin(connection, false)).await?;
         let mut tx = Self {
-            inner: Transaction::Pooled(inner),
+            inner: Box::new(Transaction::Pooled(inner)),
             held: Held::begin(),
             repeatable: false,
+            attempt: None,
         };
         crate::queries::transaction_guard::begin_scope(&mut tx).await?;
         Ok(tx)
     }
 
+    /// Makes this writer transaction (ordinary, or a repeatable snapshot that is not read-only: reads of one
+    /// snapshot cannot differ, so remembering them loses nothing) the one of the request's attempt whose authority reads are
+    /// remembered (when the request runs in [`attempts_remembered`]). Its reads are remembered only after the guard
+    /// armed the authority watch ([`attempt_watch_armed`]), so that every remembered fact was read by the statement
+    /// that arms the watch. What an earlier attempt remembered is not carried into it (a new token).
+    pub fn remember_attempt(&mut self) {
+        if self.read_only() || self.attempt.is_some() {
+            return;
+        }
+        let open = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let addr = std::ptr::from_ref::<Conn>(self).addr();
+        let armed = ATTEMPT
+            .try_with(|attempt| {
+                let token = attempt.next_token.get() + 1;
+                attempt.next_token.set(token);
+                let mut all = attempt.open.borrow_mut();
+                all.retain(|entry| entry.open.load(Ordering::Acquire));
+                all.push(AttemptEntry {
+                    token,
+                    open: open.clone(),
+                    armed: false,
+                    addr,
+                });
+            })
+            .is_ok();
+        if armed {
+            self.attempt = Some(AttemptOpen { open });
+        }
+    }
+
     /// Whether PostgreSQL enforces a read-only snapshot on this transaction.
     #[must_use]
     pub fn read_only(&self) -> bool {
-        matches!(&self.inner, Transaction::Pooled(inner) if inner.read_only)
+        matches!(&*self.inner, Transaction::Pooled(inner) if inner.read_only)
     }
 
     /// Whether this entry point began a repeatable snapshot before any dependency was read.
@@ -499,7 +924,7 @@ impl Tx {
     pub async fn commit(self) -> Result<(), sqlx::Error> {
         let Self { inner, held, .. } = self;
         let done = finish_boundary(async move {
-            match inner {
+            match *inner {
                 Transaction::Ordinary(mut tx) => {
                     // Run deferred checks while a rejected transaction still needs its
                     // rollback. A failed PostgreSQL COMMIT has already ended it.
@@ -529,7 +954,7 @@ impl Tx {
     pub async fn rollback(self) -> Result<(), sqlx::Error> {
         let Self { inner, held, .. } = self;
         let done = finish_boundary(async move {
-            match inner {
+            match *inner {
                 Transaction::Ordinary(tx) => tx.rollback().await,
                 Transaction::Pooled(mut tx) => {
                     PgTransactionManager::rollback(&mut tx.connection).await?;
@@ -704,6 +1129,8 @@ impl DbError {
 pub struct Db {
     pool: sqlx::PgPool,
     configured_limits: Option<Limits>,
+    /// The keeper of a pool that keeps connections warm ([`Db::connect_kept_warm`]).
+    keeper: Option<std::sync::Arc<Keeper>>,
 }
 
 impl Db {
@@ -739,18 +1166,70 @@ impl Db {
         slow_acquire: Duration,
         limits: Limits,
     ) -> Result<Self, DbError> {
+        Self::connect_kept_warm(
+            url,
+            connections,
+            slow_statement,
+            slow_acquire,
+            limits,
+            Warm::NONE,
+        )
+        .await
+    }
+
+    /// [`Db::connect_with_limits`], keeping `warm` connections open and ready ([`Warm`]): they are opened before
+    /// this returns, and a keeper task looks after them until the pool is closed.
+    pub async fn connect_kept_warm(
+        url: &str,
+        connections: u32,
+        slow_statement: Duration,
+        slow_acquire: Duration,
+        limits: Limits,
+        warm: Warm,
+    ) -> Result<Self, DbError> {
         let options = limits.apply(
             PgConnectOptions::from_str(url)?
                 .application_name("orch")
                 .log_slow_statements(log::LevelFilter::Warn, slow_statement),
         );
+        let options = if warm.plan_once {
+            options.options([("plan_cache_mode", "force_generic_plan")])
+        } else {
+            options
+        };
+        let keeper = std::sync::Arc::new(Keeper {
+            warm,
+            wake: tokio::sync::Notify::new(),
+            hot: std::sync::Mutex::new(Vec::new()),
+            first_screens: std::sync::OnceLock::new(),
+        });
+        let told = std::sync::Arc::clone(&keeper);
         let pool = PgPoolOptions::new()
             .max_connections(connections)
+            .min_connections(warm.connections.min(connections))
+            // The keeper closes the idle connections beyond the warm ones; without warm ones they close as before.
+            .idle_timeout((warm.connections == 0).then_some(Duration::from_secs(10 * 60)))
+            .max_lifetime(warm.lifetime)
+            .after_connect(move |conn, _| {
+                told.wake.notify_one();
+                Box::pin(async move {
+                    // Only a pool that keeps connections for requests: the others serve no first request.
+                    if warm.connections > 0 {
+                        warm_holders(conn).await;
+                    }
+                    Ok(())
+                })
+            })
             .acquire_timeout(limits.acquire_timeout)
             .acquire_slow_level(log::LevelFilter::Warn)
             .acquire_slow_threshold(slow_acquire)
             .connect_with(options)
             .await?;
+        if warm.connections > 0 {
+            tokio::spawn(
+                keep_warm(pool.clone(), std::sync::Arc::clone(&keeper)).with_current_subscriber(),
+            );
+        }
         metrics::describe_gauge!(metrics_names::MAX, "The largest size of the database pool");
         metrics::describe_histogram!(
             metrics_names::ACQUIRE_SECONDS,
@@ -770,7 +1249,38 @@ impl Db {
         Ok(Self {
             pool,
             configured_limits: Some(limits),
+            keeper: (warm.connections > 0).then_some(keeper),
         })
+    }
+
+    /// Readies each idle connection for a first request, all at once: walks what a person holds (the walk of
+    /// `access_holders` for the first active person) and plans `first_screens`, the statements the service's first
+    /// screens send ([`crate::first_screens`]), where it has not yet; and has the keeper plan them on each connection
+    /// the pool opens from now on. For a service whose schema and first person are in place after its connections
+    /// were opened (the API calls it once its migrations are applied), which a connection opened before could not find.
+    pub async fn warm(&self, first_screens: crate::first_screens::Statements) {
+        if let Some(keeper) = &self.keeper {
+            let _ = keeper.first_screens.set(first_screens);
+        }
+        let mut idle = Vec::new();
+        while let Some(conn) = self.pool.try_acquire() {
+            idle.push(conn);
+        }
+        let mut warming = tokio::task::JoinSet::new();
+        for mut conn in idle {
+            warming.spawn(
+                async move {
+                    warm_holders(&mut conn).await;
+                    crate::first_screens::plan(&mut conn, first_screens).await;
+                }
+                .with_current_subscriber(),
+            );
+        }
+        while warming.join_next().await.is_some() {}
+        // A connection the keeper held meanwhile is readied on its next pass, which comes now.
+        if let Some(keeper) = &self.keeper {
+            keeper.wake.notify_one();
+        }
     }
 
     /// Notes that a caller asks for a connection, before it waits for one: a pool whose connections are all
@@ -807,6 +1317,7 @@ impl Db {
         Self {
             pool,
             configured_limits: None,
+            keeper: None,
         }
     }
 
@@ -876,9 +1387,10 @@ impl Db {
         .map_err(|error| self.failure(error))?;
         self.measure(asked.elapsed());
         let mut tx = Tx {
-            inner,
+            inner: Box::new(inner),
             held: Held::begin(),
             repeatable: snapshot,
+            attempt: None,
         };
         if snapshot && !read_only {
             // Epoch recording arms commit bookkeeping, which needs a write even for a content read.
@@ -913,9 +1425,10 @@ impl Db {
             .map_err(|error| self.failure(error))?;
         self.measure(asked.elapsed());
         let mut tx = Tx {
-            inner: Transaction::Ordinary(inner),
+            inner: Box::new(Transaction::Ordinary(inner)),
             held: Held::begin(),
             repeatable: isolation == "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ",
+            attempt: None,
         };
         sqlx::query(isolation).execute(&mut *tx).await?;
         if let Some(lock) = lock {
@@ -1193,6 +1706,306 @@ mod tests {
             prepared > distinct,
             "the connection keeps {prepared} statements prepared after running {distinct} distinct ones twice"
         );
+    }
+
+    /// How many of the statements `SELECT <n>::bigint + $1` each of the pool's `connections` holds prepared, as
+    /// PostgreSQL lists them for each session.
+    async fn prepared_on_each(db: &Db, connections: usize) -> Vec<i64> {
+        let mut held = Vec::new();
+        for _ in 0..connections {
+            held.push(db.acquire().await.unwrap());
+        }
+        let mut counts = Vec::new();
+        for conn in &mut held {
+            counts.push(
+                sqlx::query_scalar(
+                    "SELECT count(*) FROM pg_prepared_statements WHERE statement LIKE 'SELECT %::bigint + $1'",
+                )
+                .persistent(false)
+                .fetch_one(&mut **conn)
+                .await
+                .unwrap(),
+            );
+        }
+        counts
+    }
+
+    #[tokio::test]
+    async fn every_warm_connection_comes_to_hold_what_another_ran_without_serving_it() {
+        let test = TestDb::fresh().await;
+        let warm = Warm {
+            connections: 4,
+            lifetime: None,
+            statements: 64,
+            pass: Duration::from_millis(50),
+            plan_once: true,
+        };
+        let db = Db::connect_kept_warm(
+            &test.url,
+            4,
+            SLOW_DEFAULT,
+            SLOW_DEFAULT,
+            Limits::REQUESTS,
+            warm,
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            db.pool().size(),
+            4,
+            "the warm connections are open before the pool serves"
+        );
+        let distinct = 40_i64;
+        {
+            let mut conn = db.acquire().await.unwrap();
+            for statement in 0..distinct {
+                let _: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+                    "SELECT {statement}::bigint + $1"
+                )))
+                .bind(1_i64)
+                .fetch_one(&mut *conn)
+                .await
+                .unwrap();
+            }
+        }
+        let started = Instant::now();
+        let mut counts = prepared_on_each(&db, 4).await;
+        while counts.iter().any(|count| *count < distinct)
+            && started.elapsed() < Duration::from_secs(20)
+        {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            counts = prepared_on_each(&db, 4).await;
+        }
+        assert_eq!(
+            counts,
+            vec![distinct; 4],
+            "each connection holds the statements another ran"
+        );
+        let mut held = Vec::new();
+        for _ in 0..4 {
+            held.push(db.acquire().await.unwrap());
+        }
+        for conn in &mut held {
+            let kept: (i64, i64) = sqlx::query_as(
+                "SELECT count(*) FILTER (WHERE generic_plans > 0), sum(custom_plans)::int8
+                   FROM pg_prepared_statements WHERE statement LIKE 'SELECT %::bigint + $1'",
+            )
+            .persistent(false)
+            .fetch_one(&mut **conn)
+            .await
+            .unwrap();
+            assert_eq!(
+                kept,
+                (distinct, 0),
+                "each connection keeps one plan of each, made before it runs them"
+            );
+        }
+        drop(held);
+        db.pool().close().await;
+    }
+
+    #[tokio::test]
+    async fn warming_readies_every_open_connection_and_the_keeper_each_one_opened_later() {
+        let test = TestDb::fresh().await;
+        let warm = Warm {
+            connections: 2,
+            lifetime: None,
+            statements: 0,
+            pass: Duration::from_millis(50),
+            plan_once: true,
+        };
+        let db = Db::connect_kept_warm(
+            &test.url,
+            3,
+            SLOW_DEFAULT,
+            SLOW_DEFAULT,
+            Limits::REQUESTS,
+            warm,
+        )
+        .await
+        .unwrap();
+        /// Each idle connection: its process, its planning mode and whether its first screens are planned.
+        async fn idle(db: &Db) -> Vec<(i32, String, Option<String>)> {
+            let mut held = Vec::new();
+            while let Some(conn) = db.pool().try_acquire() {
+                held.push(conn);
+            }
+            let mut seen = Vec::new();
+            for conn in &mut held {
+                seen.push(
+                    sqlx::query_as(
+                        "SELECT pg_backend_pid(), current_setting('plan_cache_mode'),
+                                current_setting('orch.first_screens_planned', true)",
+                    )
+                    .persistent(false)
+                    .fetch_one(&mut **conn)
+                    .await
+                    .unwrap(),
+                );
+            }
+            seen.sort();
+            seen
+        }
+        async fn until(
+            db: &Db,
+            done: impl Fn(&[(i32, String, Option<String>)]) -> bool,
+        ) -> Vec<(i32, String, Option<String>)> {
+            let started = Instant::now();
+            loop {
+                let seen = idle(db).await;
+                if done(&seen) || started.elapsed() > Duration::from_secs(20) {
+                    return seen;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        }
+        db.warm(&[]).await;
+        // A connection the keeper held while the others were warmed is readied on its next pass.
+        let planned = |seen: &[(i32, String, Option<String>)]| {
+            seen.iter().all(|(_, mode, planned)| {
+                mode == "force_generic_plan" && planned.as_deref() == Some("on")
+            })
+        };
+        let warmed = until(&db, |seen| seen.len() == 2 && planned(seen)).await;
+        assert!(
+            warmed.len() == 2 && planned(&warmed),
+            "each open connection plans once and has the first screens planned: {warmed:?}"
+        );
+        // A third connection opens for a request, and is not readied on its way.
+        let mut held = Vec::new();
+        for _ in 0..3 {
+            held.push(db.acquire().await.unwrap());
+        }
+        let mut opened = None;
+        for conn in &mut held {
+            let (pid, _, planned): (i32, String, Option<String>) = sqlx::query_as(
+                "SELECT pg_backend_pid(), current_setting('plan_cache_mode'),
+                        current_setting('orch.first_screens_planned', true)",
+            )
+            .persistent(false)
+            .fetch_one(&mut **conn)
+            .await
+            .unwrap();
+            if planned.is_none() {
+                opened = Some(pid);
+            }
+        }
+        let opened =
+            opened.expect("the connection opened for the request is not readied on its way");
+        drop(held);
+        // The keeper readies it once it is idle (and closes one connection beyond the two kept warm).
+        let readied = until(&db, |seen| {
+            seen.iter()
+                .any(|(pid, _, planned)| *pid == opened && planned.is_some())
+        })
+        .await;
+        assert!(
+            readied.iter().any(|(pid, mode, planned)| *pid == opened
+                && mode == "force_generic_plan"
+                && planned.as_deref() == Some("on"))
+                || !readied.iter().any(|(pid, _, _)| *pid == opened),
+            "the connection opened later is readied by the keeper (or closed as one beyond the warm ones): {readied:?}"
+        );
+        db.pool().close().await;
+    }
+
+    #[tokio::test]
+    async fn a_new_warm_connection_walks_what_a_person_holds_and_leaves_a_database_without_one_alone()
+     {
+        let test = TestDb::fresh().await;
+        sqlx::query("INSERT INTO users (id, username, display_name, avatar_color) VALUES ($1, 'ada', 'Ada', 1)")
+            .bind(orch_types::new_id())
+            .execute(&test.pool)
+            .await
+            .unwrap();
+        let held: i64 = sqlx::query_scalar(WARM_HOLDERS)
+            .persistent(false)
+            .fetch_one(&test.pool)
+            .await
+            .unwrap();
+        assert!(
+            held >= 1,
+            "the walk finds the one person, who holds at least themselves"
+        );
+        let empty = TestDb::fresh().await;
+        let none: i64 = sqlx::query_scalar(WARM_HOLDERS)
+            .persistent(false)
+            .fetch_one(&empty.pool)
+            .await
+            .unwrap();
+        assert_eq!(none, 0, "with nobody to walk for, nothing is walked");
+        sqlx::query("DROP FUNCTION access_holders(uuid, timestamptz, boolean)")
+            .execute(&test.pool)
+            .await
+            .unwrap();
+        let warm = Warm {
+            connections: 2,
+            lifetime: None,
+            statements: 0,
+            pass: Duration::from_secs(60),
+            plan_once: true,
+        };
+        let db = Db::connect_kept_warm(
+            &test.url,
+            2,
+            SLOW_DEFAULT,
+            SLOW_DEFAULT,
+            Limits::REQUESTS,
+            warm,
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            db.pool().size(),
+            2,
+            "the connections open although the walk has nothing to run on"
+        );
+        let answered: i32 = sqlx::query_scalar("SELECT 1")
+            .fetch_one(db.pool())
+            .await
+            .unwrap();
+        assert_eq!(answered, 1);
+        db.pool().close().await;
+    }
+
+    #[tokio::test]
+    async fn idle_connections_beyond_the_warm_ones_close_and_the_warm_ones_stay() {
+        let test = TestDb::fresh().await;
+        let warm = Warm {
+            connections: 1,
+            lifetime: None,
+            statements: 64,
+            pass: Duration::from_millis(50),
+            plan_once: true,
+        };
+        let db = Db::connect_kept_warm(
+            &test.url,
+            3,
+            SLOW_DEFAULT,
+            SLOW_DEFAULT,
+            Limits::REQUESTS,
+            warm,
+        )
+        .await
+        .unwrap();
+        let mut held = Vec::new();
+        for _ in 0..3 {
+            held.push(db.acquire().await.unwrap());
+        }
+        assert_eq!(db.pool().size(), 3);
+        drop(held);
+        let started = Instant::now();
+        while db.pool().size() > 1 && started.elapsed() < Duration::from_secs(20) {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert_eq!(
+            db.pool().size(),
+            1,
+            "the idle connections beyond the warm one were closed"
+        );
+        tokio::time::sleep(warm.pass * 4).await;
+        assert_eq!(db.pool().size(), 1, "the warm one stays open while idle");
+        db.pool().close().await;
     }
 
     #[tokio::test]

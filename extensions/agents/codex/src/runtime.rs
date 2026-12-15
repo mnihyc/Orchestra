@@ -244,6 +244,8 @@ pub struct Shared {
     /// The sign-in that runs, and what is known of who is signed in.
     pub login: LoginTracker,
     copied_token: Mutex<Option<crate::copied_token::Token>>,
+    /// The copy that was kept without signing in again because a turn was running.
+    copy_unsent: std::sync::atomic::AtomicBool,
     copied_requests: Mutex<Vec<RequestId>>,
 }
 
@@ -440,6 +442,7 @@ impl Shared {
             native_result_buffer_bytes,
             login: LoginTracker::default(),
             copied_token: Mutex::new(None),
+            copy_unsent: std::sync::atomic::AtomicBool::new(false),
             copied_requests: Mutex::new(Vec::new()),
             #[cfg(test)]
             result_probe: Mutex::new(None),
@@ -459,6 +462,25 @@ impl Shared {
                 .is_some_and(|token| token.expires <= self.clock.time())
         };
         if !expired {
+            // A copy kept while a turn ran is given to the program before the next turn starts.
+            if self.copy_unsent.load(std::sync::atomic::Ordering::SeqCst) && !self.turn_is_running()
+            {
+                let token = lock(&self.copied_token).clone();
+                if let Some(token) = token
+                    && self
+                        .copy_unsent
+                        .swap(false, std::sync::atomic::Ordering::SeqCst)
+                {
+                    self.rpc
+                        .call("account/login/start", token.login())
+                        .await
+                        .map_err(|_| {
+                            AdapterError::CredentialUnusable(
+                                "The native program could not accept the access token.".into(),
+                            )
+                        })?;
+                }
+            }
             return Ok(());
         }
         let _gate = self.event_gate.lock().await;
@@ -486,7 +508,13 @@ impl Shared {
                 "The replacement access token has expired.".into(),
             ));
         }
-        let needs_login = { lock(&self.copied_requests).is_empty() };
+        // A new login makes the native program drop what it has in flight, so a copy that is replaced while a turn
+        // runs is only stored: the program's own refresh request is answered with it.
+        let waiting_request = !lock(&self.copied_requests).is_empty();
+        let running = !waiting_request && self.turn_is_running();
+        let needs_login = !waiting_request && !running;
+        self.copy_unsent
+            .store(running, std::sync::atomic::Ordering::SeqCst);
         if needs_login {
             self.rpc
                 .call("account/login/start", token.login())
@@ -512,6 +540,13 @@ impl Shared {
             ));
         }
         Ok(())
+    }
+
+    fn turn_is_running(&self) -> bool {
+        lock(&self.state)
+            .sessions
+            .values()
+            .any(|record| record.mapper.running_turn().is_some())
     }
 
     pub(crate) async fn forget_copy(&self) {
@@ -2070,7 +2105,8 @@ impl Shared {
             .and_then(Json::as_str)
             .map(|item| record.mapper.file_changes_of(item))
             .unwrap_or_default();
-        let Some(translated) = approvals::translate(method, params, changes) else {
+        let Some(translated) = approvals::translate(method, params, changes, &record.directory)
+        else {
             let windows = lock(&self.windows).clone();
             let ctx = Context {
                 clock: &HeardAt(at),

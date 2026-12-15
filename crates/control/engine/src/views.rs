@@ -511,6 +511,8 @@ pub fn turn_view(row: &TurnRow, display: &str, people: &People) -> Result<Turn, 
             "files_changed": row.files_changed.map(i64::from),
             "files_changed_paths": row.files_changed_paths,
             "files_changed_complete": row.files_changed_complete,
+            "files_added": row.files_added,
+            "files_removed": row.files_removed,
             "recording_notice": row.recording_notice,
             "recording_indexing": row.recording_indexing,
             "model_display": display,
@@ -2576,6 +2578,8 @@ impl Engine {
 /// placed.
 #[derive(Debug, Clone, PartialEq)]
 pub struct BindingParts {
+    /// What the segment's program listed as its own commands when its session last opened.
+    pub program_commands: Option<orch_api_contract::threads::ProgramCommands>,
     /// Actual accepted-session skill state, when reported by its segment.
     pub session_skills: Option<orch_api_contract::skills::SessionSkillsSummary>,
     /// The exact segment selected with these binding rows.
@@ -2813,6 +2817,10 @@ pub async fn thread_binding_parts(
                 segment_environment: Some(segment.environment_id),
                 agent_machine: agent.machine_id,
             },
+            program_commands: segment
+                .program_commands
+                .map(|value| read(value, "the program's commands"))
+                .transpose()?,
             session_skills: segment
                 .session_skills
                 .map(|value| read(value, "the accepted session skills"))

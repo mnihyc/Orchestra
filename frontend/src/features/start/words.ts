@@ -4,11 +4,10 @@
  * is used as it comes, and a code it sends without one is put into words here. An unfamiliar reason
  * gets a readable fallback; protocol codes stay in diagnostic data.
  */
-import { providerSetupWords } from '@/features/resources/providers/state';
 import type { TFunction } from 'i18next';
 
 import { ApiError } from '@/api/client';
-import type { Arrangement, Isolation, PlaceEnvironment } from '@/generated/api-types';
+import type { Arrangement, BindingProviderSetup, Isolation, PlaceEnvironment } from '@/generated/api-types';
 import { i18n } from '@/i18n';
 import { hasErrorCode } from '@/i18n/errors';
 import { offeredChoice } from '@/i18n/choices';
@@ -93,11 +92,21 @@ export function agentWhy(row: AgentRow, t: TFunction): string {
   return row.entry.reason === null || row.entry.reason === 'binding_incompatible' ? t('startPreflight.changed') : reasonWords(row.entry.reason);
 }
 
+/** What a provider that needs setting up still needs, as part of a sentence: the cause the binding observed, else the general need. */
+function providerSetupSentence(setup: BindingProviderSetup | null | undefined, t: TFunction): string {
+  switch (setup?.reason) {
+    case 'sign_in_lapsed': return t('start.provider.setup.signInLapsed');
+    case 'needs_sign_in': return t('start.provider.setup.needsSignIn');
+    case 'needs_model': return t('start.provider.setup.needsModel');
+    default: return t('start.provider.status.needs_setup');
+  }
+}
+
 /** Why a provider cannot be chosen, with the name of whoever to ask where the caller may not use it and that is known. */
 export function providerWhy(row: ProviderRow, owner: string | null, t: TFunction): string | null {
   const why = row.why;
   if (why === null) return null;
-  if (why.kind === 'status') return why.status === 'needs_setup' ? providerSetupWords(row.entry.setup, t) : t(`start.provider.status.${why.status}`);
+  if (why.kind === 'status') return why.status === 'needs_setup' ? providerSetupSentence(row.entry.setup, t) : t(`start.provider.status.${why.status}`);
   if (why.reason === 'provider_not_allowed') return t('providerPolicy.notAllowed', { place:row.entry.policy_scope === 'system' ? t('resources.settings.sourceDefault') : row.entry.policy_scope?.name ?? t('craft.private') });
   return why.reason === 'no_use' && owner !== null ? t('start.provider.notYours', { owner }) : reasonWords(why.reason);
 }

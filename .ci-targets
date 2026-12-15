@@ -1,0 +1,2 @@
+test -p orch-api-core --test everything_scale
+test -p orch-api-core --test provider_read_latency

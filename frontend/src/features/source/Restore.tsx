@@ -7,6 +7,7 @@ import { choiceOption } from '@/i18n/choices';
 
 import { isOver, jobQuery } from '@/api/forks';
 import { planRestore, restoreFiles, snapshotQuery } from '@/api/source';
+import { useNoFilesReason } from '@/features/files/machineDoors';
 import { workspaceDenial } from '@/features/files/door';
 import { Checkbox } from '@/ui/Checkbox';
 import { revealView } from '@/features/workbench/openView';
@@ -30,7 +31,7 @@ import { RelativeTime } from '@/ui/RelativeTime';
 import { SkeletonRows } from '@/ui/Skeleton';
 import { Tooltip } from '@/ui/Tooltip';
 
-import { confirmable, planWentStale, restoreBlocker, restoreResult, restoreTurnActionState, wholeUnavailableReason } from './words';
+import { confirmable, planWentStale, restoreBlocker, restoreCountWords, restoreResult, restoreTurnActionState, unrecordedReason, wholeUnavailableReason } from './words';
 
 /** The longest a restore waits for a turn that writes there, in minutes: a day, as the change wizard bounds it. */
 const WAIT_MOST_MINUTES = 1_440;
@@ -43,7 +44,8 @@ export function RestoreFromTurn({ threadId, turn, compact = false, hasChanges = 
   const thread = useThreadRow(threadId);
   const [open, setOpen] = useState(false);
   const snapshotId = turn.before_snapshot_id;
-  const state = restoreTurnActionState(thread, turn, hasChanges, readOnly, t);
+  const noFiles = useNoFilesReason(thread?.environment?.id, hasChanges || turn.before_snapshot_id !== null);
+  const state = restoreTurnActionState(thread, turn, hasChanges, readOnly, t, noFiles);
   if (state.review || thread === null) {
     if (!fallback) return null;
     return <IconButton action="restore" size="sm" label={t('source.restore.review')} reason={`${t('source.restore.review')} · ${state.reason ?? t('thread.turnActions.noCheckpoint')}`} blocked={state.blocked}
@@ -51,8 +53,9 @@ export function RestoreFromTurn({ threadId, turn, compact = false, hasChanges = 
   }
   return (
     <>
-      {compact ? <IconButton action="restore" size="sm" label={label ?? t('source.restore.open')} title={t('source.restore.titleTurn')} data-restore-turn={turn.id} onClick={() => setOpen(true)} /> : <Tooltip content={t('source.restore.titleTurn')}>
-        <Button action="restore" size="sm" variant="ghost" data-restore-turn={turn.id} onClick={() => setOpen(true)}>
+      {compact ? <IconButton action="restore" size="sm" label={label ?? t('source.restore.open')} title={t('source.restore.titleTurn')} data-restore-turn={turn.id}
+        {...(state.blocked ? { blocked: true, reason: `${label ?? t('source.restore.open')} · ${state.reason ?? ''}` } : { onClick: () => setOpen(true) })} /> : <Tooltip content={state.blocked ? state.reason ?? '' : t('source.restore.titleTurn')}>
+        <Button action="restore" size="sm" variant="ghost" data-restore-turn={turn.id} {...(state.blocked ? { 'aria-disabled': true } : { onClick: () => setOpen(true) })}>
           {t('source.restore.open')}
         </Button>
       </Tooltip>}
@@ -116,6 +119,9 @@ export function RestoreDialog({ thread, snapshotId: first, onClose }: { thread: 
   const active: ActiveTurn = options.active_turn ?? shown?.options.active_turn ?? 'wait';
   const minutes = options.wait_minutes ?? shown?.options.wait_minutes ?? 10;
   const following = jobId !== null;
+  // What to do with a turn that runs is asked where one runs in this directory, which the plan says; with every thread
+  // there at rest the dialog is the plan and its confirmation.
+  const turnRuns = shown?.writers.some((writer) => writer.active) === true;
   const running = following && (job.data === undefined || !isOver(job.data.state));
   const stale = apply.error !== null && planWentStale(apply.error);
 
@@ -163,7 +169,7 @@ export function RestoreDialog({ thread, snapshotId: first, onClose }: { thread: 
               recorded.error === null && <SkeletonRows read={recorded} rows={2} />
             ) : (
               <p className="flex flex-wrap gap-x-3 gap-y-1 text-sm text-text-muted">
-                <span>{t('source.restore.coverage', { count: recorded.data.file_count })}</span><RelativeTime at={recorded.data.created_at} />
+                {recorded.data.file_count > 0 && <span>{t('source.restore.coverage', { count: recorded.data.file_count })}</span>}<RelativeTime at={recorded.data.created_at} />
                 {recorded.data.expires_at !== null && (recorded.data.state === 'expired' || recorded.data.state === 'complete' && recorded.data.missing_count === 0) && <span>
                   {t(recorded.data.state === 'expired' ? 'source.restore.expiredAt' : 'source.restore.recoverableUntil')} <time dateTime={recorded.data.expires_at}>{formatExact(recorded.data.expires_at, format)}</time>
                 </span>}
@@ -172,7 +178,7 @@ export function RestoreDialog({ thread, snapshotId: first, onClose }: { thread: 
             {!writes && <InlineAlert tone="warning">{workspaceDenial(t, WRITE_PERMISSION, environment)}</InlineAlert>}
             {!following && writes && (
               <>
-                <RadioGroup<ActiveTurn>
+                {turnRuns && <RadioGroup<ActiveTurn>
                   variant="list"
                   label={t('source.restore.activeTurn')}
                   value={active}
@@ -182,8 +188,8 @@ export function RestoreDialog({ thread, snapshotId: first, onClose }: { thread: 
                     { value: 'wait', ...choiceOption(t, 'activeTurn.wait'), description: t('source.restore.wait') },
                     { value: 'interrupt', ...choiceOption(t, 'activeTurn.interrupt'), description: t('source.restore.interruptHint') },
                   ]}
-                />
-                {active === 'wait' && (
+                />}
+                {turnRuns && active === 'wait' && (
                   <Input
                     label={t('source.restore.waitMinutes')}
                     type="number"
@@ -205,7 +211,7 @@ export function RestoreDialog({ thread, snapshotId: first, onClose }: { thread: 
                   </p>
                 )}
                 {plan.error !== null && !plan.isFetching && <ErrorAlert error={plan.error} action={<Button action="retry" size="sm" onClick={freshPlan}>{t('common.tryAgain')}</Button>} />}
-                {shown !== undefined && !plan.isFetching && <PlanBody plan={shown} overwrite={overwrite} chooseOverwrite={(path, checked) => {
+                {shown !== undefined && !plan.isFetching && <PlanBody plan={shown} unrecorded={recorded.data !== undefined && recorded.data.state !== 'complete' ? unrecordedReason(t, recorded.data) : null} overwrite={overwrite} chooseOverwrite={(path, checked) => {
                   apply.reset();
                   setOverwrite((before) => checked ? [...before.filter((name) => name !== path), path] : before.filter((name) => name !== path));
                 }} />}
@@ -221,8 +227,8 @@ export function RestoreDialog({ thread, snapshotId: first, onClose }: { thread: 
 }
 
 /** What a plan would do, as the person reads it before confirming. */
-function PlanBody({ plan, overwrite, chooseOverwrite }: {
-  plan: RestorePlan; overwrite: string[]; chooseOverwrite: (path: string, checked: boolean) => void;
+function PlanBody({ plan, unrecorded, overwrite, chooseOverwrite }: {
+  plan: RestorePlan; unrecorded: string | null; overwrite: string[]; chooseOverwrite: (path: string, checked: boolean) => void;
 }) {
   const { t } = useTranslation();
   const later = plan.paths.filter((path) => path.later_change === true).length;
@@ -247,11 +253,12 @@ function PlanBody({ plan, overwrite, chooseOverwrite }: {
       ))}
       {(!plan.undo_available || plan.blockers.includes('complete_undo_unavailable')) && <InlineAlert tone="warning">{t('source.restore.noUndo')}</InlineAlert>}
       {plan.paths.length === 0 ? (
-        <EmptyState compact icon={<Undo2 aria-hidden />} title={t('source.restore.noDifference')} />
+        unrecorded === null ? <EmptyState compact icon={<Undo2 aria-hidden />} title={t('source.restore.noDifference')} />
+          : <EmptyState compact icon={<Undo2 aria-hidden />} title={t('source.restore.notRecorded')} description={unrecorded} />
       ) : (
         <>
           <p className="flex flex-wrap gap-x-3 gap-y-1 text-sm">
-            <span>{t('source.restore.count', { count: plan.paths.length })}</span>
+            <span>{restoreCountWords(t, plan.paths)}</span>
             {later > 0 && <span>{t('source.restore.laterCount', { count: later })}</span>}
           </p>
           <ul aria-label={t('source.restore.paths')} tabIndex={0} className="max-h-64 overflow-auto rounded-lg border border-border focus-visible:outline-2 focus-visible:outline-focus">

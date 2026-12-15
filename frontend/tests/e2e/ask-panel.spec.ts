@@ -80,8 +80,13 @@ for (const locale of ['en', 'zh-CN'] as const) for (const width of [400, 1440]) 
 
 for (const locale of ['en', 'zh-CN'] as const) test(`Ask switches conversations when the page changes root (${locale})`, async ({ page, request }) => {
   await scenario(); const server = await fixture(page), t = await language(page, request, locale, 'light');
-  await page.goto(`/topic/${ACME.fixLogin}`); await expect(page.getByRole('heading', { name: 'Fix login', exact: true, level: 1 })).toBeVisible(); await page.keyboard.press('Shift+F1');
+  await page.goto(`/topic/${ACME.fixLogin}`); await expect(page.getByRole('heading', { name: 'Fix login', exact: true, level: 1 })).toBeVisible();
   const panel = page.locator('[data-view-window="ask"]');
+  // The shortcut is bound once the shell has mounted: a press that lands before is lost, so it is pressed again while Ask is not shown.
+  await expect(async () => {
+    if (!await panel.isVisible()) await page.keyboard.press('Shift+F1');
+    await expect(panel).toBeVisible({ timeout: 5_000 });
+  }).toPass({ timeout: 40_000 });
   await panel.getByRole('textbox', { name: t('ask.composer') }).fill('Acme question'); await panel.getByRole('textbox', { name: t('ask.composer') }).press('Enter');
   await expect(panel.getByText(t('ask.running'), { exact: true })).toBeVisible();
   await page.goto('/org/ada');

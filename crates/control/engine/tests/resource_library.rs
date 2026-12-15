@@ -6,6 +6,42 @@
 )]
 mod common;
 
+/// A `session.open` as the engine admits one: the command is stored through the queue's own insert, which freezes its
+/// native target and records the opening, and then stands in the state a case needs.
+async fn admitted_open(
+    conn: &mut orch_db::Conn,
+    world: &common::World,
+    id: orch_types::Id,
+    body: &serde_json::Value,
+    state: &str,
+    result: Option<&serde_json::Value>,
+    at: chrono::DateTime<chrono::Utc>,
+) {
+    orch_db::queries::link::insert_command(
+        conn,
+        &orch_db::queries::link::NewCommand {
+            content_transit: false,
+            native_target: None,
+            id,
+            machine_id: world.machine_id,
+            kind: "session.open",
+            body,
+            serial_key: None,
+            deadline_at: at + chrono::Duration::hours(1),
+        },
+        at,
+    )
+    .await
+    .unwrap();
+    sqlx::query("UPDATE commands SET state=$2,result=$3 WHERE id=$1")
+        .bind(id)
+        .bind(state)
+        .bind(result)
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+}
+
 #[tokio::test]
 async fn old_and_recovered_history_never_borrow_the_open_turn_to_add_a_use() {
     use orch_link_contract::events::{EmittedItemKind, Event, TurnOutcome};
@@ -436,9 +472,9 @@ async fn native_configuration_selects_actual_tool_membership_for_its_exact_openi
         let supplied = new_id();
         let command = new_id();
         let at = world.clock.now();
-        let body = serde_json::json!({"segment_id":segment,"mcp":[{"name":"docs","server_id":native_name},{"name":"extra","server_id":supplied}],"skills":[]});
+        let body = serde_json::json!({"thread_id":thread,"segment_id":segment,"mcp":[{"name":"docs","server_id":native_name},{"name":"extra","server_id":supplied}],"skills":[]});
         let mut conn = world.pool.acquire().await.unwrap();
-        sqlx::query("UPDATE segments SET delivered_resources=NULL WHERE id=$1")
+        sqlx::query("UPDATE native_session_states SET delivered_resources=NULL WHERE id=$1")
             .bind(segment)
             .execute(&mut *conn)
             .await
@@ -448,8 +484,7 @@ async fn native_configuration_selects_actual_tool_membership_for_its_exact_openi
             .execute(&mut *conn)
             .await
             .unwrap();
-        sqlx::query("INSERT INTO commands(id,machine_id,kind,body,state,deadline_at,session_fact_revision) VALUES($1,$2,'session.open',$3,'accepted',$4,1)")
-            .bind(command).bind(world.machine_id).bind(&body).bind(at).execute(&mut *conn).await.unwrap();
+        admitted_open(&mut conn, &world, command, &body, "accepted", None, at).await;
         let observed = serde_json::json!({"marker":"harness_changed","data":{"program":"Claude Code","change":"mcp_configuration","value":{"opening_command":command,"epoch":new_id(),"servers":[{"name":"docs","definition_source":"native"},{"name":"extra","definition_source":"orch"}]}}});
         if observed_first {
             session_dependencies::observe_mcp(&mut conn, segment, &observed, at)
@@ -466,12 +501,13 @@ async fn native_configuration_selects_actual_tool_membership_for_its_exact_openi
             .await
             .unwrap();
         if !observed_first {
-            let unknown: serde_json::Value =
-                sqlx::query_scalar("SELECT delivered_resources FROM segments WHERE id=$1")
-                    .bind(segment)
-                    .fetch_one(&mut *conn)
-                    .await
-                    .unwrap();
+            let unknown: serde_json::Value = sqlx::query_scalar(
+                "SELECT delivered_resources FROM native_session_states WHERE id=$1",
+            )
+            .bind(segment)
+            .fetch_one(&mut *conn)
+            .await
+            .unwrap();
             assert!(
                 unknown["mcp"].is_null(),
                 "an acknowledgement without native configuration does not claim requested membership"
@@ -481,7 +517,7 @@ async fn native_configuration_selects_actual_tool_membership_for_its_exact_openi
                 .unwrap();
         }
         let delivered: serde_json::Value =
-            sqlx::query_scalar("SELECT delivered_resources FROM segments WHERE id=$1")
+            sqlx::query_scalar("SELECT delivered_resources FROM native_session_states WHERE id=$1")
                 .bind(segment)
                 .fetch_one(&mut *conn)
                 .await
@@ -498,9 +534,8 @@ async fn native_configuration_selects_actual_tool_membership_for_its_exact_openi
             serde_json::json!([{"name":"extra","server_id":supplied}])
         );
         let later = new_id();
-        let later_body = serde_json::json!({"segment_id":segment,"mcp":[{"name":"docs","server_id":native_name}],"skills":[]});
-        sqlx::query("INSERT INTO commands(id,machine_id,kind,body,state,deadline_at,session_fact_revision) VALUES($1,$2,'session.open',$3,'accepted',$4,2)")
-            .bind(later).bind(world.machine_id).bind(&later_body).bind(at).execute(&mut *conn).await.unwrap();
+        let later_body = serde_json::json!({"thread_id":thread,"segment_id":segment,"mcp":[{"name":"docs","server_id":native_name}],"skills":[]});
+        admitted_open(&mut conn, &world, later, &later_body, "accepted", None, at).await;
         let receipt = serde_json::json!({"native_session_ref":"later-program","mcp":["docs"]});
         assert!(
             link::finish_command(&mut conn, later, &link::Ending::Succeeded(&receipt), at)
@@ -511,7 +546,7 @@ async fn native_configuration_selects_actual_tool_membership_for_its_exact_openi
             .await
             .unwrap();
         let delivered: serde_json::Value =
-            sqlx::query_scalar("SELECT delivered_resources FROM segments WHERE id=$1")
+            sqlx::query_scalar("SELECT delivered_resources FROM native_session_states WHERE id=$1")
                 .bind(segment)
                 .fetch_one(&mut *conn)
                 .await
@@ -560,7 +595,7 @@ async fn native_configuration_selects_actual_tool_membership_for_its_exact_openi
             .await
             .unwrap();
         let closed: serde_json::Value =
-            sqlx::query_scalar("SELECT delivered_resources FROM segments WHERE id=$1")
+            sqlx::query_scalar("SELECT delivered_resources FROM native_session_states WHERE id=$1")
                 .bind(segment)
                 .fetch_one(&mut *conn)
                 .await
@@ -585,17 +620,25 @@ async fn changing_only_the_model_transport_keeps_the_servers_and_skills_already_
     let skill = new_id();
     let at = world.clock.now();
     let mut conn = world.pool.acquire().await.unwrap();
-    sqlx::query("UPDATE segments SET delivered_resources=NULL WHERE id=$1")
+    sqlx::query("UPDATE native_session_states SET delivered_resources=NULL WHERE id=$1")
         .bind(segment)
         .execute(&mut *conn)
         .await
         .unwrap();
     for (revision, transport_only, server) in [(1_i64, false, before), (2_i64, true, after)] {
         let command = new_id();
-        let body = serde_json::json!({"segment_id":segment,"transport_only":transport_only,"mcp":[{"name":"tools","server_id":server}],"skills":if transport_only {serde_json::json!([])}else{serde_json::json!([{"version_id":skill}])}});
-        sqlx::query("INSERT INTO commands(id,machine_id,kind,body,state,deadline_at,session_fact_revision,result) VALUES($1,$2,'session.open',$3,'succeeded',$4,$5,$6)")
-            .bind(command).bind(world.machine_id).bind(&body).bind(at).bind(revision).bind(serde_json::json!({"mcp":["tools"]}))
-            .execute(&mut *conn).await.unwrap();
+        let body = serde_json::json!({"thread_id":thread,"segment_id":segment,"transport_only":transport_only,"mcp":[{"name":"tools","server_id":server}],"skills":if transport_only {serde_json::json!([])}else{serde_json::json!([{"version_id":skill}])}});
+        let _ = revision;
+        admitted_open(
+            &mut conn,
+            &world,
+            command,
+            &body,
+            "succeeded",
+            Some(&serde_json::json!({"mcp":["tools"]})),
+            at,
+        )
+        .await;
         orch_db::queries::session_dependencies::record(
             &mut conn,
             command,
@@ -608,7 +651,7 @@ async fn changing_only_the_model_transport_keeps_the_servers_and_skills_already_
         .unwrap();
     }
     let delivered: serde_json::Value =
-        sqlx::query_scalar("SELECT delivered_resources FROM segments WHERE id=$1")
+        sqlx::query_scalar("SELECT delivered_resources FROM native_session_states WHERE id=$1")
             .bind(segment)
             .fetch_one(&mut *conn)
             .await

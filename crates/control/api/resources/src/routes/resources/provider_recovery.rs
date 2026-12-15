@@ -237,6 +237,7 @@ pub(super) async fn create(ctx: &Ctx, body: ForkCreateBody) -> ApiResult<Job> {
             "The provider or its destination changed; review its recovery again",
         ));
     }
+    orch_db::pool::discard_attempt();
     preview.rollback().await.map_err(DbError::from)?;
     let (ctx, mut tx, principal) = crate::routes::nodes::action(ctx).await?;
     let current = jobs::changes::lock_plan(&mut tx, body.preflight_id)

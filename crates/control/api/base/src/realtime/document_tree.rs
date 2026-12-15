@@ -176,6 +176,7 @@ async fn send_problem(
             complete: true,
             next_cursor: None,
             nodes: Vec::new(),
+            open: Vec::new(),
         }),
     })
     .map_err(Fail::other)?;
@@ -382,6 +383,7 @@ async fn read(
                                 complete: true,
                                 next_cursor: None,
                                 nodes: Vec::new(),
+                                open: Vec::new(),
                             },
                             Some(error.code()),
                         )
