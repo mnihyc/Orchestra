@@ -385,7 +385,7 @@ impl DriverDescriptor {
             if self.program_units.is_empty() {
                 OperationSupport::available(
                     false,
-                    "this placement does not offer isolated capability units",
+                    "Isolated capability units are not offered on this placement: use a Docker environment on a node with its restricted proxy.",
                 )
             } else {
                 self.program_units.clone()

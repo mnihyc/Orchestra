@@ -11,8 +11,9 @@ import { cx } from '@/ui/cx';
 import { ChoicePicker } from '@/ui/Choice';
 import { ContentBoundary } from '@/ui/ContentBoundary';
 import { useTransientLayer } from '@/ui/PromptScope';
+import { quietFocusScope, restoreFocusQuietly } from '@/ui/focus';
 import { isInspectionTarget } from '@/ui/inspection';
-import { floatingAttachment, floatingClasses, FLOATING_GAP, FLOATING_EDGE } from '@/ui/floating';
+import { floatingClasses, FLOATING_GAP, FLOATING_EDGE, keptAttachment } from '@/ui/floating';
 import { placeStyle, useLayerRoom } from '@/ui/layerRoom';
 
 export interface PopoverProps {
@@ -35,7 +36,7 @@ export interface PopoverProps {
 }
 
 export const cardClasses = 'rounded-lg border border-border bg-surface-raised shadow-md';
-export { floatingAttachment, floatingClasses, FLOATING_GAP, FLOATING_EDGE, floatingPoint, floatingPlacement } from '@/ui/floating';
+export { floatingAttachment, floatingClasses, FLOATING_GAP, FLOATING_EDGE, floatingPoint, floatingPlacement, keptAttachment } from '@/ui/floating';
 
 /** A submenu may overlap its parent when neither side has room for its readable surface. */
 export function useFloatingSubmenu() {
@@ -96,9 +97,23 @@ export function Popover({
           align={align}
           sideOffset={FLOATING_GAP}
           collisionPadding={FLOATING_EDGE}
-          {...floatingAttachment}
-          {...(onOpenAutoFocus === undefined ? {} : { onOpenAutoFocus })}
-          {...(onCloseAutoFocus === undefined ? {} : { onCloseAutoFocus })}
+          {...keptAttachment}
+          // The focus the card moves by itself is quiet: no control label opens on it, so one Escape closes the card.
+          onOpenAutoFocus={(event) => {
+            onOpenAutoFocus?.(event);
+            if (event.defaultPrevented || !(event.target instanceof HTMLElement)) return;
+            const release = quietFocusScope(event.target);
+            queueMicrotask(release);
+          }}
+          // The keyboard goes back to the control that opened the card quietly, so its hover hint does not open and take the
+          // next Escape: the first closes the card, the next closes what is under it (a dialog).
+          onCloseAutoFocus={(event) => {
+            onCloseAutoFocus?.(event);
+            const back = opener.current;
+            if (event.defaultPrevented || !back?.isConnected) return;
+            event.preventDefault();
+            restoreFocusQuietly(back);
+          }}
           className={cx(
             // Never taller than the room the screen has: a long content scrolls inside the card.
             'relative z-(--layer-dropdown) animate-rise-in p-3 text-base text-text',

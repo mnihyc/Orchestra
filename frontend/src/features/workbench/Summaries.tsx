@@ -3,24 +3,28 @@ import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 
 import { processesQuery } from '@/api/processes';
-import { changesQuery } from '@/api/workspace';
+import { changesAccountQuery, type ChangesAccount } from '@/api/workspace';
+import { accountRows, accountTotals } from '@/features/inspector/changesAccount';
+import { scopeCoverage } from '@/features/timeline/turnChanges';
 import { useRouteThread, useThreadDoor } from '@/features/files/door';
-import type { EnvironmentChange } from '@/generated/api-types';
 import { useThreadPart, useThreadRow } from '@/realtime/stores/thread';
 
-export function changeTotals(changes: readonly EnvironmentChange[]) {
-  return { files: new Set(changes.map((change) => change.path)).size,
-    added: changes.reduce((sum, change) => sum + change.added, 0), removed: changes.reduce((sum, change) => sum + change.removed, 0) };
+/** The files and lines the thread's turns changed, as the Changes view lists them: distinct files, tools' and commands'. */
+export function changeTotals(account: ChangesAccount) {
+  return accountTotals(accountRows(account.changes, account.observed));
 }
 
 export function ChangesSummary() {
   const { t } = useTranslation();
-  const state = useThreadDoor(useRouteThread());
+  const id = useRouteThread();
+  const state = useThreadDoor(id);
   const door = state.kind === 'ready' ? state.access.door : { environmentId: '', threadId: null };
-  const query = useQuery({ ...changesQuery(door, false), enabled: false });
-  if (state.kind !== 'ready' || !state.access.mayView || !query.data?.length) return null;
+  const query = useQuery({ ...changesAccountQuery(door, false), enabled: false });
+  const coverage = useThreadPart(id ?? '', (view) => scopeCoverage(view.turns.values()));
+  if (state.kind !== 'ready' || !state.access.mayView || query.data === undefined) return null;
   const totals = changeTotals(query.data);
-  return <>{t('workbench.summary.changes', { count: totals.files, added: totals.added, removed: totals.removed })}</>;
+  if (totals.files === 0) return null;
+  return <>{t(coverage === 'observed' ? 'workbench.summary.changes' : coverage === 'scoped' ? 'workbench.summary.changesKnown' : 'workbench.summary.changesReported', { count: totals.files, added: totals.added, removed: totals.removed })}</>;
 }
 
 export function PeopleSummary() {

@@ -10,14 +10,11 @@ test('notifications share the personal frame and legacy usage leads to the one u
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/settings/notifications');
   const navigation = page.getByRole('navigation', { name: 'Your settings', exact: true });
-  // The personal frame uses its section picker when the content area is narrow.
-  const sections = navigation.getByRole('combobox', { name: 'Your settings', exact: true });
-  await expect(sections).toHaveValue('Notifications');
-  await sections.click();
-  await page.getByRole('option', { name: 'Security', exact: true }).click();
+  // The personal frame lists its sections as links, in a strip above the page when the content area is narrow: never a dropdown.
+  await expect(navigation.getByRole('link', { name: 'Notifications', exact: true })).toHaveAttribute('aria-current', 'page');
+  await navigation.getByRole('link', { name: 'Security', exact: true }).click();
   await expect(page).toHaveURL(/\/settings\/security$/);
-  await sections.click();
-  await page.getByRole('option', { name: 'Usage and limits', exact: true }).click();
+  await navigation.getByRole('link', { name: 'Usage and limits', exact: true }).click();
   await expect(page).toHaveURL(/\/usage(?:\?|$)/);
   await page.goto('/settings/usage');
   await expect(page).toHaveURL(/\/usage(?:\?|$)/);
