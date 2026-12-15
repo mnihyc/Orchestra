@@ -37,7 +37,8 @@ const viewOf = (change: Stale): QueryKey => (change.exact === true ? change.key 
 beforeEach(() => {
   state = 0;
   fed = [];
-  followWith({ trees: () => fed.push('trees'), thread: (id) => fed.push(`thread:${id}`), document: (id) => fed.push(`document:${id}`), counters: () => fed.push('counters') });
+  followWith({ trees: () => fed.push('trees'), thread: (id) => fed.push(`thread:${id}`), document: (id) => fed.push(`document:${id}`), counters: () => fed.push('counters'),
+    placeDeleted: (id) => fed.push(`deleted:${id}`), placeRestored: (id) => fed.push(`restored:${id}`) });
 });
 
 afterEach(() => queryClient.clear());

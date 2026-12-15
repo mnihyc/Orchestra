@@ -130,7 +130,7 @@ export function OptionSchemaEditor({ value, onChange, protocols, disabled = fals
     {document === undefined ? <InlineAlert tone="danger">{t('providerOptions.invalidSchema')}</InlineAlert> : fields.length === 0 ? null
       : <><Input label={t('providerFields.find')} hideLabel placeholder={t('providerFields.find')} value={query} autoComplete="off" onChange={(event) => setQuery(event.target.value)} />
         {shown.length === 0 ? <p role="status" className="text-sm text-text-muted">{t('composer.pick.nothing')}</p>
-          : <ul className="flex max-h-(--list-max-height) min-w-0 flex-col overflow-y-auto">{shown.map((option) => <OptionRow key={`${protocol}:${option.path.join('.')}`} option={option} property={optionProperty(document, protocol, option.path)} disabled={disabled}
+          : <ul className="flex min-w-0 flex-col">{shown.map((option) => <OptionRow key={`${protocol}:${option.path.join('.')}`} option={option} property={optionProperty(document, protocol, option.path)} disabled={disabled}
             raw={openRaw} change={(rule) => { const next = setOptionProperty(document, protocol, option.path, rule); if (next.ok) onChange(JSON.stringify(next.value, null, 2)); else openRaw(); }} />)}</ul>}</>}
     <details ref={rawDetails}>
       <summary className="cursor-default text-sm font-medium text-accent-text">{t('providerFields.raw')}</summary>

@@ -125,7 +125,7 @@ function seed(): Seeded {
   return { nodes, threads, open, places };
 }
 
-const DOUBLE = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '41871'}`;
+const DOUBLE = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '31871'}`;
 
 /** Writes a document of one paragraph beside a node, as the system would hold it. */
 async function makeDocument(node: string, title: string): Promise<void> {
@@ -234,8 +234,25 @@ const shows = (page: Page, thread: string, name: Shown, timeout: number): Promis
     { timeout, polling: 50 },
   );
 
-/** How many rows of the tree the page holds. */
-const rowsOf = (page: Page): Promise<number> => page.evaluate(() => document.querySelectorAll('[role="tree"] [role="treeitem"]').length);
+/**
+ * How many rows of the tree the page holds: a row is a line of a run of the tree, drawn in full (an item of the tree) where it lies
+ * within some screens of the view, and a plain line with its name where it lies farther.
+ */
+const rowsOf = (page: Page): Promise<number> => page.evaluate(() => document.querySelectorAll('[role="tree"] [data-tree-run] > *').length);
+
+/**
+ * Counts the frames that the live connection of the page receives. A change to a row far from the view shows nothing there (the row is
+ * a plain line with its name), so that it is known to have reached the page by the frame that carried it.
+ */
+async function liveFrames(page: Page): Promise<() => number> {
+  const session = await page.context().newCDPSession(page);
+  await session.send('Network.enable');
+  let frames = 0;
+  session.on('Network.webSocketFrameReceived', () => {
+    frames += 1;
+  });
+  return () => frames;
+}
 
 test('a tree of two thousand nodes with folders three deep and documents beside them is drawn once, holds only its rows, and a node that changes costs a frame no more than the specification allows', async ({ page }) => {
   test.setTimeout(TEST_MS * 4);
@@ -340,7 +357,7 @@ test('a tree of two thousand nodes with folders three deep and documents beside 
   await page.waitForFunction(() => typeof (window as unknown as { __tree?: { lastRow: number | null } }).__tree?.lastRow === 'number', undefined, { timeout: WAIT_MS * slow });
   // The documents of every open place have come, and no place still says that its documents are on their way.
   await page.waitForFunction(
-    () => typeof (window as unknown as { __tree?: { lastDocument: number | null } }).__tree?.lastDocument === 'number' && document.querySelectorAll('[role="tree"] [data-tree-row^="docs:"]').length === 0,
+    () => typeof (window as unknown as { __tree?: { lastDocument: number | null } }).__tree?.lastDocument === 'number' && document.querySelectorAll('[role="tree"] [data-tree-row^="docs:"], [role="tree"] [data-tree-plain^="docs:"]').length === 0,
     undefined,
     { timeout: WAIT_MS * slow },
   );
@@ -348,23 +365,28 @@ test('a tree of two thousand nodes with folders three deep and documents beside 
   // How long the drawing took once the tree had arrived, and what the page holds now.
   const drawn = await page.evaluate((id) => {
     const note = (window as unknown as { __tree: { lastRow: number | null; lastDocument: number | null } }).__tree;
-    const answer = performance.getEntriesByType('resource').filter((entry) => entry.name.includes(`/orgs/${id}/tree`)).at(-1) as PerformanceResourceTiming | undefined;
-    const memory = (performance as unknown as { memory?: { usedJSHeapSize: number } }).memory;
+    // The answer the rows were drawn from: the last read of the tree that had ended when its last row was in (the page reads the tree
+    // again later, for the documents, and that read ends after the rows).
+    const answer = (performance.getEntriesByType('resource') as PerformanceResourceTiming[])
+      .filter((entry) => entry.name.includes(`/orgs/${id}/tree`) && entry.responseEnd <= (note.lastRow ?? 0)).at(-1);
     return {
       draw: (note.lastRow ?? 0) - (answer?.responseEnd ?? 0),
       documentsAfter: (note.lastDocument ?? 0) - (note.lastRow ?? 0),
-      documentRows: document.querySelectorAll('[role="tree"] [data-tree-row^="doc:"]').length,
-      rows: document.querySelectorAll('[role="tree"] [role="treeitem"]').length,
+      documentRows: document.querySelectorAll('[role="tree"] [data-tree-row^="doc:"], [role="tree"] [data-tree-plain^="doc:"]').length,
+      rows: document.querySelectorAll('[role="tree"] [data-tree-run] > *').length,
+      drawnRows: document.querySelectorAll('[role="tree"] [role="treeitem"]').length,
+      treeNodes: document.querySelectorAll('[role="tree"] *').length,
       nodes: document.querySelectorAll('*').length,
-      heapMb: memory === undefined ? null : Math.round(memory.usedJSHeapSize / 1_048_576),
     };
   }, ACME.org);
-  report('tree', { drawMs: drawn.draw, documentsAfterMs: drawn.documentsAfter, rows: drawn.rows, documentRows: drawn.documentRows, nodes: drawn.nodes, heapMb: drawn.heapMb, slowdown: slow });
+  report('tree', { drawMs: drawn.draw, documentsAfterMs: drawn.documentsAfter, rows: drawn.rows, drawnRows: drawn.drawnRows, documentRows: drawn.documentRows, treeNodes: drawn.treeNodes, nodes: drawn.nodes, slowdown: slow });
   expect(drawn.rows).toBeGreaterThanOrEqual(wanted + documents);
   expect(drawn.documentRows).toBeGreaterThanOrEqual(documents);
+  // Only the rows near the view are drawn in full; every other row is one plain line with its name: a few elements for each row, not some twenty.
+  expect(drawn.drawnRows, 'the rows drawn in full').toBeLessThan(drawn.rows / 4);
+  expect(drawn.treeNodes, 'the elements of the tree').toBeLessThan(drawn.rows * 6);
   expect(drawn.draw, 'from the tree to its last row').toBeLessThan(BUDGET.drawMs * slow * (PRODUCTION ? 1 : DEVELOPMENT_DRAW));
   expect(drawn.nodes).toBeLessThan(BUDGET.nodes);
-  if (drawn.heapMb !== null) expect(drawn.heapMb).toBeLessThan(BUDGET.heapMb);
   // Folders three deep stand in it as rows of their own, each a level in.
   await expect(page.locator('[role="treeitem"][aria-level="5"]').first()).toBeVisible();
 
@@ -375,11 +397,32 @@ test('a tree of two thousand nodes with folders three deep and documents beside 
 
   // The row of a thread of the project on the screen is in view; the rows of the threads of the other projects are far above it.
   const inView = page.locator(`[data-tree-row="${ACME.feeTable}"]`);
-  await inView.scrollIntoViewIfNeeded();
-  await expect(inView).toBeInViewport();
+  const lineOfInView = page.locator(`[data-tree-row="${ACME.feeTable}"], [data-tree-plain="${ACME.feeTable}"]`);
+  // The rows below the view are laid out as they are scrolled to, which moves the row once more: a person scrolls again, so the case does.
+  // A row that is a plain line is scrolled to as it is, and is drawn in full when it comes near.
+  await expect(async () => {
+    await lineOfInView.scrollIntoViewIfNeeded();
+    await expect(inView).toBeInViewport({ timeout: 2_000 });
+  }).toPass({ timeout: 30_000 });
 
   const cpu = await meter(page);
   const left = await untilQuiet(page, cpu, QUIET_PATIENCE_MS);
+  // PROBE (not for merging): let the browser's memory-reducing collections run to their end before anything is measured: the heap the page
+  // has committed is read every half second, and the wait ends when it has not moved for twelve seconds (the reducer's delay is eight).
+  {
+    const settling = await page.context().newCDPSession(page);
+    await settling.send('Performance.enable');
+    await settling.send('HeapProfiler.enable');
+    await settling.send('HeapProfiler.collectGarbage');
+    const began = Date.now();
+    let last = -1, since = Date.now();
+    while (Date.now() - since < 12_000 && Date.now() - began < 120_000) {
+      const total = (await settling.send('Performance.getMetrics')).metrics.find((metric) => metric.name === 'JSHeapTotalSize')?.value ?? 0;
+      if (total !== last) { last = total; since = Date.now(); }
+      await page.waitForTimeout(500);
+    }
+    report('memory settled', { waitedMs: Date.now() - began, committedMb: last / 1_048_576 });
+  }
   const core = await speed(page, cpu);
   const budget = SPECIFIED_FRAME_MS * core * (PRODUCTION ? 1 : DEVELOPMENT_BUILD);
 
@@ -392,11 +435,20 @@ test('a tree of two thousand nodes with folders three deep and documents beside 
   }
   const baseline = median(resting);
 
-  /** The CPU time that one change costs: from just before it is sent to a pause after the rows show it. */
-  const costOf = async (thread: string, next: Shown, seq: number): Promise<number> => {
+  const framesSeen = await liveFrames(page);
+  /** Waits until the live connection has delivered a frame since `before` frames were counted: the change is in the page. */
+  const delivered = (before: number): Promise<void> => expect.poll(framesSeen, { timeout: WAIT_MS * slow, intervals: [50] }).toBeGreaterThan(before);
+
+  /**
+   * The CPU time that one change costs: from just before it is sent to a pause after the rows show it, or, where the row is far
+   * from the view and shows nothing of it, after the page has received it.
+   */
+  const costOf = async (thread: string, next: Shown, seq: number, where: 'in view' | 'far' = 'in view'): Promise<number> => {
     const before = await cpu();
+    const frames = framesSeen();
     await changeTree([{ id: thread, thread: state(next, seq) }]);
-    await shows(page, thread, next, WAIT_MS * slow);
+    if (where === 'far') await delivered(frames);
+    else await shows(page, thread, next, WAIT_MS * slow);
     await page.waitForTimeout(PAUSE_MS);
     return (await cpu()) - before - baseline;
   };
@@ -404,7 +456,8 @@ test('a tree of two thousand nodes with folders three deep and documents beside 
   // Threads of the other projects change, one after another, spread through the tree: the rows are not in view.
   const step = Math.floor(seeded.threads.length / CHANGES);
   const far: number[] = [];
-  for (let at = 0; at < CHANGES; at += 1) far.push(await costOf(seeded.threads[at * step] ?? '', 'running', 2));
+  for (let at = 0; at < CHANGES; at += 1) far.push(await costOf(seeded.threads[at * step] ?? '', 'running', 2, 'far'));
+  report('far each', Object.fromEntries(far.map((value, at) => [`c${at}`, value])));
   report('far from view', { changes: CHANGES, leftMs: left, medianMs: median(far), p95Ms: percentile(far, 0.95), maxMs: Math.max(...far), baselineMs: baseline, budgetMs: budget, core, slowdown: slow });
   expect(median(far), 'the CPU time of a change of a row far out of view, the median').toBeLessThan(budget);
   expect(percentile(far, 0.95), 'the same, at the 95th percentile').toBeLessThan(budget * 3);
@@ -412,6 +465,7 @@ test('a tree of two thousand nodes with folders three deep and documents beside 
   // A thread in view is blocked, and is idle again, and so on: the rows are drawn, laid out and painted.
   const near: number[] = [];
   for (let at = 0; at < CHANGES; at += 1) near.push(await costOf(ACME.feeTable, at % 2 === 0 ? 'blocked' : 'idle', 3 + at));
+  report('in view each', Object.fromEntries(near.map((value, at) => [`c${at}`, value])));
   report('in view', { changes: CHANGES, medianMs: median(near), p95Ms: percentile(near, 0.95), maxMs: Math.max(...near), budgetMs: budget * FRAMES_OF_A_VISIBLE_CHANGE });
   expect(median(near), 'the CPU time of a change of a row in view, the median').toBeLessThan(budget * FRAMES_OF_A_VISIBLE_CHANGE);
   expect(percentile(near, 0.95), 'the same, at the 95th percentile').toBeLessThan(budget * FRAMES_OF_A_VISIBLE_CHANGE * 3);
@@ -421,8 +475,9 @@ test('a tree of two thousand nodes with folders three deep and documents beside 
   for (let round = 0; round < BURST_ROUNDS; round += 1) {
     const burst = seeded.threads.slice(500 + round * BURST, 500 + (round + 1) * BURST);
     const before = await cpu();
+    const frames = framesSeen();
     await changeTree(burst.map((thread) => ({ id: thread, thread: state('running', 20 + round) })));
-    await shows(page, burst.at(-1) ?? '', 'running', WAIT_MS * slow);
+    await delivered(frames);
     await page.waitForTimeout(PAUSE_MS);
     together.push((await cpu()) - before - baseline);
   }
@@ -431,6 +486,16 @@ test('a tree of two thousand nodes with folders three deep and documents beside 
 
   // What changed is all that changed: the rows are as many as they were.
   expect(await rowsOf(page)).toBe(drawn.rows);
+
+  // What the page holds is what stays after a collection: the garbage of the answers it has parsed is not held, and how much of it is
+  // still lying about depends on when the browser last collected, not on the page. It is read after the changes are measured: the
+  // collection it asks for makes the browser schedule another, that reduces memory, some seconds on, which would fall among them.
+  const session = await page.context().newCDPSession(page);
+  await session.send('HeapProfiler.enable');
+  await session.send('HeapProfiler.collectGarbage');
+  const held = Math.round((await session.send('Runtime.getHeapUsage')).usedSize / 1_048_576);
+  report('heap', { heapMb: held });
+  expect(held).toBeLessThan(BUDGET.heapMb);
 
   // The keyboard reaches both ends of the tree, rows far out of view that the browser does not draw until it gets there.
   const items = page.locator('[role="tree"] [role="treeitem"]');

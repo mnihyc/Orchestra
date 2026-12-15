@@ -27,6 +27,9 @@ function pastDeadline(data:ObservedPreview|undefined):boolean {
 export const referencePreviewQuery = (reference: TypedReference, cacheScope?: string) =>
   queryOptions({
     queryKey: ['reference-preview', reference.kind, reference.id, reference.block ?? null, reference.turn ?? null, reference.message ?? null, reference.path ?? null, reference.line ?? null, ...(cacheScope === undefined ? [] : [cacheScope])] as const,
+    // A chip stands in its sentence with the words it was written with. What its card adds (that the thing is still
+    // there, where it leads, a line of it) follows the page's content and never holds it back.
+    meta: { afterContent: true },
     queryFn: async ({ signal }): Promise<ObservedPreview> => {
       const readStartedAt=Date.now();
       const preview=await ok(api.GET('/references/preview', {

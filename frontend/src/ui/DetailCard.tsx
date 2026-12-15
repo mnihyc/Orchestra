@@ -8,7 +8,7 @@ import { useTranslation } from 'react-i18next';
 import { cx } from '@/ui/cx';
 import { revealFloatingFocus } from '@/ui/floating';
 import { placeStyle, useLayerRoom } from '@/ui/layerRoom';
-import { cardClasses, floatingAttachment, floatingClasses } from '@/ui/Popover';
+import { cardClasses, floatingAttachment, floatingClasses, keptAttachment } from '@/ui/Popover';
 import { usePromptCovered } from '@/ui/PromptScope';
 import { isInspectionTarget, useCardPointerReopen } from '@/ui/inspection';
 import { IconButton } from '@/ui/IconButton';
@@ -286,7 +286,7 @@ export function DetailCard({ label, content, passingContent, children, asChild =
       </HoverCard.Content></HoverCard.Portal>
     </HoverCard.Root>
     {choice && (inspection === null ? renderInspect?.(inspector) ?? inspector : inspection.target === null ? null : createPortal(inspector, inspection.target))}
-    <Popover.Portal><Popover.Content side={choice ? choiceSide : keptPlace.side} align="start" sideOffset={choice ? choiceGap : CARD_GAP_PX} collisionPadding={CARD_EDGE_PX} {...floatingAttachment}
+    <Popover.Portal><Popover.Content side={choice ? choiceSide : keptPlace.side} align="start" sideOffset={choice ? choiceGap : CARD_GAP_PX} collisionPadding={CARD_EDGE_PX} {...keptAttachment}
       style={covered ? { ...viewportShift, display: 'none' } : { ...viewportShift, ...placeStyle(keptPlace) }}
       data-inspection-card
       ref={keptViewport} tabIndex={-1} onOpenAutoFocus={(event) => { event.preventDefault(); card.current?.focus(); }}
