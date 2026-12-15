@@ -69,17 +69,22 @@ export interface PageTarget {
   search: Record<string, unknown>;
   hash: string;
 }
+const ALIASES: Record<string, string> = { '/settings': '/settings/profile', '/settings/usage': '/usage', '/admin': '/admin/overview' };
+/** The routes in the order they are tried, literal ones before parameterized ones, each with its pieces. They are made
+ * once: a page is located for every tab and every link that is drawn, and sorting and splitting the whole list for
+ * each of them showed in the first drawing of a page with many tabs open. */
+const PATTERNS: readonly { route: PageRoute; pattern: readonly string[] }[] = [...PAGE_ROUTES]
+  .sort((a, b) => a.split('$').length - b.split('$').length)
+  .map((route) => ({ route, pattern: route.replace(/\/$/, '').split('/') }));
+
 /** Match literal routes before parameterized routes; never accept external navigation or malformed segments. */
 export function locatePage(pathname: string): Pick<PageTarget, 'route' | 'pathname' | 'params'> | null {
   const requested = pathname.replace(/\/$/, '') || '/';
-  const aliases: Record<string, string> = { '/settings': '/settings/profile', '/settings/usage': '/usage', '/admin': '/admin/overview' };
-  const path = aliases[requested] ?? requested;
+  const path = ALIASES[requested] ?? requested;
   if (!path.startsWith('/') || path.startsWith('//') || path.includes('\\')) return null;
   if (path === '/') return { route: '/', pathname: '/', params: {} };
   const pieces = path.split('/');
-  const patterns = [...PAGE_ROUTES].sort((a, b) => a.split('$').length - b.split('$').length);
-  for (const route of patterns) {
-    const pattern = route.replace(/\/$/, '').split('/');
+  for (const { route, pattern } of PATTERNS) {
     if (pattern.length !== pieces.length) continue;
     const params: Record<string, string> = {};
     let matches = true;

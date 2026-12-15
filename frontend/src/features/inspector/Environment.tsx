@@ -6,6 +6,7 @@
  * how long it may stand idle, and turns on and off the two things that are the environment's to allow: writing
  * files into it from Orch, and opening shells in it.
  */
+import { ShutDoorNote, shutToOrch } from '@/features/files/machineDoors';
 import { useMutation } from '@tanstack/react-query';
 import { Box, Play, Square } from 'lucide-react';
 import { Trans, useTranslation } from 'react-i18next';
@@ -161,16 +162,18 @@ function EnvironmentPanel({ access }: { access: WorkspaceAccess }) {
             label={t('inspector.environment.remoteWrite')}
             hint={t('inspector.environment.remoteWriteAbout')}
             checked={environment.remote_write}
-            disabled={switches.isPending}
+            disabled={switches.isPending || shutToOrch(environment, 'files')}
             onCheckedChange={(on) => switches.mutate({ remote_write: on })}
           />
           <Switch
             label={t('inspector.environment.terminal')}
             hint={t('inspector.environment.terminalAbout')}
             checked={environment.terminal}
-            disabled={switches.isPending}
+            disabled={switches.isPending || shutToOrch(environment, 'terminal')}
             onCheckedChange={(on) => switches.mutate({ terminal: on })}
           />
+          <ShutDoorNote environment={environment} door="files" />
+          <ShutDoorNote environment={environment} door="terminal" />
           {switches.error !== null && <ErrorAlert error={switches.error} />}
         </Section>
       )}

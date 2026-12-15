@@ -2382,12 +2382,12 @@ pub(crate) async fn prepare_with_pool_access(
             }
             if matches!(target.landing, Landing::Same)
                 && let Answer::Refused(missing) = access
-                    .environment_manage(&mut *conn, person, source.workspace()?.id)
+                    .environment_place(&mut *conn, person, source.workspace()?.id)
                     .await
                     .map_err(EngineError::from)?
             {
                 blockers.lack(
-                    "putting another thread in this environment takes managing it",
+                    "putting another thread in this environment takes using it",
                     missing,
                 );
             }

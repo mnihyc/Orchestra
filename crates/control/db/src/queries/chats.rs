@@ -50,7 +50,7 @@ pub async fn begin_mention_preview(conn: &mut Conn) -> Result<(), DbError> {
 /// Remove every trial post/input/custody/outbox change before the final current Read.
 /// The outer transaction keeps only its earlier locks and authority/read bookkeeping.
 pub async fn discard_mention_preview(conn: &mut Conn) -> Result<(), DbError> {
-    sqlx::query("ROLLBACK TO SAVEPOINT orch_chat_mention_preview")
+    crate::pool::rollback_query("ROLLBACK TO SAVEPOINT orch_chat_mention_preview")
         .execute(&mut *conn)
         .await?;
     sqlx::query("RELEASE SAVEPOINT orch_chat_mention_preview")
@@ -2138,6 +2138,7 @@ pub async fn end_moved_group(
     by: Id,
     at: DateTime<Utc>,
 ) -> Result<bool, DbError> {
+    crate::pool::discard_attempt_facts();
     sqlx::query("UPDATE permission_entries SET removed_at=$3,removed_by=$2,revision=revision+1 WHERE object_kind='chat' AND object_id=$1 AND removed_at IS NULL")
         .bind(id).bind(by).bind(at).execute(&mut *conn).await?;
     let done = sqlx::query("DELETE FROM chats WHERE id=$1 AND kind='group'")
