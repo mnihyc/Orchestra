@@ -5,6 +5,7 @@ import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { createAgent, harnessKindsQuery, machineQuery, machinesQuery, registerAgent } from '@/api/resources';
 import type { Agent, MachineProgram } from '@/generated/api-types';
+import { FooterReason } from '@/features/resources/EditDialog';
 import { HomePicker } from '@/features/resources/HomePicker';
 import { readMachineFacts, registrableHarnesses } from '@/features/resources/machines/facts';
 import { RegisterMachineProgram, machineProgramName } from '@/features/resources/machines/Programs';
@@ -74,10 +75,17 @@ export function AddAgentDialog({ onClose, onCreated, initialHome = '' }: { onClo
     setChoice({value:reportedKind,label:machineProgramName(program),source:'person'});setRegistering(false);
   };
   const blocked=!selected || home==='' || mode==='machine' && (machineId==='' || machine.data?.online!==true);
+  // What is still missing, the first of it, said on the button that waits for it.
+  const why=!blocked?undefined
+    : mode==='machine' && machineId===''?t('agentCreation.why.machine')
+    : mode==='machine' && machine.data!==undefined && !machine.data.online?t('agentCreation.offline')
+    : !selected?t('agentCreation.why.program')
+    : home===''?t('agentCreation.why.home'):undefined;
   return <Dialog open onOpenChange={(next)=>!next && !made.isPending && onClose()} title={t('agents.add.title')}
     dismissible={!made.isPending} footer={<>
+      {why!==undefined && !made.isPending && <FooterReason>{why}</FooterReason>}
       <Button disabled={made.isPending} onClick={onClose}>{t('common.cancel')}</Button>
-      <Button variant="primary" type="submit" form="add-agent" pending={made.isPending} blocked={blocked}>{t('agents.add.submit')}</Button>
+      <Button variant="primary" type="submit" form="add-agent" pending={made.isPending} blocked={blocked} reason={why}>{t('agents.add.submit')}</Button>
     </>}>
     <form id="add-agent" className="flex min-w-0 flex-col gap-3 py-2" noValidate onSubmit={form.submit((values)=>!blocked && made.mutate(values.name))}>
       <Input label={t('agents.add.name')} {...form.field('name')} disabled={made.isPending} autoComplete="off"/>

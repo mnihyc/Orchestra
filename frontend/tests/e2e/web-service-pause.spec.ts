@@ -4,7 +4,7 @@ import type { CallRecovery } from '../../src/generated/api-types';
 import en from '../../src/i18n/en.json' with { type: 'json' };
 import zh from '../../src/i18n/zh-CN.json' with { type: 'json' };
 import { toolCall } from '../doubles/thread-rows';
-import { ACME, emit, scenario, signIn } from './support';
+import { ACME, emit, readsOneByOne, scenario, signIn } from './support';
 import { chats } from './chat-support';
 
 function pausedRecovery(): CallRecovery {
@@ -25,6 +25,8 @@ for (const locale of ['en', 'zh-CN'] as const) for (const theme of ['light', 'da
     const actions: string[] = [];
     let inputs = 0;
     page.on('request', (request) => { if (request.method() === 'POST' && new URL(request.url()).pathname.endsWith('/inputs')) inputs++; });
+    // A page's first reads come in its opening request on the built application; the recovery is read by itself, through the case's route.
+    await readsOneByOne(page);
     await page.route(`**/api/v1/threads/${ACME.mainThread}/calls/recovery`, async (route) => {
       if (route.request().method() === 'POST') {
         const body = route.request().postDataJSON() as { action: string };

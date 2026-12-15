@@ -35,8 +35,9 @@ test('the starter where a configured default is unavailable, with an explicit re
   await expect(missing(page)).toContainText('it needs a credential or a model before it can be used');
   await expectAccessibleInBothThemes(page);
 
-  await missing(page).getByRole('combobox', { name: 'Provider' }).click();
-  await page.getByRole('option', { name: 'Team Anthropic', exact: true }).click();
+  // The provider is the model's: a model under Team Anthropic is the replacement.
+  await missing(page).getByRole('button', { name: /^Model:/ }).click();
+  await page.getByRole('dialog', { name: 'Model', exact: true }).getByRole('menuitemradio', { name: 'Claude Sonnet 5' }).click();
   await expect(missing(page)).toContainText('This choice is for this thread.');
   await expect(missing(page).getByRole('button', { name: 'Set as default' })).toBeVisible();
   await expectAccessibleInBothThemes(page);
@@ -71,25 +72,28 @@ test('the dialog, with the way that is not allowed, the new environment and the 
   await expect(dialog.getByRole('radio', { name: /Copy sign-in access/ })).toBeDisabled();
   await expectAccessibleInBothThemes(page, '[role="dialog"]');
 
-  await dialog.getByRole('button', { name: 'New environment…' }).click();
-  await expect(page.getByRole('dialog', { name: 'Add environment' })).toBeVisible();
+  // Where it runs is one compact field: the way to a new environment is its first row.
+  await dialog.getByRole('combobox', { name: 'Where it runs', exact: true }).click();
+  await page.getByRole('option', { name: 'New environment…' }).click();
+  // A new environment is made in the same dialog: its own fields open under the choice.
+  await expect(dialog.getByRole('textbox', { name: 'Environment name (optional)', exact: true })).toBeVisible();
   await expectAccessibleInBothThemes(page, '[role="dialog"]');
-  await page.getByRole('dialog', { name: 'Add environment' }).getByRole('button', { name: 'Cancel' }).click();
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
 
   await mayNotMake('ada');
   await page.reload();
   await mainArea(page).getByRole('tab', { name: /^Threads/ }).click();
   await page.getByRole('tabpanel', { name: /^Threads/ }).getByRole('button', { name: 'New thread', exact: true }).click();
   await startDialog(page).getByRole('button', { name: 'Options', exact: true }).click();
-  // The compact choice keeps a blocked option's reason as its accessible description, and shows it where a pointer rests on the option.
-  const placing = startDialog(page).getByRole('radiogroup').getByRole('radio', { name: 'Create new', exact: true });
-  await expect(placing).toBeDisabled();
-  await expect(placing).toHaveAccessibleDescription(/You may not make an environment here/);
-  await placing.hover();
-  await expect(page.getByRole('tooltip').filter({ hasText: 'You may not make an environment here. Ask whoever manages this place.' })).toBeVisible();
+  // Where a person may not make an environment, the way is not among the rows of the field, and the reason stands under it.
+  const reason = 'You may not make an environment here. Ask whoever manages this place.';
+  await expect(startDialog(page).getByText(reason).first()).toBeVisible();
+  await startDialog(page).getByRole('combobox', { name: 'Where it runs', exact: true }).click();
+  await expect(page.getByRole('option', { name: 'New environment…' })).toHaveCount(0);
+  await page.keyboard.press('Escape');
   await page.mouse.move(0, 0);
-  // A disabled option takes no keyboard focus; the same reason heads the disclosure that says how to ask, which the keyboard opens and which is audited open.
-  const asking = startDialog(page).locator('summary').filter({ hasText: /^You may not make an environment here$/ });
+  // The same reason heads the disclosure that says how to ask, which the keyboard opens and which is audited open.
+  const asking = startDialog(page).locator('summary').filter({ hasText: /^You may not make an environment here/ });
   await asking.focus();
   await page.keyboard.press('Enter');
   await expect(startDialog(page).getByRole('button', { name: /Send|Request/ })).toBeVisible();

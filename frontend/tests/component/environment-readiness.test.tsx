@@ -32,7 +32,10 @@ for (const locale of ['en', 'zh-CN'] as const) for (const theme of ['light', 'da
     const comparison = i18n.t('sandboxReadiness.limit', { requested: i18n.t('sandboxReadiness.modes.open.name'), widest: i18n.t('sandboxReadiness.modes.workspace.name'), source: i18n.t('sandboxReadiness.sources.machine_policy.name') });
     expect(screen.getByRole('alert')).not.toHaveTextContent(comparison);
     await userEvent.click(screen.getByRole('button', { name: i18n.t('help.hint.label', { term: title }) }));
-    expect(await screen.findByRole('dialog', { name: title })).toHaveTextContent(comparison);
+    const details = await screen.findByRole('dialog', { name: title });
+    expect(details).toHaveTextContent(i18n.t('sandboxReadiness.modes.open.name'));
+    expect(details).toHaveTextContent(native.machine?.name ?? '');
+    expect(details).not.toHaveTextContent(comparison);
     await userEvent.keyboard('{Escape}');
     await userEvent.click(screen.getByRole('button', { name: i18n.t('change.env.menu.move') }));
     expect(openChange).toHaveBeenCalledOnce();
@@ -47,6 +50,11 @@ for (const locale of ['en', 'zh-CN'] as const) for (const theme of ['light', 'da
     view.rerender(<EnvironmentReadinessNotice environment={{ ...native, sandbox_readiness: { ...report, sandbox: { ...report.sandbox, ready: true, widest: 'open', machine_limit: 'open' } } }} />);
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     expect(screen.queryByRole('status')).not.toBeInTheDocument();
+    // An environment that is still being made has reported nothing yet: no alarm, and none of its remedies.
+    view.rerender(<EnvironmentReadinessNotice environment={{ ...native, status: 'provisioning', sandbox_readiness: report }} />);
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    view.rerender(<EnvironmentReadinessNotice environment={{ ...native, status: 'running', sandbox_readiness: report }} />);
+    expect(screen.getByRole('alert')).toBeVisible();
     view.rerender(<EnvironmentReadinessNotice environment={{ ...native, access: { ...native.access, permissions: native.access.permissions.filter((permission) => permission !== 'environment.manage') }, sandbox_readiness: { ...report, policy_manage: false } }} />);
     expect(screen.getByRole('alert')).toBeVisible();
     expect(screen.queryByRole('button', { name: i18n.t('change.env.menu.move') })).not.toBeInTheDocument();
