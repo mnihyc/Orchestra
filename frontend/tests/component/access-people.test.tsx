@@ -68,7 +68,7 @@ afterEach(async () => {
 });
 
 for (const [locale, theme] of modes) {
-  it(`keeps Share on its owners and access list while opening native choices before typing in ${locale}/${theme}`, async () => {
+  it(`opens Share on its owners and access list with the field ready, and offers native choices before typing when asked in ${locale}/${theme}`, async () => {
     await setLocale(locale); useAppearance.setState({ theme, resolvedTheme: theme }); document.documentElement.dataset.theme = theme;
     const page = pageFor();
     const target = { kind: 'thread', id: page.object.id, name: 'Release' } as const;
@@ -76,6 +76,11 @@ for (const [locale, theme] of modes) {
     show(<ShortForm target={target} page={page} catalogue={CATALOGUE} source={{ type: 'page', target }} changes={changes} ask={vi.fn()} onFull={vi.fn()} focusAdd />);
     const field = screen.getByRole('combobox', { name: i18n.t('access.add.label') });
     await waitFor(() => expect(field).toHaveFocus());
+    // The field takes the keyboard with its list closed: the list would stand over the dialog's rows and footer. The
+    // choices are there before typing as soon as the person asks for them (a click here, or the arrow key).
+    expect(field).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.getByRole('group', { name: i18n.t('access.owners.label') })).toHaveTextContent(ADA.display_name);
+    await user.click(field);
     expect(field).toHaveAttribute('aria-expanded', 'true');
     const list = screen.getByRole('listbox', { name: i18n.t('access.add.label') });
     expect(within(list).getByRole('option', { name: BEA.display_name })).toBeVisible();

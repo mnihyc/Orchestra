@@ -508,7 +508,7 @@ mod tests {
     fn codex_keeps_the_interface_and_cases_its_adapter_was_written_against() {
         let codex = Programs::builtin().program("codex").unwrap();
         let probe = codex.checks.interface.as_ref().unwrap();
-        assert_eq!(probe.needs.len(), 79);
+        assert_eq!(probe.needs.len(), 81);
         for name in [
             "thread/environment/connected",
             "thread/environment/disconnected",
@@ -541,7 +541,7 @@ mod tests {
         );
         assert_eq!(codex.probe_programs(), ["codex"]);
         let claude = Programs::builtin().program("claude-code").unwrap();
-        assert_eq!(claude.checks.interface.as_ref().unwrap().needs.len(), 25);
+        assert_eq!(claude.checks.interface.as_ref().unwrap().needs.len(), 26);
         assert_eq!(claude.checks.conformance.len(), 9);
         assert!(
             claude

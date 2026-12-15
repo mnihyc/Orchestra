@@ -32,7 +32,8 @@ use orch_executor_contract::executor::{Executor, ExecutorEndpoint};
 use orch_plugin_contract::Secret;
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, Implementation,
-    ListToolsResult, PaginatedRequestParams, ServerCapabilities, ServerConfig,
+    InitializeRequestParams, InitializeResult, ListToolsResult, PaginatedRequestParams,
+    ServerCapabilities, ServerConfig,
 };
 use rmcp::service::RequestContext;
 use rmcp::transport::streamable_http_server::session::never::NeverSessionManager;
@@ -422,6 +423,19 @@ impl ServerHandler for Handler {
         )
     }
 
+    async fn initialize(
+        &self,
+        request: InitializeRequestParams,
+        context: RequestContext<RoleServer>,
+    ) -> Result<InitializeResult, McpError> {
+        context.peer.set_peer_info(request.clone());
+        let info = self.negotiate_initialize(&request)?;
+        Ok(match scope_of(&context) {
+            Ok(scope) => info.with_instructions(crate::tools::where_you_work(&scope.directory)),
+            Err(_) => info,
+        })
+    }
+
     async fn list_tools(
         &self,
         _request: Option<PaginatedRequestParams>,
@@ -429,7 +443,7 @@ impl ServerHandler for Handler {
     ) -> Result<ListToolsResult, McpError> {
         let scope = scope_of(&context)?;
         Ok(ListToolsResult::with_all_items(
-            scope.tool_set.tools().to_vec(),
+            scope.tool_set.tools_in(&scope.directory),
         ))
     }
 

@@ -10,7 +10,10 @@ for (const locale of ['en', 'zh-CN'] as const) for (const theme of ['light', 'da
   test(`calls a native directory transfer a switch with a copy ${locale}/${theme}/${width}`, async ({ page }, info) => {
     await scenario(); await change.mode('manual'); await emit(ACME.mainThread, { thread: { state: 'idle' } });
     await signInScreenRoute(page, { width, theme, locale }); await page.goto(`/resources/environments/${RUNS_ON.workspace}`);
-    await page.getByRole('button', { name: caption('@actions.actions.named', locale).replace('{{name}}', 'Workspace'), exact: true }).click();
+    // A resource page's header keeps its name, state and primary act in one row; its menu waits under Details (c6b932180c).
+    const header = page.locator('header').filter({ has: page.getByRole('heading', { level: 1, name: 'Workspace', exact: true }) });
+    await header.getByRole('button', { name: caption('@common.details', locale), exact: true }).click();
+    await header.getByRole('button', { name: caption('@actions.actions.named', locale).replace('{{name}}', 'Workspace'), exact: true }).click();
     await page.getByRole('menuitem', { name: caption('@change.env.menu.move', locale), exact: true }).click();
     const title = caption('@envTransfer.copyTitle', locale).replace('{{name}}', 'Workspace');
     const form = page.getByRole('dialog', { name: title, exact: true });

@@ -1204,14 +1204,18 @@ async fn content_rows(
             1,
         );
     }
-    Ok(bind_content(
+    // Sent unnamed, planned for its own words, scope and selection.
+    let was = super::access::participation::values_plan(&mut *conn).await?;
+    let found = bind_content(
         sqlx::query_as(sqlx::AssertSqlSafe(sql)).persistent(false),
         ask,
         &query,
     )
     .bind(ask.items)
-    .fetch_all(conn)
-    .await?)
+    .fetch_all(&mut *conn)
+    .await?;
+    super::access::participation::plan_back(conn, was).await?;
+    Ok(found)
 }
 
 /// One file chosen for a document already authorized by the search caller.

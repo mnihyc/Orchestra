@@ -190,7 +190,9 @@ function RowInner<Item>({
             }
       }
       className={cx(
-        'group/row focus-inset relative mx-1 flex h-(--row-height) cursor-default items-center gap-1 rounded-md pr-2 text-base select-none',
+        // One line is the row's height; a name or a reason that a narrow list wraps (they are never cut) makes the row taller
+        // instead of running into the next one.
+        'group/row focus-inset relative mx-1 flex min-h-(--row-height) cursor-default items-center gap-1 rounded-md py-1 pr-2 text-base select-none',
         current ? 'bg-accent-subtle text-text' : row.disabled === true ? 'text-text-disabled' : 'text-text-muted hover:bg-bg-muted hover:text-text',
       )}
       onFocus={(event) => {
