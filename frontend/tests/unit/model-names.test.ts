@@ -28,7 +28,7 @@ it.each(['en', 'zh-CN'] as const)('uses reported names and an honest missing-nam
   expect(startModelName(option)).toBe('Reasoner');
   expect(modelLabel('mock-large', [{ model_name: 'mock-large', display_name: 'Mock Large' }], null, i18n.t)).toBe(i18n.t('composer.model.exampleLarge'));
   expect(modelLabel('mock-large', [], 'Mock Large', i18n.t)).toBe(i18n.t('composer.model.exampleLarge'));
-  expect(modelLabel('private_route', [], null, i18n.t)).toBe(i18n.t('changeCompact.unnamedModel'));
+  expect(modelLabel('private_route', [], null, i18n.t)).toBe(i18n.t('composer.model.displayUnknown'));
   expect(startModelName({ ...option, display_name: '' })).toBe(i18n.t('composer.model.displayUnknown'));
   expect(effortDisplayName('high')).toBe(i18n.t('choiceCatalog.effort.high.name'));
   expect(effortDisplayName('My custom effort')).toBe('My custom effort');

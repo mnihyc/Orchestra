@@ -3,7 +3,8 @@ import type * as LiveModule from '@/realtime/live';
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
 import { screen } from '@testing-library/react';
 import { beforeEach, expect, it, vi } from 'vitest';
-import { clearSignInLanding, expectSignInLanding } from '@/api/landingOpening';
+import { clearSignInLanding, expectSignInLanding, landingFor } from '@/api/landingOpening';
+import type { HtmlReads } from '@/api/htmlReads';
 import { adminModeQuery } from '@/api/adminMode';
 import { permissionsKey, permissionsQuery } from '@/api/access';
 import { notificationPrefsKey, notificationPrefsQuery, notifiersKey, notifiersQuery } from '@/api/notifications';
@@ -127,6 +128,29 @@ it.each(['current', 'behind'] as const)('opens Management from the landing and c
     expect(calls.get.mock.calls.map(([path]) => path)).toEqual(cut === 'behind' ? ['/me/landing', '/me/bootstrap'] : ['/me/landing']);
   } finally {
     clearSignInLanding(); vi.useRealTimers(); retirePersonalEvents(); cache.clear(); client.session.setState(session);
+  }
+});
+it('takes the landing a document at the application\'s own address asked with its session, as that same read, once', async () => {
+  const session = client.session.getState();
+  const cache = new QueryClient({ defaultOptions: applicationQueries.getDefaultOptions() });
+  const later = new QueryClient({ defaultOptions: applicationQueries.getDefaultOptions() });
+  client.session.setState({ status: 'signed_in', userId: data.person.id });
+  const thread = '01a23685-e6ec-75b1-85bb-d812411d02bc';
+  const page = window as Window & { __orchStartupReads?: Partial<HtmlReads> };
+  page.__orchStartupReads = { shellRead: `/me/landing?thread=${thread}` };
+  window.history.replaceState(null, '', '/');
+  calls.get.mockResolvedValueOnce({ shell: data, thread_id: thread, thread: { status: 'omitted' } });
+  try {
+    expect(await ensureShellBootstrap(cache, data.person.id)).toEqual(data);
+    const asked = () => calls.get.mock.calls.map(([path, options]) => [path, (options as { params?: { query?: unknown } } | undefined)?.params?.query]);
+    expect(asked()).toEqual([['/me/landing', { thread }]]);
+    // The address's own landing choice finds it there (`routes/index.tsx`).
+    expect(landingFor(data.person.id, client.session.getState().readerVersion, thread)).toEqual({ status: 'omitted' });
+    // Only the document's first shell: a later one is the shell alone.
+    await ensureShellBootstrap(later, data.person.id);
+    expect(asked()).toEqual([['/me/landing', { thread }], ['/me/bootstrap', undefined]]);
+  } finally {
+    delete page.__orchStartupReads; retirePersonalEvents(); cache.clear(); later.clear(); client.session.setState(session);
   }
 });
 it.each(['personal', 'inbox', 'meta', 'authority'] as const)('repairs a real gap in %s once without holding up the first content', async (member) => {

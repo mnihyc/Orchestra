@@ -47,6 +47,12 @@
 }
 
 
+/* The place stands under the name in a narrow pane and beside it in a wide one, so that a row is one line of cells in a table.
+   Its 6rem basis is a width in the shell's own rows; in the name's column it would be a height, and beside the name it would take
+   what the name needs. Here it takes only what the name leaves, and goes when fewer than six characters of it are left. */
+[data-inventory-name] [data-row-place] { flex: none; }
+.everything-table[data-wide] [data-inventory-name] [data-row-place] { flex: 1 1 0; }
+
 /* The pane can be narrow even on a large screen. Keep actions beside the name and
    let the selected facts share subsequent lines at their natural widths. */
 .everything-table:not([data-wide]) .everything-tree-row {

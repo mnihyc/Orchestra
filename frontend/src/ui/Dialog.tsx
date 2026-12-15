@@ -7,6 +7,8 @@
 import { X } from 'lucide-react';
 import { Dialog as Primitive } from 'radix-ui';
 import { type ReactNode, useEffect, useRef } from 'react';
+import { holdDialog } from '@/features/workbench/dialogViews';
+import { useViewInstance } from '@/features/workbench/instance';
 import { useTranslation } from 'react-i18next';
 
 import { restoreFocusQuietly } from '@/ui/focus';
@@ -38,6 +40,9 @@ const SIZES: Record<DialogSize, string> = {
   xl: 'max-w-dialog-xl',
 };
 
+/** What a dialog that left while still open was to return the keyboard to, for the dialog that takes its place. */
+let inherited: HTMLElement | null = null;
+
 /**
  * Gives the keyboard back to whatever had it when something opened above the page. What opens is
  * told to open by a button, a menu entry or a key, and none of them is known to it: so it remembers,
@@ -46,10 +51,25 @@ const SIZES: Record<DialogSize, string> = {
  */
 export function useOpener(promptId: string): { remember: () => void; giveBack: (event: Event) => void } {
   const opener = useRef<Element | null>(null);
-  useEffect(() => registerReturnTarget(promptId, opener), [promptId]);
+  useEffect(() => {
+    const unregister = registerReturnTarget(promptId, opener);
+    return () => {
+      unregister();
+      // A loading dialog replaced by the one it loads (same opening, a new instance) leaves without having given the keyboard back:
+      // what it was to return to goes to its successor, which is drawn in the same commit.
+      const held = opener.current;
+      if (held instanceof HTMLElement && held.isConnected && held !== document.body && held.closest('[role="menu"]') === null) {
+        inherited = held;
+        setTimeout(() => { if (inherited === held) inherited = null; }, 0);
+      }
+    };
+  }, [promptId]);
   return {
     remember: () => {
-      if (opener.current?.isConnected !== true) opener.current = document.activeElement;
+      if (opener.current?.isConnected === true) return;
+      const successor = inherited;
+      inherited = null;
+      opener.current = successor?.isConnected === true ? successor : document.activeElement;
     },
     giveBack: (event) => {
       const element = opener.current;
@@ -86,6 +106,16 @@ export function Dialog({
   const layer = usePrompt(open);
   const opener = useOpener(layer.id);
   const { attach, scrolls, scrollProps } = useScrolls();
+  // The view this dialog is drawn in is told that it holds one. A dialog taken away with its layout (a window resized)
+  // is let go one tick later, so that the layout that follows can still read it in the same commit.
+  const viewId = useViewInstance()?.id;
+  const unmounting = useRef(false);
+  useEffect(() => { unmounting.current = false; return () => { unmounting.current = true; }; }, []);
+  useEffect(() => {
+    if (!open || viewId === undefined) return;
+    const release = holdDialog(viewId);
+    return () => { if (unmounting.current) setTimeout(release, 0); else release(); };
+  }, [open, viewId]);
   const stay = (event: Event) => {
     if (!dismissible) event.preventDefault();
   };
@@ -115,7 +145,8 @@ export function Dialog({
                 content.querySelector<HTMLElement>('input:not([type="hidden"]), textarea, select');
               if (first === null) return;
               event.preventDefault();
-              first.focus();
+              // The dialog gives the keyboard to its field; a list of choices opens when the person presses or types, not by this.
+              restoreFocusQuietly(first);
             }}
             onEscapeKeyDown={giveUpKeys}
             onPointerDownOutside={stay}

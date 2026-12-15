@@ -6,7 +6,7 @@ import { useChatLinks } from '@/features/chat/links';
 import { ExportHost } from '@/features/export/ExportHost';
 import { ImportHost } from '@/features/people/ImportHost';
 import { ShellCommands } from '@/features/finder/shellCommands';
-import { TutorialHost } from '@/features/help/Tutorial';
+import { TutorialHost } from '@/features/help/TutorialHost';
 import { AccessHost } from '@/features/access/AccessDialog';
 import { usePortsRegistration } from '@/features/ports/View';
 import { useBrowserRegistration } from '@/features/browser/View';

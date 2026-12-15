@@ -182,6 +182,75 @@ async fn the_page_of_a_resource_and_of_a_document_say_what_kind_of_thing_they_ar
 }
 
 #[tokio::test]
+async fn the_owner_of_a_pool_reads_its_page_gives_it_and_sees_what_a_person_holds() {
+    use orch_api_contract::{
+        access::NewResourceAccess,
+        pools::{PoolCreate, PoolCreateBody},
+    };
+    use orch_provider_contract::pools::{Definition, Kind, Policy};
+    let office = office().await;
+    let ada = &office.desk.ada;
+    let pool = office
+        .desk
+        .world
+        .app
+        .call(PoolCreate, &[])
+        .token(&ada.token)
+        .body(&PoolCreateBody {
+            home_id: office.desk.org,
+            name: "Team models".into(),
+            description: String::new(),
+            access: NewResourceAccess::OnlyMe,
+            definition: Definition {
+                kind: Kind::Model,
+                enabled: true,
+                policy: Some(Policy::Ordered),
+                lend_members: false,
+                members: vec![],
+                config: json!({}),
+            },
+        })
+        .send()
+        .await
+        .ok()
+        .id;
+    // The page Share opens: a pool has the same page as every other resource, and its owner reads it.
+    let page = page_of(&office, ada, "pools", pool).await;
+    assert_eq!(page.object.kind, "pool");
+    assert_eq!(page.object.id, pool);
+    assert_eq!(page.object.name, "Team models");
+    let reader = office.desk.member("rae", "viewer").await;
+    name_on(
+        &office,
+        ada,
+        "pools",
+        pool,
+        reader.id(),
+        AccessChoice::FullInteract,
+    )
+    .await;
+    let hers = holds(&office, ada, "pools", pool, reader.id()).await.ok();
+    let using = hers
+        .permissions
+        .iter()
+        .find(|held| held.permission == "pool.use")
+        .expect("named in the Use row of the pool");
+    assert!(
+        using
+            .through
+            .iter()
+            .any(|way| matches!(way, AccessThrough::Entry { .. })),
+        "{using:?}"
+    );
+    let mine = holds(&office, ada, "pools", pool, ada.id()).await.ok();
+    assert!(
+        mine.permissions
+            .iter()
+            .any(|held| held.permission == "pool.manage")
+    );
+}
+
+#[tokio::test]
 async fn the_history_of_a_provider_is_read_by_whoever_may_view_it_and_by_nobody_else() {
     let office = office().await;
     let (ada, id) = (&office.desk.ada, office.provider);

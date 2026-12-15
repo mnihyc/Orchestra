@@ -868,6 +868,508 @@ async fn a_first_turn_in_a_new_directory_records_and_restores_with_the_shipped_d
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_folder_that_is_a_link_records_what_a_turn_wrote_and_restores_through_the_link() {
+    use orch_link_contract::source::{FsRecord, FsRestore, FsRestorePlan, RecordKind, RecordState};
+    let rig = rig_with(
+        &[("src/deep/code.txt", "before"), ("notes.txt", "one")],
+        |settings, attach| {
+            // The folder as registered is a link to the real one, as `~/orch` -> `~/big` was.
+            let real = PathBuf::from(attach.workspace_root.as_deref().unwrap());
+            let link = settings.data_dir.parent().unwrap().join("linked");
+            std::os::unix::fs::symlink(&real, &link).unwrap();
+            attach.workspace_root = Some(link.to_string_lossy().into_owned());
+        },
+    )
+    .await;
+    let ask = || FsRecord {
+        access: orch_link_contract::commands::FsAccess::roots(),
+        environment_id: rig.env,
+        snapshot_id: orch_types::new_id(),
+        directory: String::new(),
+        wait_for_indexing: true,
+        kind: RecordKind::Turn,
+        record_days: orch_envhost::file_states::DEFAULT_RECORD_DAYS,
+        max_bytes: orch_envhost::file_states::DEFAULT_RECORD_MAX_BYTES,
+    };
+    let before = ask();
+    let first = rig.host.fs_record(&before, &rig.store).await.unwrap();
+    assert_eq!(first.state, RecordState::Complete, "{first:?}");
+    assert_eq!(first.files, 2);
+    // What a turn does: a file written below, one changed in place, one appended at the top.
+    std::fs::create_dir_all(rig.root.join("out")).unwrap();
+    std::fs::write(rig.root.join("out/f1.txt"), "1").unwrap();
+    std::fs::write(rig.root.join("src/deep/code.txt"), "after!").unwrap();
+    std::fs::write(rig.root.join("notes.txt"), "one two").unwrap();
+    let mut later = None;
+    for _ in 0..30 {
+        let now = rig.host.fs_record(&ask(), &rig.store).await.unwrap();
+        if now.manifest_blob != first.manifest_blob && now.files == 3 {
+            later = Some(now);
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+    let later = later.expect("a record after the writes differs from the one before them");
+    assert_eq!(later.state, RecordState::Complete);
+    let plan = rig
+        .host
+        .fs_restore_plan(
+            &FsRestorePlan {
+                access: orch_link_contract::commands::FsAccess::roots(),
+                touched: None,
+                environment_id: rig.env,
+                snapshot_id: before.snapshot_id,
+                directory: String::new(),
+                turn_id: None,
+                record_days: None,
+                max_bytes: None,
+            },
+            &rig.store,
+        )
+        .await
+        .unwrap();
+    assert!(
+        plan.paths.len() >= 3,
+        "the plan names the three differing files: {:?}",
+        plan.paths
+    );
+    rig.host
+        .fs_restore(
+            &FsRestore {
+                access: orch_link_contract::commands::FsAccess::roots(),
+                work: None,
+                recovery_only: None,
+                environment_id: rig.env,
+                job_id: orch_types::new_id(),
+                snapshot_id: before.snapshot_id,
+                undo_snapshot_id: orch_types::new_id(),
+                plan_blob: plan.plan_blob,
+                generation: rig.facts.generation,
+            },
+            &rig.store,
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        std::fs::read(rig.root.join("src/deep/code.txt")).unwrap(),
+        b"before"
+    );
+    assert_eq!(std::fs::read(rig.root.join("notes.txt")).unwrap(), b"one");
+    assert!(!rig.root.join("out/f1.txt").exists());
+}
+
+/// What every door of an environment says about its folder: the names listed at the root, the names a
+/// search finds, and a recording of the whole folder.
+struct Doors {
+    listed: Vec<String>,
+    found: Vec<String>,
+    recorded: orch_link_contract::source::FsRecordResult,
+}
+
+async fn doors_of(rig: &Rig) -> Result<Doors, HostError> {
+    use orch_api_contract::workspace::FileSearchIn;
+    let listing = rig
+        .host
+        .fs_list(&FsList {
+            prefix: None,
+            access: orch_link_contract::commands::FsAccess::roots(),
+            environment_id: rig.env,
+            mount: None,
+            path: String::new(),
+            watch_id: None,
+            watch_instance: None,
+            page: None,
+        })
+        .await?;
+    let found = rig
+        .host
+        .fs_search(&orch_link_contract::commands::FsSearch {
+            access: orch_link_contract::commands::FsAccess::roots(),
+            environment_id: rig.env,
+            path: String::new(),
+            query: "txt".to_owned(),
+            scope: FileSearchIn::Names,
+            cursor: None,
+            regex: false,
+            case: false,
+            glob: None,
+            limit: 100,
+        })
+        .await?;
+    let recorded = rig.host.fs_record(&recording_of(rig), &rig.store).await?;
+    let mut listed: Vec<String> = listing.entries.into_iter().map(|e| e.name).collect();
+    let mut found: Vec<String> = found
+        .names
+        .unwrap_or_default()
+        .into_iter()
+        .map(|entry| entry.path)
+        .collect();
+    listed.sort();
+    found.sort();
+    Ok(Doors {
+        listed,
+        found,
+        recorded,
+    })
+}
+
+/// Records until the recording holds `files` files, as the end of a turn does after its writes.
+async fn recorded_files(rig: &Rig, files: i64) -> orch_link_contract::source::FsRecordResult {
+    for _ in 0..40 {
+        let now = rig
+            .host
+            .fs_record(&recording_of(rig), &rig.store)
+            .await
+            .unwrap();
+        if now.files == files {
+            return now;
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+    panic!("no recording holds {files} files");
+}
+
+/// The folder as the environment was attached is removed and a real directory with other files is made again.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_folder_removed_and_made_again_is_what_every_door_reads() {
+    use orch_link_contract::source::RecordState;
+    let rig = rig(&[("old.txt", "old")]).await;
+    let before = doors_of(&rig).await.unwrap();
+    assert_eq!(before.listed, ["old.txt"]);
+    assert_eq!(before.recorded.files, 1);
+    let registered = rig.dir.path().join("ws");
+    std::fs::remove_dir_all(&registered).unwrap();
+    std::fs::create_dir_all(&registered).unwrap();
+    write_tree(&registered, &[("new-a.txt", "a"), ("new-b.txt", "bb")]);
+    let after = doors_of(&rig).await.unwrap();
+    assert_eq!(after.listed, ["new-a.txt", "new-b.txt"]);
+    assert_eq!(after.found, ["new-a.txt", "new-b.txt"]);
+    assert_eq!(after.recorded.state, RecordState::Complete);
+    assert_eq!(after.recorded.files, 2, "{:?}", after.recorded);
+    std::fs::write(registered.join("new-c.txt"), "ccc").unwrap();
+    let later = recorded_files(&rig, 3).await;
+    assert_ne!(later.manifest_blob, after.recorded.manifest_blob);
+}
+
+/// The folder is replaced by a link to a directory that has files, as `~/orch` was by a link to `~/big`.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_folder_replaced_by_a_link_is_what_every_door_reads() {
+    use orch_link_contract::source::RecordState;
+    let rig = rig(&[("old.txt", "old")]).await;
+    assert_eq!(doors_of(&rig).await.unwrap().recorded.files, 1);
+    let big = rig.dir.path().join("big");
+    std::fs::create_dir_all(&big).unwrap();
+    write_tree(
+        &big,
+        &[("big-a.txt", "a"), ("big-b.txt", "b"), ("big-c.txt", "c")],
+    );
+    let registered = rig.dir.path().join("ws");
+    std::fs::remove_dir_all(&registered).unwrap();
+    std::os::unix::fs::symlink(&big, &registered).unwrap();
+    let after = doors_of(&rig).await.unwrap();
+    assert_eq!(after.listed, ["big-a.txt", "big-b.txt", "big-c.txt"]);
+    assert_eq!(after.found, ["big-a.txt", "big-b.txt", "big-c.txt"]);
+    assert_eq!(after.recorded.state, RecordState::Complete);
+    assert_eq!(after.recorded.files, 3, "{:?}", after.recorded);
+    std::fs::write(big.join("big-d.txt"), "d").unwrap();
+    recorded_files(&rig, 4).await;
+    let facts = rig.host.facts_changed(rig.env).await.unwrap();
+    assert_eq!(
+        facts.workspace_root,
+        big.canonicalize().unwrap().to_string_lossy()
+    );
+}
+
+/// The folder is gone for a while: every door says so, and nothing is recorded as complete; when it is
+/// made again the next act attaches it and the recording holds its files.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_folder_that_is_not_there_is_said_and_taken_up_again_when_it_is() {
+    use orch_link_contract::source::RecordState;
+    let rig = rig(&[("old.txt", "old")]).await;
+    assert_eq!(doors_of(&rig).await.unwrap().recorded.files, 1);
+    let registered = rig.dir.path().join("ws");
+    std::fs::remove_dir_all(&registered).unwrap();
+    let error = doors_of(&rig)
+        .await
+        .err()
+        .expect("the listing says the folder is gone");
+    assert!(
+        error.to_string().contains("folder is not there now"),
+        "{error}"
+    );
+    let recorded = rig
+        .host
+        .fs_record(&recording_of(&rig), &rig.store)
+        .await
+        .unwrap();
+    assert_eq!(recorded.state, RecordState::Unavailable);
+    assert_eq!(recorded.reason.as_deref(), Some("folder_missing"));
+    std::fs::create_dir_all(&registered).unwrap();
+    write_tree(&registered, &[("again-a.txt", "a"), ("again-b.txt", "b")]);
+    let after = doors_of(&rig).await.unwrap();
+    assert_eq!(after.listed, ["again-a.txt", "again-b.txt"]);
+    assert_eq!(after.recorded.state, RecordState::Complete);
+    assert_eq!(after.recorded.files, 2);
+}
+
+/// With no act at all, the folder made again is attached within a few seconds.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_folder_made_again_is_attached_without_any_act() {
+    let rig = rig(&[("old.txt", "old")]).await;
+    let registered = rig.dir.path().join("ws");
+    std::fs::remove_dir_all(&registered).unwrap();
+    assert!(doors_of(&rig).await.is_err());
+    std::fs::create_dir_all(&registered).unwrap();
+    write_tree(&registered, &[("back.txt", "x")]);
+    let held = rig.host.environment(rig.env).unwrap();
+    let until = std::time::Instant::now() + PATIENCE;
+    loop {
+        let now = rig.host.environment(rig.env).unwrap();
+        if !Arc::ptr_eq(&held, &now) {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < until,
+            "the folder was not attached again"
+        );
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+}
+
+/// A link that leads outside the allowed roots is refused after the replacement as it is at a start.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_folder_replaced_by_a_link_outside_the_allowed_roots_is_refused() {
+    let rig = rig(&[("old.txt", "old")]).await;
+    let outside = tempfile::tempdir().unwrap();
+    write_tree(outside.path(), &[("secret.txt", "s")]);
+    let registered = rig.dir.path().join("ws");
+    std::fs::remove_dir_all(&registered).unwrap();
+    std::os::unix::fs::symlink(outside.path(), &registered).unwrap();
+    let refused = doors_of(&rig).await;
+    assert!(
+        refused.is_err(),
+        "the door reads a directory outside the roots"
+    );
+    let at_start = {
+        let root = rig.dir.path().join("ws");
+        let (reports, _receiver) = Reports::channel(8);
+        let mut settings = HostSettings::connected(
+            rig.dir.path().join("data2"),
+            vec![rig.dir.path().to_path_buf()],
+        );
+        settings.gates = Gates::OPEN;
+        let host = EnvHost::new(
+            settings,
+            Arc::new(SystemClock),
+            reports,
+            Arc::new(MemoryBlobs::new()),
+            Vec::new(),
+        );
+        host.env_attach(&body(orch_types::new_id(), &root), &BTreeMap::new())
+            .await
+    };
+    assert!(at_start.is_err(), "a start refuses it the same");
+}
+
+/// A project whose index is live because of what `.gitignore` leaves out: `tracked` files that are recorded and
+/// forty files below `big/` that are not. The entry limit is set so that the whole tree is over it and the recorded
+/// files alone are under it.
+async fn a_tree_that_is_live_only_by_its_ignored_files(limit: u64) -> Rig {
+    let ignored: Vec<(String, &str)> = (0..40).map(|n| (format!("big/f{n}.js"), "x")).collect();
+    let mut files: Vec<(&str, &str)> = vec![
+        (".gitignore", "big/\n"),
+        ("keep.txt", "keep"),
+        ("src/a.txt", "before"),
+        ("src/b.txt", "stays"),
+    ];
+    files.extend(ignored.iter().map(|(path, text)| (path.as_str(), *text)));
+    let rig = rig_with(&files, |_, attach| attach.workspace.index_entries = limit).await;
+    assert_eq!(
+        rig.facts.index,
+        IndexMode::Live,
+        "the whole tree is over the limit"
+    );
+    rig
+}
+
+fn recording_of(rig: &Rig) -> orch_link_contract::source::FsRecord {
+    orch_link_contract::source::FsRecord {
+        access: orch_link_contract::commands::FsAccess::roots(),
+        environment_id: rig.env,
+        snapshot_id: orch_types::new_id(),
+        directory: String::new(),
+        wait_for_indexing: true,
+        kind: orch_link_contract::source::RecordKind::Turn,
+        record_days: orch_envhost::file_states::DEFAULT_RECORD_DAYS,
+        max_bytes: orch_envhost::file_states::DEFAULT_RECORD_MAX_BYTES,
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_directory_too_big_to_index_records_the_files_it_records_and_restores_them() {
+    use orch_link_contract::source::{FsRestore, FsRestorePlan, RecordState};
+    // Twelve entries: the recorded files are five (a folder and four files), the whole tree is forty-six.
+    let rig = a_tree_that_is_live_only_by_its_ignored_files(12).await;
+    let before = recording_of(&rig);
+    let first = rig.host.fs_record(&before, &rig.store).await.unwrap();
+    assert_eq!(first.state, RecordState::Complete, "{first:?}");
+    assert_eq!(first.files, 4, "the files `.gitignore` leaves in");
+    // What a turn does: one file written, one changed in place, one removed, and one more below `big/`.
+    std::fs::write(rig.root.join("src/new.txt"), "written").unwrap();
+    std::fs::write(rig.root.join("src/a.txt"), "after!").unwrap();
+    std::fs::remove_file(rig.root.join("keep.txt")).unwrap();
+    std::fs::write(rig.root.join("big/new.js"), "ignored").unwrap();
+    let after = recording_of(&rig);
+    let second = rig.host.fs_record(&after, &rig.store).await.unwrap();
+    assert_eq!(second.state, RecordState::Complete, "{second:?}");
+    assert_eq!(second.files, 4);
+    let read = |result: &orch_link_contract::source::FsRecordResult| {
+        let bytes = rig.store.get_bytes(&result.manifest_blob.unwrap()).unwrap();
+        manifest::parse(&bytes)
+            .unwrap()
+            .entries
+            .into_iter()
+            .map(|entry| (entry.p, entry.h))
+            .collect::<BTreeMap<_, _>>()
+    };
+    let (was, now) = (read(&first), read(&second));
+    let differing: Vec<&String> = was
+        .keys()
+        .chain(now.keys())
+        .filter(|path| was.get(*path) != now.get(*path))
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    assert_eq!(differing, ["keep.txt", "src/a.txt", "src/new.txt"]);
+    assert!(
+        !now.contains_key("big/new.js"),
+        "what .gitignore leaves out is not recorded"
+    );
+    let plan = rig
+        .host
+        .fs_restore_plan(
+            &FsRestorePlan {
+                access: orch_link_contract::commands::FsAccess::roots(),
+                touched: None,
+                environment_id: rig.env,
+                snapshot_id: before.snapshot_id,
+                directory: String::new(),
+                turn_id: None,
+                record_days: None,
+                max_bytes: None,
+            },
+            &rig.store,
+        )
+        .await
+        .unwrap();
+    assert_eq!(plan.paths.len(), 3, "{:?}", plan.paths);
+    rig.host
+        .fs_restore(
+            &FsRestore {
+                access: orch_link_contract::commands::FsAccess::roots(),
+                work: None,
+                recovery_only: None,
+                environment_id: rig.env,
+                job_id: orch_types::new_id(),
+                snapshot_id: before.snapshot_id,
+                undo_snapshot_id: orch_types::new_id(),
+                plan_blob: plan.plan_blob,
+                generation: rig.facts.generation,
+            },
+            &rig.store,
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        std::fs::read(rig.root.join("src/a.txt")).unwrap(),
+        b"before"
+    );
+    assert_eq!(std::fs::read(rig.root.join("keep.txt")).unwrap(), b"keep");
+    assert!(!rig.root.join("src/new.txt").exists());
+    assert!(
+        rig.root.join("big/new.js").exists(),
+        "files left out of recordings stay as they are"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn recorded_files_that_are_themselves_over_the_entry_limit_say_so_and_not_that_the_tree_is_live()
+ {
+    use orch_link_contract::source::RecordState;
+    // Three entries: the recorded files are five.
+    let rig = a_tree_that_is_live_only_by_its_ignored_files(3).await;
+    let result = rig
+        .host
+        .fs_record(&recording_of(&rig), &rig.store)
+        .await
+        .unwrap();
+    assert_eq!(result.state, RecordState::Unavailable);
+    assert_eq!(result.reason.as_deref(), Some("recorded_over:3"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn several_threads_that_record_a_directory_too_big_to_index_at_once_are_all_recorded() {
+    use orch_link_contract::source::{FsRecord, RecordState, WorkspaceObserve};
+    let rig = a_tree_that_is_live_only_by_its_ignored_files(12).await;
+    // The directory has its first state.
+    let begun = recording_of(&rig);
+    let first = rig.host.fs_record(&begun, &rig.store).await.unwrap();
+    assert_eq!(first.state, RecordState::Complete, "{first:?}");
+    // Rounds as several threads make them: after a file was written, one thread's turn starts (its
+    // recording, one at a time as the environment's line gives them, with no chosen wait as a turn
+    // has none) while the turns of five others end at the same moment (their end observations stand
+    // in no line). Every one of them asks for a walk; none takes another's answer away.
+    let (mut before, mut last) = (begun.snapshot_id, first.manifest_blob);
+    for round in 0..8 {
+        // A text of another length each round: the change shows whatever the clock of the file system.
+        std::fs::write(
+            rig.root.join("src/a.txt"),
+            format!("round {}", "x".repeat(round + 1)),
+        )
+        .unwrap();
+        let request = FsRecord {
+            wait_for_indexing: false,
+            ..recording_of(&rig)
+        };
+        let ends: Vec<WorkspaceObserve> = (0..5)
+            .map(|_| WorkspaceObserve {
+                sealed: None,
+                environment_id: rig.env,
+                thread_id: orch_types::new_id(),
+                turn_id: Some(orch_types::new_id()),
+                before_snapshot_id: Some(before),
+                directory: String::new(),
+            })
+            .collect();
+        let (recorded, ended) = tokio::join!(
+            rig.host.fs_record(&request, &rig.store),
+            futures::future::join_all(
+                ends.iter()
+                    .map(|end| rig.host.workspace_observe(end, &rig.store))
+            ),
+        );
+        let recorded = recorded.unwrap();
+        assert_eq!(
+            recorded.state,
+            RecordState::Complete,
+            "round {round}: {recorded:?}"
+        );
+        assert_ne!(
+            recorded.manifest_blob, last,
+            "round {round}: the file written before the asking is in the recording"
+        );
+        for end in ended {
+            let end = end.unwrap();
+            assert_eq!(
+                end.end_manifest_blob, recorded.manifest_blob,
+                "round {round}: every end is sealed from a walk that began after it asked: {end:?}"
+            );
+        }
+        (before, last) = (request.snapshot_id, recorded.manifest_blob);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn re_enabling_the_shipped_recording_policy_prepares_the_next_identity_before_answering() {
     use orch_link_contract::source::{FsRecord, RecordKind, RecordState};
     let rig = rig(&[("code.txt", "before")]).await;
@@ -1014,7 +1516,7 @@ async fn a_degraded_index_keeps_native_shell_edit_observations_with_scoped_cover
         max_bytes: orch_envhost::file_states::DEFAULT_RECORD_MAX_BYTES,
     };
     let recorded = rig.host.fs_record(&request, &rig.store).await.unwrap();
-    assert_eq!(recorded.reason.as_deref(), Some("live_tree"));
+    assert_eq!(recorded.reason.as_deref(), Some("recorded_over:1"));
     let watch_id = orch_types::new_id();
     rig.host
         .fs_list(&FsList {
@@ -1246,6 +1748,9 @@ async fn attaching_an_environment_says_where_it_is_and_what_it_can_do() {
             PathStyle::Posix
         }
     );
+    // Before anything is written here: a file the watcher reports starts the first pass over the
+    // files, after which the environment says more of its recording than it did at the attachment.
+    assert_eq!(rig.host.environment(rig.env).unwrap().facts(), rig.facts);
     std::fs::write(rig.root.join("CaseProbe"), "case probe").unwrap();
     assert_eq!(facts.case_sensitive, !rig.root.join("caseprobe").exists());
     assert_eq!(facts.index, IndexMode::Full);
@@ -1253,7 +1758,6 @@ async fn attaching_an_environment_says_where_it_is_and_what_it_can_do() {
     assert_eq!(facts.generation, 7);
     assert_eq!(facts.git, git_exists());
     assert!(!facts.shell.path.is_empty(), "a person gets a shell");
-    assert_eq!(rig.host.environment(rig.env).unwrap().facts(), rig.facts);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -3746,6 +4250,7 @@ async fn a_relay_upload_resumes_its_native_temp_and_a_conflict_keeps_it_for_the_
     }
     let rig = rig(&[("target.txt", "original")]).await;
     let receive = FsRelayReceive {
+        access: orch_link_contract::commands::FsAccess::roots(),
         retention_secs: 24 * 60 * 60,
         environment_id: rig.env,
         path: "target.txt".into(),
@@ -3787,6 +4292,7 @@ async fn a_relay_upload_resumes_its_native_temp_and_a_conflict_keeps_it_for_the_
     assert_eq!((received.hash, received.size), (Hash::of(b"abcdef"), 6));
     std::fs::write(rig.root.join("target.txt"), b"new version").unwrap();
     let mut commit = FsRelayCommit {
+        access: orch_link_contract::commands::FsAccess::roots(),
         work: None,
         environment_id: rig.env,
         receive_path: receive.path.clone(),
@@ -3905,6 +4411,7 @@ async fn a_committed_relay_replays_its_receipt_without_rewriting_a_later_edit_an
     let rig = rig_with_clock(&[], |_, _| {}, Arc::new(clock.clone())).await;
     let expires = Time::new(clock.now() + chrono::Duration::hours(1));
     let make = |name: &str| FsRelayReceive {
+        access: orch_link_contract::commands::FsAccess::roots(),
         retention_secs: 60 * 60,
         environment_id: rig.env,
         path: name.into(),
@@ -3931,6 +4438,7 @@ async fn a_committed_relay_replays_its_receipt_without_rewriting_a_later_edit_an
         .unwrap()
         .file;
     let commit = FsRelayCommit {
+        access: orch_link_contract::commands::FsAccess::roots(),
         work: None,
         environment_id: rig.env,
         receive_path: received.path.clone(),
@@ -3992,6 +4500,7 @@ async fn receiving_upload_bytes_does_not_publish_or_verify_them_under_the_piece_
     }
     let rig = rig(&[]).await;
     let receive = FsRelayReceive {
+        access: orch_link_contract::commands::FsAccess::roots(),
         retention_secs: 24 * 60 * 60,
         environment_id: rig.env,
         path: "later.txt".into(),
@@ -4007,6 +4516,7 @@ async fn receiving_upload_bytes_does_not_publish_or_verify_them_under_the_piece_
     let attempt = rig
         .host
         .fs_relay_commit(&FsRelayCommit {
+            access: orch_link_contract::commands::FsAccess::roots(),
             work: None,
             environment_id: rig.env,
             receive_path: receive.path.clone(),
@@ -4053,6 +4563,7 @@ async fn an_upload_left_by_a_detached_directory_is_collected_after_a_host_restar
     rig.host
         .fs_relay_receive(
             &FsRelayReceive {
+                access: orch_link_contract::commands::FsAccess::roots(),
                 environment_id: rig.env,
                 path: "abandoned.txt".into(),
                 session_id: session,

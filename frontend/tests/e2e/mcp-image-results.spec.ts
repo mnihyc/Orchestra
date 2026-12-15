@@ -70,7 +70,7 @@ for (const locale of ['en', 'zh-CN'] as const) for (const theme of ['light', 'da
     await expect(page.locator('[data-item="unretained-picture"]').getByRole('alert')).toContainText(words.ui.error.imageResultUnavailable);
     await expect(page.locator('[data-thread-header]')).toContainText(words.state.idle);
     await page.reload();
-    await expect(page.getByText('Show the orchard', { exact: true })).toBeVisible();
+    await expect(page.getByRole('log').getByText('Show the orchard', { exact: true })).toBeVisible();
     if (await fold.count() > 0 && await fold.first().getAttribute('aria-expanded') === 'false') await fold.first().click();
     await expect(page.locator('[data-step="returned-picture"]')).toHaveCount(1);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);

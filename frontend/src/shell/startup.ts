@@ -13,7 +13,8 @@ import { client } from '@/api/client';
 import { openingFor } from '@/api/openingPlan';
 import { pageHtmlReads } from '@/api/htmlReads';
 import { queryClient } from '@/api/query';
-import { meKey } from '@/api/auth';
+import { meKey, metaKey } from '@/api/auth';
+import type { Meta } from '@/generated/api-types';
 import { contentLocation, contentTab, pageResource, parseContentAddress, parsePageAddress, sameContentResource } from '@/features/workbench/contentAddress';
 import { installPageReadStarters, startPageReads, updatePageReadVisibility, type PageReadLease } from '@/features/workbench/pageReads';
 import { openContent } from '@/features/workbench/contentNavigation';
@@ -23,9 +24,11 @@ import type { PageTarget } from '@/features/workbench/pageTargets';
 import { pageDefinition } from '@/features/workbench/pages';
 import type { ScreenKind } from '@/routes/-access';
 import { mark } from '@/lib/marks';
-import { warmOrgTree, warmThread } from '@/realtime/live';
+import { WARM_HOLD_MS, warmOrgTree, warmThread } from '@/realtime/live';
+import { openAheadOf } from '@/features/navigation/beginning';
 import { contentThreadRead } from '@/realtime/threadScope';
 import { ensureShellBootstrap } from '@/shell/bootstrap';
+import { loadFrameCode } from '@/shell/frameCode';
 import { forgetWhenSignedOut, uncover } from '@/shell/keptShell';
 import { rememberedOrg, useSelectedOrg } from '@/shell/org';
 import { prefetchScreenCode } from '@/shell/screenCode';
@@ -51,7 +54,7 @@ function fanOut(userId: string, address: string | null): void {
       const warm = () => {
         if (client.session.getState().userId !== userId || useSelectedOrg.getState().orgId !== org) return;
         mark('start/tree-asked');
-        warmOrgTree(org);
+        warmOrgTree(org, WARM_HOLD_MS, openAheadOf(userId, org));
       };
       const reads = pageHtmlReads();
       const painted = reads?.afterThreadContent ?? reads?.afterNavigationContent;
@@ -71,10 +74,14 @@ function warmAddress(user: string, address: string): void {
   const screen: ScreenKind = kind === 'org' || kind === 'project' || kind === 'topic' || kind === 'thread' || kind === 'document' ? kind : 'page';
   useWorkbench.getState().enter(user, screen);
   const layout = useWorkbench.getState().layout;
-  const existing = allTabs(layout).some((tab) => { const held = contentLocation(tab); return held !== null && sameContentResource(held, location); });
+  const held = allTabs(layout).filter((tab) => { const at = contentLocation(tab); return at !== null && sameContentResource(at, location); });
+  const existing = held.length > 0;
+  // The saved layout already shows this address as its content: the pane a person had in front stays in front.
+  const shown = held.find((tab) => tab.id === useWorkbench.getState().activeContent);
   const placeholder = existing ? undefined : allTabs(layout).find((tab) => tab.view === 'screen' && contentLocation(tab) === null);
   let id: string | null;
-  if (placeholder === undefined) id = openContent(location);
+  if (shown !== undefined) id = shown.id;
+  else if (placeholder === undefined) id = openContent(location);
   else {
     const content = contentTab(location);
     useWorkbench.getState().change((value) => mapGroups(value, (group) => ({ ...group, tabs: group.tabs.map((tab) => tab.id === placeholder.id ? { ...tab, ...content } : tab) })));
@@ -92,7 +99,7 @@ function startOtherPage(target: PageTarget, tab: string): PageReadLease {
   const current = () => !disposed && client.session.getState().readerVersion === reader;
   const start = async () => {
     if (!current()) return;
-    const { startAddressedPageReads } = await import('@/shell/pageFirstReads');
+    const { startAddressedPageReads } = await loadFrameCode();
     if (!current()) return;
     held = startAddressedPageReads(target, tab, shown);
     if (taken) held.took?.();
@@ -129,7 +136,13 @@ export function beginStartup(router: AnyRouter, address: string, signedInScreen:
     if (event.type === 'signed_out') { user = null; return; }
     if (event.type !== 'signed_in') return;
     const changed = user !== event.result.user.id;
-    if (changed) queryClient.clear();
+    if (changed) {
+      // What the installation says of itself (its name, its way of taking people in) is not the previous person's: the sign-in card
+      // that is still on the screen keeps it until the frame draws; only what a caller may do with it is asked again.
+      const system = queryClient.getQueryData<Meta>(metaKey);
+      queryClient.clear();
+      if (system !== undefined) queryClient.setQueryData<Meta>(metaKey, { ...system, may_create_org: false });
+    }
     queryClient.setQueryData(meKey, event.result.user);
     user = event.result.user.id;
     fanOut(user, first || changed ? address : null);
@@ -148,6 +161,6 @@ export function beginStartup(router: AnyRouter, address: string, signedInScreen:
   const target = parsePageAddress(address);
   if (target !== null && (target.route === '/topic/$topicId/' || target.route === '/org/$slug/'
     || target.route === '/thread/$threadId/' && pageHtmlReads()?.afterThreadContent === undefined)) {
-    void import('@/shell/pageFirstReads').catch(() => undefined);
+    void loadFrameCode().catch(() => undefined);
   }
 }

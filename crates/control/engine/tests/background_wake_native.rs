@@ -503,10 +503,14 @@ async fn off_keeps_a_real_codex_terminal_and_delivers_its_result_with_the_next_i
         .unwrap();
     proof.pump_until(|state| !state.finished.is_empty()).await;
     proof.flush().await;
-    proof.world.engine().preflight(proof.thread).await.unwrap();
-    let held:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM thread_inputs WHERE thread_id=$1 AND state_detail='background_wake_off' AND state='pending')")
-        .bind(proof.thread).fetch_one(proof.world.pool.pool()).await.unwrap();
-    assert!(held);
+    // The engine looks at the thread by itself when the completion is told; a look asked for while that one is
+    // under way answers that it is busy and does nothing, so the hold is waited for and the look asked again.
+    common::eventually("the finished task's follow-up to be held as Off says", || async {
+        proof.world.engine().preflight(proof.thread).await.unwrap();
+        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM thread_inputs WHERE thread_id=$1 AND state_detail='background_wake_off' AND state='pending')")
+            .bind(proof.thread).fetch_one(proof.world.pool.pool()).await.unwrap()
+    })
+    .await;
     assert_eq!(proof.world.turn_starts(proof.thread).len(), 1);
     proof
         .world
