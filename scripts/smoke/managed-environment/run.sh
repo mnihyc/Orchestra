@@ -335,4 +335,7 @@ REVISION="$(kept_removal | jq -r .revision)"
 check "the purge is accepted when it names the environment and the revision of its removal" \
   api DELETE "/environments/$ENV_ID/purge?confirm=Main&expected_revision=$REVISION"
 wait_for 120 "its volumes are gone" volumes_gone
-expect "the errors the API logged in all this" "0" "$(compose logs --no-color api 2> /dev/null | sed 's/\x1b\[[0-9;]*m//g' | grep -c ' ERROR ' || true)"
+errors=$(compose logs --no-color api 2> /dev/null | sed 's/\x1b\[[0-9;]*m//g' | grep ' ERROR ' || true)
+# The errors themselves are shown, so that a red check says which.
+[ -z "$errors" ] || { printf '%s\n' "$errors" | head -20 || true; }
+expect "the errors the API logged in all this" "0" "$(printf '%s' "$errors" | grep -c ' ERROR ' || true)"

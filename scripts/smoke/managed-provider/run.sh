@@ -404,4 +404,7 @@ expect "the shipped provider template was never replaced or edited by the scenar
   "$(call GET "/templates/$TEMPLATE" | jq -c '{id,kind,driver,spec,revision,enabled}')"
 
 step "what the system logged in all this"
-expect "the errors the API logged" "0" "$(compose logs --no-color api 2> /dev/null | sed 's/\x1b\[[0-9;]*m//g' | grep -c ' ERROR ' || true)"
+errors=$(compose logs --no-color api 2> /dev/null | sed 's/\x1b\[[0-9;]*m//g' | grep ' ERROR ' || true)
+# The errors themselves are shown, so that a red check says which.
+[ -z "$errors" ] || { printf '%s\n' "$errors" | head -20 || true; }
+expect "the errors the API logged" "0" "$(printf '%s' "$errors" | grep -c ' ERROR ' || true)"
