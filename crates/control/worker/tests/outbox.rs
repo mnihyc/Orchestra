@@ -86,7 +86,7 @@ async fn a_queued_grouped_operation_does_not_disclose_a_withdrawn_source() {
     .await
     .unwrap();
     operations::save(&mut conn, operation, &json!({
-        "id": operation, "kind": "recover", "name": "Private thread", "notify": true,
+        "id": operation, "actor": world.admin, "kind": "recover", "name": "Private thread", "notify": true,
         "path": format!("/thread/{thread}"), "subject": ["thread", thread],
         "recipients": [{"user": person, "environments": [], "providers": [], "resources": [], "defaults": [], "threads": [thread]}]
     }), world.now()).await.unwrap();

@@ -379,11 +379,19 @@ async fn model_source_errors_keep_the_previous_list_while_unsupported_and_empty_
             world.provider,
         )
         .await;
-    let known = json!({"models":[{"model_name":"kept","display_name":"Kept","parameters":null}],"field_times":{"models":clock.time()}});
+    // The list a source reported is kept beside the provider's facts, in a row of its own.
+    let known = json!({"field_times":{"models":clock.time()}});
+    let kept = json!([{"model_name":"kept","display_name":"Kept","parameters":null}]);
     sqlx::query("UPDATE providers SET sources=$2,facts=$3 WHERE id=$1")
         .bind(world.provider)
         .bind(json!({"models":{"by":"program","name":"plan"}}))
         .bind(&known)
+        .execute(world.pool.pool())
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO provider_model_lists (provider_id, models) VALUES ($1, $2)")
+        .bind(world.provider)
+        .bind(&kept)
         .execute(world.pool.pool())
         .await
         .unwrap();
@@ -424,6 +432,11 @@ async fn model_source_errors_keep_the_previous_list_while_unsupported_and_empty_
         .scalar("SELECT facts FROM providers WHERE id=$1", world.provider)
         .await;
     assert_eq!(facts, known);
+    assert_eq!(
+        listed(&world).await,
+        Some(kept),
+        "a failed read keeps the list"
+    );
     world
         .machine
         .handler
@@ -451,6 +464,7 @@ async fn model_source_errors_keep_the_previous_list_while_unsupported_and_empty_
         .scalar("SELECT facts FROM providers WHERE id=$1", world.provider)
         .await;
     assert!(facts["models"].is_null());
+    assert_eq!(listed(&world).await, None, "an unsupported list is none");
     let mut descriptor = source_descriptor();
     descriptor.models = Some(orch_provider_contract::source::SourceDescriptorModels {});
     world
@@ -476,10 +490,11 @@ async fn model_source_errors_keep_the_previous_list_while_unsupported_and_empty_
             .unwrap(),
         Some(Vec::new())
     );
-    let facts: Json = world
-        .scalar("SELECT facts FROM providers WHERE id=$1", world.provider)
-        .await;
-    assert_eq!(facts["models"], json!([]));
+    assert_eq!(
+        listed(&world).await,
+        Some(json!([])),
+        "an empty list is a list"
+    );
     assert_eq!(
         world
             .count(
@@ -980,7 +995,16 @@ async fn an_idle_provider_is_read_one_minute_after_each_reported_reset_even_afte
                     .fetch_one(world.pool.pool())
                     .await
                     .unwrap();
-            requested == Some(clock.now()) && facts_at == Some(clock.now())
+            // The read holds the provider's observation lease until it has ended; a due read that finds the
+            // lease held is not made, so the next step waits for the lease to be given up.
+            let held: bool = sqlx::query_scalar(
+                "SELECT EXISTS(SELECT 1 FROM job_leases WHERE name = 'provider.facts:' || $1::uuid::text)",
+            )
+            .bind(world.provider)
+            .fetch_one(world.pool.pool())
+            .await
+            .unwrap();
+            requested == Some(clock.now()) && facts_at == Some(clock.now()) && !held
         })
         .await;
         sqlx::query("UPDATE providers SET facts = $2 WHERE id = $1")
@@ -1035,6 +1059,15 @@ async fn a_read_that_tells_nothing_retains_the_facts_their_time_and_the_provider
     assert_eq!(status, "error");
     assert_eq!(facts, old);
     assert_eq!(at, before);
+}
+
+/// The model list the provider's source last reported, kept beside its facts; none where it reported none.
+async fn listed(world: &World) -> Option<Json> {
+    sqlx::query_scalar("SELECT models FROM provider_model_lists WHERE provider_id = $1")
+        .bind(world.provider)
+        .fetch_optional(world.pool.pool())
+        .await
+        .unwrap()
 }
 
 async fn notices(world: &World) -> i64 {
@@ -1933,4 +1966,340 @@ async fn a_refresh_reports_its_actual_eligibility_without_claiming_or_reading_an
         .await
         .unwrap()
     );
+}
+
+const LAPSED: &str = "its token lapsed on 2026-12-05";
+
+async fn waits_on_its_sign_in(world: &World, at: chrono::DateTime<chrono::Utc>) {
+    sqlx::query("UPDATE providers SET status='needs_setup',status_detail=$3,facts_requested_at=$2 WHERE id=$1")
+        .bind(world.provider)
+        .bind(at)
+        .bind(LAPSED)
+        .execute(world.pool.pool())
+        .await
+        .unwrap();
+}
+
+fn program_says(state: &str, read_at: Time) -> Json {
+    json!({"harnesses":[{"kind":"fake","path":"/usr/local/bin/fake","version":"1.0.0","daemon":false,
+        "sign_in":{"state":state,"read_at":read_at}}],"discovered_harnesses":[],"adapters":[]})
+}
+
+#[tokio::test]
+async fn a_provider_that_waits_on_its_sign_in_is_asked_again_every_few_minutes_not_hourly() {
+    let (world, clock) = world().await;
+    let now = clock.now();
+    waits_on_its_sign_in(&world, now).await;
+    let mut conn = world.pool.acquire().await.unwrap();
+    assert!(
+        world
+            .engine()
+            .due_provider_fact_reads(
+                &mut conn,
+                now + Duration::minutes(5) - Duration::seconds(1),
+                100
+            )
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        world
+            .engine()
+            .due_provider_fact_reads(&mut conn, now + Duration::minutes(5), 100)
+            .await
+            .unwrap(),
+        [world.provider],
+        "the refused-credential interval (five minutes) applies, not the idle hour"
+    );
+    sqlx::query("UPDATE providers SET status='ready',status_detail=NULL WHERE id=$1")
+        .bind(world.provider)
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+    assert!(
+        world
+            .engine()
+            .due_provider_fact_reads(&mut conn, now + Duration::minutes(5), 100)
+            .await
+            .unwrap()
+            .is_empty(),
+        "a provider that is ready keeps its own interval"
+    );
+}
+
+#[tokio::test]
+async fn a_program_that_says_it_is_signed_in_makes_its_waiting_provider_usable_at_the_next_look_without_a_press()
+ {
+    use orch_db::queries::resources::set_machine_facts;
+    let (world, clock) = world().await;
+    let count = listen(&world, "ready", json!({"plan":"plus","windows":[]}));
+    let now = clock.now();
+    waits_on_its_sign_in(&world, now).await;
+    let mut conn = world.pool.acquire().await.unwrap();
+    // The program says it is not signed in: nothing is asked sooner than the short interval.
+    set_machine_facts(
+        &mut conn,
+        world.machine_id,
+        &program_says("not_signed_in", clock.time()),
+        (None, None),
+        0.0,
+        now,
+    )
+    .await
+    .unwrap();
+    assert!(
+        world
+            .engine()
+            .due_provider_fact_reads(&mut conn, now + Duration::seconds(30), 100)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    // It renewed its login and says it is signed in: the provider is due at once, with no clock moved.
+    set_machine_facts(
+        &mut conn,
+        world.machine_id,
+        &program_says("signed_in", clock.time()),
+        (None, None),
+        0.0,
+        now,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        world
+            .engine()
+            .due_provider_fact_reads(&mut conn, now, 100)
+            .await
+            .unwrap(),
+        [world.provider]
+    );
+    drop(conn);
+    world.engine().refresh_due_provider_facts().await.unwrap();
+    read_count(&count, 1).await;
+    eventually("the provider is ready again", || async {
+        let status: String = world
+            .scalar("SELECT status FROM providers WHERE id=$1", world.provider)
+            .await;
+        status == "ready"
+    })
+    .await;
+    // The same report again changes nothing: a provider that is ready is not asked for it.
+    let mut conn = world.pool.acquire().await.unwrap();
+    set_machine_facts(
+        &mut conn,
+        world.machine_id,
+        &program_says("signed_in", clock.time()),
+        (None, None),
+        0.0,
+        now,
+    )
+    .await
+    .unwrap();
+    assert!(
+        world
+            .engine()
+            .due_provider_fact_reads(&mut conn, now, 100)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[tokio::test]
+async fn a_thread_that_starts_on_an_expired_provider_asks_it_once_more_and_goes_on_when_it_is_signed_in()
+ {
+    let (world, clock) = world().await;
+    let count = listen(&world, "ready", json!({"plan":"plus","windows":[]}));
+    waits_on_its_sign_in(&world, clock.now() - Duration::minutes(10)).await;
+    let thread = world.thread("Work on a renewed sign-in").await;
+    world
+        .engine()
+        .submit_input(
+            &orch_authz::Caller::session(world.ada),
+            thread,
+            common::queued("Go on"),
+        )
+        .await
+        .unwrap();
+    read_count(&count, 1).await;
+    // The thread started by itself once the answer was a sign-in.
+    world.turn_start(thread, 0).await;
+    let status: String = world
+        .scalar("SELECT status FROM providers WHERE id=$1", world.provider)
+        .await;
+    assert_eq!(status, "ready");
+}
+
+/// What the machine's report of a program changed is acted on when it is stored: the same call the link makes
+/// after the report is committed.
+async fn machine_reports(world: &World, clock: &orch_types::ManualClock, state: &str) {
+    let mut conn = world.pool.acquire().await.unwrap();
+    orch_db::queries::resources::set_machine_facts(
+        &mut conn,
+        world.machine_id,
+        &program_says(state, clock.time()),
+        (None, None),
+        0.0,
+        clock.now(),
+    )
+    .await
+    .unwrap();
+    drop(conn);
+    world
+        .engine()
+        .follow_program_sign_ins(world.machine_id)
+        .await
+        .unwrap();
+}
+
+async fn provider_status(world: &World) -> (String, Option<String>) {
+    sqlx::query_as("SELECT status, status_detail FROM providers WHERE id=$1")
+        .bind(world.provider)
+        .fetch_one(world.pool.pool())
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn a_program_that_loses_its_sign_in_leaves_its_ready_provider_waiting_for_it_within_the_report_not_the_sweep()
+ {
+    let (world, clock) = world().await;
+    sqlx::query("UPDATE providers SET status='ready',status_detail=NULL,facts_requested_at=$2,facts_at=$2 WHERE id=$1")
+        .bind(world.provider)
+        .bind(clock.now())
+        .execute(world.pool.pool())
+        .await
+        .unwrap();
+    let count = listen(&world, "needs_setup", Json::Null);
+    machine_reports(&world, &clock, "signed_in").await;
+    // A program that is signed in leaves a ready provider alone: nothing is read.
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert_eq!(*count.lock().unwrap(), 0);
+    assert_eq!(provider_status(&world).await.0, "ready");
+    // The login file is gone and the program says so: the provider is read now, with no clock moved and no message.
+    machine_reports(&world, &clock, "not_signed_in").await;
+    read_count(&count, 1).await;
+    eventually("the provider waits for its sign-in", || async {
+        provider_status(&world).await
+            == (
+                "needs_setup".to_owned(),
+                Some(orch_engine::provider_setup::SIGNED_OUT.to_owned()),
+            )
+    })
+    .await;
+    // The same word again is no change: nothing is read for it.
+    machine_reports(&world, &clock, "not_signed_in").await;
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert_eq!(*count.lock().unwrap(), 1);
+}
+
+#[tokio::test]
+async fn a_change_the_report_did_not_get_to_act_on_is_taken_up_by_the_schedule() {
+    let (world, clock) = world().await;
+    sqlx::query("UPDATE providers SET status='ready',status_detail=NULL,facts_requested_at=$2,facts_at=$2 WHERE id=$1")
+        .bind(world.provider)
+        .bind(clock.now())
+        .execute(world.pool.pool())
+        .await
+        .unwrap();
+    let count = listen(&world, "needs_setup", Json::Null);
+    let mut conn = world.pool.acquire().await.unwrap();
+    for state in ["signed_in", "not_signed_in"] {
+        orch_db::queries::resources::set_machine_facts(
+            &mut conn,
+            world.machine_id,
+            &program_says(state, clock.time()),
+            (None, None),
+            0.0,
+            clock.now(),
+        )
+        .await
+        .unwrap();
+    }
+    drop(conn);
+    world.engine().refresh_due_provider_facts().await.unwrap();
+    read_count(&count, 1).await;
+    eventually("the provider waits for its sign-in", || async {
+        provider_status(&world).await.0 == "needs_setup"
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_program_that_is_signed_in_again_releases_a_refusal_of_the_login_before_and_wakes_its_threads()
+ {
+    let (world, clock) = world().await;
+    let thread = world.thread("Waiting on a refused sign-in").await;
+    sqlx::query("UPDATE providers SET status='error',status_detail='The vendor refused the provider''s sign-in or key.',facts_requested_at=$2 WHERE id=$1")
+        .bind(world.provider)
+        .bind(clock.now())
+        .execute(world.pool.pool())
+        .await
+        .unwrap();
+    machine_reports(&world, &clock, "not_signed_in").await;
+    let count = listen(&world, "ready", json!({"plan":"plus","windows":[]}));
+    world
+        .engine()
+        .submit_input(
+            &orch_authz::Caller::session(world.ada),
+            thread,
+            common::queued("Go on"),
+        )
+        .await
+        .unwrap();
+    let state: String = world
+        .scalar("SELECT state FROM threads WHERE node_id=$1", thread)
+        .await;
+    assert_eq!(state, "blocked", "the message is kept, no turn is started");
+    // The login changed: the program says it is signed in. Nothing is clicked.
+    machine_reports(&world, &clock, "signed_in").await;
+    read_count(&count, 1).await;
+    world.turn_start(thread, 0).await;
+    assert_eq!(provider_status(&world).await.0, "ready");
+}
+
+#[tokio::test]
+async fn a_message_sent_while_the_program_is_signed_out_is_kept_and_goes_on_by_itself_when_it_is_signed_in()
+ {
+    let (world, clock) = world().await;
+    sqlx::query("UPDATE providers SET status='ready',status_detail=NULL,facts_requested_at=$2,facts_at=$2 WHERE id=$1")
+        .bind(world.provider)
+        .bind(clock.now())
+        .execute(world.pool.pool())
+        .await
+        .unwrap();
+    machine_reports(&world, &clock, "signed_in").await;
+    let signed_out = listen(&world, "needs_setup", Json::Null);
+    machine_reports(&world, &clock, "not_signed_in").await;
+    eventually("the provider waits for its sign-in", || async {
+        provider_status(&world).await.0 == "needs_setup"
+    })
+    .await;
+    assert!(*signed_out.lock().unwrap() >= 1);
+    let thread = world.thread("Sent while signed out").await;
+    world
+        .engine()
+        .submit_input(
+            &orch_authz::Caller::session(world.ada),
+            thread,
+            common::queued("Still there?"),
+        )
+        .await
+        .unwrap();
+    let turns: i64 = world
+        .scalar("SELECT count(*) FROM turns WHERE thread_id=$1", thread)
+        .await;
+    assert_eq!(turns, 0, "no turn was started and failed");
+    let state: String = world
+        .scalar("SELECT state FROM threads WHERE node_id=$1", thread)
+        .await;
+    assert_eq!(state, "blocked");
+    // The program is signed in again, as the machine reports; the thread goes on with nothing clicked.
+    let signed_in = listen(&world, "ready", json!({"plan":"plus","windows":[]}));
+    machine_reports(&world, &clock, "signed_in").await;
+    read_count(&signed_in, 1).await;
+    world.turn_start(thread, 0).await;
+    assert_eq!(provider_status(&world).await.0, "ready");
 }

@@ -21,7 +21,8 @@ fn cache_report(lease: Id, name: &str, counts: Json, twelve_hour: Option<i64>) -
 #[test]
 fn shipped_cache_quotes_cover_default_extended_and_long_context_writes() {
     let catalogue = catalogue();
-    assert_eq!(catalogue["as_of"], "2026-11-08");
+    // The catalogue is dated no earlier than the quotes it holds; it is dated again whenever any rate is.
+    assert!(catalogue["as_of"].as_str().unwrap() >= "2026-11-08");
     for (family, short, long, above_short, above_long) in [
         ("gpt-6-astra*", "12.5", "25", "25", "50"),
         ("gpt-6.1-sol*", "2.5", "5", "5", "10"),

@@ -115,3 +115,45 @@ async fn local_program_availability_reprobes_the_same_path_after_its_version_cha
         "the confirmed program changed after its availability check (checked: 0.166.0; start: 0.167.0)"
     );
 }
+
+#[tokio::test]
+async fn a_program_that_answers_its_version_after_four_seconds_is_asked_again_and_is_not_refused_for_it()
+ {
+    let directory = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let selected = program(directory.path(), "sleep 4; printf '0.165.0\n'");
+    let context = context(directory.path(), &selected);
+    let mut exec = CodexExecServer::new();
+    assert_eq!(
+        exec.available(&context).await.version.as_deref(),
+        Some("0.165.0"),
+        "the second, longer try is answered"
+    );
+    // The program is no executor server, so the start ends elsewhere; it is not refused for its version.
+    if let Err(refused) = exec.start(&context).await {
+        let detail = refused.detail().to_owned();
+        assert!(
+            !detail.contains("did not answer its version") && !detail.contains("changed"),
+            "{detail}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_program_that_never_answers_its_version_is_refused_with_the_time_it_was_waited_for_and_not_as_changed()
+ {
+    let directory = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let selected = program(directory.path(), "exec /bin/sleep 60");
+    let context = context(directory.path(), &selected);
+    let mut exec = CodexExecServer::new();
+    let available = exec.available(&context).await;
+    assert!(available.available, "{available:?}");
+    assert_eq!(available.version.as_deref(), Some("unknown"));
+    let refused = exec.start(&context).await.unwrap_err();
+    assert_eq!(
+        refused.detail(),
+        format!(
+            "{} did not answer its version in time (waited 12 seconds)",
+            selected.display()
+        )
+    );
+}

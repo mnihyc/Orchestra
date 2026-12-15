@@ -924,7 +924,9 @@ describe('the registry of acts', () => {
       const space = entry.indexOf(' ');
       const changes = findAct(entry.slice(0, space), asked(entry.slice(space + 1)), { answer: { id: 'x', name: 'The returned row' } })?.changes ?? [];
       expect(changes.filter((change) => 'key' in change && change.exact !== true), entry).toEqual([]);
-      expect(changes.filter((change) => 'feed' in change), entry).toEqual([]);
+      // Only a place's deletion and its return tell the held trees and thread views of that one place at once.
+      const told = entry === 'DELETE /nodes/{id}' ? [{ feed: 'deleted', id: 'x' }] : entry === 'POST /nodes/{id}/restore' ? [{ feed: 'restored', id: 'x' }] : [];
+      expect(changes.filter((change) => 'feed' in change), entry).toEqual(told);
     }
   });
 

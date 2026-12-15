@@ -69,8 +69,30 @@ fn saved_thread(shell: &[u8]) -> ApiResult<Option<Id>> {
         .map(|_| id))
 }
 
+fn opening_path(id: Id) -> String {
+    ThreadOpeningGet::ROUTE
+        .path
+        .replace("{id}", &id.to_string())
+}
+
 async fn open(ctx: Ctx, query: MeLandingQuery, native: Router<App>) -> ApiResult<Response> {
-    let shell = read(&ctx, native.clone(), MeBootstrapGet::ROUTE.path).await?;
+    // A conversation the device names is read beside the shell, as a page's first reads are; the one the server keeps is
+    // known only from the shell, and read after it.
+    let (shell, named) = match query.thread {
+        Some(id) => {
+            let path = opening_path(id);
+            let (shell, thread) = futures::future::join(
+                read(&ctx, native.clone(), MeBootstrapGet::ROUTE.path),
+                read(&ctx, native.clone(), &path),
+            )
+            .await;
+            (shell?, Some(thread?))
+        }
+        None => (
+            read(&ctx, native.clone(), MeBootstrapGet::ROUTE.path).await?,
+            None,
+        ),
+    };
     if !shell.status().is_success() {
         return Ok(shell);
     }
@@ -89,10 +111,10 @@ async fn open(ctx: Ctx, query: MeLandingQuery, native: Router<App>) -> ApiResult
     prefix.extend_from_slice(br#","thread_id":"#);
     serde_json::to_writer(&mut prefix, &id).map_err(ApiError::internal)?;
     let body = if let Some(id) = id {
-        let path = ThreadOpeningGet::ROUTE
-            .path
-            .replace("{id}", &id.to_string());
-        let thread = read(&ctx, native, &path).await?;
+        let thread = match named {
+            Some(thread) => thread,
+            None => read(&ctx, native, &opening_path(id)).await?,
+        };
         if thread.status() == StatusCode::UNAUTHORIZED {
             return Ok(thread);
         }

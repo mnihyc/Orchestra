@@ -17,7 +17,8 @@ for (const locale of ['en', 'zh-CN'] as const) for (const theme of ['light', 'da
     await expect(page.getByRole('menuitem', { name: caption('@change.menu.switch', locale), exact: true })).toHaveCount(0);
     await page.keyboard.press('Escape'); await page.keyboard.press('Escape');
     await recovery.getByRole('button', { name: caption('@startRecovery.elsewhere', locale), exact: true }).click();
-    await expect(page.getByRole('dialog').filter({ has: page.locator('[data-change-where]') })).toBeVisible();
+    // Run somewhere else opens the shared location field under the composer's Directory title (aba8e846c4).
+    await expect(page.getByRole('dialog', { name: caption('@change.directory.label', locale), exact: true })).toBeVisible();
     await page.screenshot({ path: info.outputPath('native-placement-recovery.png') });
   });
 }
