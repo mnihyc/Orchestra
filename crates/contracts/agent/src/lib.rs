@@ -45,6 +45,7 @@ pub mod program_work;
 pub mod read_tools;
 pub mod requests;
 pub mod review;
+pub mod rules;
 pub mod session;
 pub mod tool_answers;
 pub mod turn_end_delays;

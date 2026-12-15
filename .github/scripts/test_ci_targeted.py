@@ -121,6 +121,21 @@ class TargetedJobs(unittest.TestCase):
                 for call in tests:
                     self.assertEqual(call.kwargs["env"], environment)
 
+    def test_a_named_share_of_the_whole_ci_runs_as_it_does_there_with_the_fixtures_of_its_tests(self):
+        with tempfile.TemporaryDirectory(dir=Path(__file__).parent) as directory:
+            targets = Path(directory) / "targets"
+            targets.write_text("shard api-1 stop=75\n", encoding="utf-8")
+            planned = [["cargo", "test", "-p", "orch-api-core", "--test", "forks"]]
+            with patch.object(ci_targeted.FIXTURES.SHARDS, "commands", return_value=planned), \
+                    patch.object(ci_targeted.FIXTURES, "prepare_fixtures", return_value={"A": "b"}) as prepare, \
+                    patch.object(ci_targeted, "run_shard", return_value=True) as shard, \
+                    patch.object(ci_targeted, "run", return_value=True), \
+                    patch.object(ci_targeted.FIXTURES.subprocess, "run") as metadata:
+                metadata.return_value.stdout = '{"packages": []}'
+                self.assertEqual(ci_targeted.main(targets, "rust"), 0)
+            prepare.assert_called_once_with(planned)
+            shard.assert_called_once_with("shard api-1 stop=75", "api-1 stop=75", {"A": "b"})
+
     def test_a_fixture_failure_keeps_the_targeted_run_red_and_preserves_its_selected_checks(self):
         with tempfile.TemporaryDirectory(dir=Path(__file__).parent) as directory:
             targets = Path(directory) / "targets"

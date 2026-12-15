@@ -232,12 +232,15 @@ async fn scene() -> Scene {
         s.people.boss.id(),
     )
     .await;
-    resources::name_person(
+    // Whoever has a Use row of their own holds the environment's Files door as well, and is named by it. The
+    // hidden thread's owner reaches the environment only as a driver of the work in the place its Use row names,
+    // whom no row of the page names: that is the audience a reader who cannot view the thread is told the number of.
+    resources::name_on_page(
         &s.world,
         "environment",
         s.environment.base.id,
         "environment.use",
-        s.people.stranger.id(),
+        ("node", Some(s.far), None),
     )
     .await;
     {
@@ -287,22 +290,24 @@ async fn scene() -> Scene {
                 .is_allowed(),
                 "the actual live Owners entry supplies the connected Thread's Interact"
             );
-            assert!(
-                orch_authz::resources::check(
-                    &mut conn,
-                    &owner,
-                    ObjectRef {
-                        kind: ObjectKind::Environment,
-                        id: s.environment.base.id
-                    },
-                    Permission::EnvironmentUse,
-                    orch_authz::Policy::default()
-                )
-                .await
-                .unwrap()
-                .is_allowed(),
-                "a Thread owner reaches this environment only through the independently granted EnvUse"
-            );
+            if thread != s.hidden {
+                assert!(
+                    orch_authz::resources::check(
+                        &mut conn,
+                        &owner,
+                        ObjectRef {
+                            kind: ObjectKind::Environment,
+                            id: s.environment.base.id
+                        },
+                        Permission::EnvironmentUse,
+                        orch_authz::Policy::default()
+                    )
+                    .await
+                    .unwrap()
+                    .is_allowed(),
+                    "a Thread owner reaches this environment only through the independently granted EnvUse"
+                );
+            }
         }
     }
     for reader in Reader::ALL {

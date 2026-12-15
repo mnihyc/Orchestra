@@ -436,6 +436,7 @@ async fn native_file_relay_retries_lost_pieces_and_acknowledgements_without_usin
     rig.attach(&directory).await;
     let session = orch_types::new_id();
     let receive = FsRelayReceive {
+        access: orch_link_contract::commands::FsAccess::roots(),
         retention_secs: 24 * 60 * 60,
         environment_id: rig.environment,
         path: "uploaded.bin".into(),
@@ -448,6 +449,7 @@ async fn native_file_relay_retries_lost_pieces_and_acknowledgements_without_usin
         expires_at: orch_types::Time::new(rig.clock.now() + chrono::Duration::hours(24)),
     };
     let prefix_request = FsRelayReceive {
+        access: orch_link_contract::commands::FsAccess::roots(),
         end: 3,
         ..receive.clone()
     };
@@ -479,6 +481,7 @@ async fn native_file_relay_retries_lost_pieces_and_acknowledgements_without_usin
         "receiving does not publish a destination"
     );
     rig.succeed(&FsRelayPrepare {
+        access: orch_link_contract::commands::FsAccess::roots(),
         work: None,
         environment_id: rig.environment,
         receive_path: "uploaded.bin".into(),
@@ -487,6 +490,7 @@ async fn native_file_relay_retries_lost_pieces_and_acknowledgements_without_usin
     })
     .await;
     rig.succeed(&FsRelayCommit {
+        access: orch_link_contract::commands::FsAccess::roots(),
         work: None,
         environment_id: rig.environment,
         receive_path: "uploaded.bin".into(),

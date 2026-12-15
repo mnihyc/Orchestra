@@ -701,7 +701,8 @@ test('a thread stopped by a cap says it is a usage limit and not a provider\'s, 
   await changeTree([{ id: ACME.idleThread, thread: { state: 'blocked', blocked_reason: 'quota_exceeded', pending_approvals: 0, activity_seq: 2, last_activity_at: null } }]);
   await signIn(page);
   await page.goto(`/thread/${ACME.idleThread}`);
-  await expect(page.locator('[data-thread-header]').getByText('Blocked', { exact: true })).toBeVisible();
+  // The head tells the state by its icon, named with the reason.
+  await expect(page.locator('[data-thread-header]').getByRole('img', { name: 'Blocked · usage cap reached' })).toBeVisible();
   const status = page.getByRole('contentinfo', { name: 'Status' });
   await expect(status.getByRole('button', { name: 'Provider limit' })).toHaveCount(0);
   // The bar reads no caps of its own; it names the stop and opens what limits the thread.

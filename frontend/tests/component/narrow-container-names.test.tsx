@@ -47,7 +47,7 @@ it('keeps an unavailable saved phone location without indexing a missing bar or 
   try {
     expect(screen.getByText(i18n.t('clientFacts.device.unavailableChoice'))).toBeVisible();
     const count = reads.mock.calls.length;
-    await userEvent.click(screen.getByRole('button', { name: i18n.t('common.details') }));
+    await userEvent.click(screen.getByRole('button', { name: i18n.t('clientFacts.device.detailsOf', { subject: i18n.t('workbench.containers.label') }) }));
     expect(document.querySelector('[data-fact-disclosure-body]')).not.toHaveTextContent('unavailable-private-bar');
     expect(reads).toHaveBeenCalledTimes(count); expect(readViewChoice(user, 'global', 'mobileBar', '')).toBe('unavailable-private-bar');
   } finally { view.unmount(); spy.mockRestore(); localStorage.removeItem(`orch.${user}.choices.global.mobileBar`); client.session.setState(before); }

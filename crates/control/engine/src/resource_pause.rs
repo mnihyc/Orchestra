@@ -548,9 +548,16 @@ impl Phased for Quiescing {
                             ],
                         ),
                         *machine,
-                        SerialKey::Harness {
-                            provider_id: *provider,
-                            agent_id: *agent,
+                        // A provider that is being removed has its harnesses sign out and its keeper purged
+                        // under one key, so that the machine runs them in the order they are issued here: the
+                        // sign-outs first. Under two keys their order would be the machine's scheduling.
+                        if removing_provider {
+                            SerialKey::Provider(target.object.id)
+                        } else {
+                            SerialKey::Harness {
+                                provider_id: *provider,
+                                agent_id: *agent,
+                            }
                         },
                         &AgentStop {
                             provider_id: *provider,

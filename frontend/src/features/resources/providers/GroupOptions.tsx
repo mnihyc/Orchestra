@@ -40,7 +40,7 @@ export function GroupOptionsDialog({ provider, revision, group, options, onClose
     onError: () => void queryClient.invalidateQueries({ queryKey: providerKey(provider.id) }),
   });
   return <EditDialog admin={adminSpec(provider, 'provider.manage')} title={t('models.groups.optionsTitle', { name: group })}
-    changed={changed} valid={valid} pending={save.isPending} error={save.error} onSave={() => save.mutate()} onClose={onClose}>
+    changed={changed} valid={valid} waits={t('providerOptions.invalidSchema')} pending={save.isPending} error={save.error} onSave={() => save.mutate()} onClose={onClose}>
     <OptionSchemaEditor protocols={[]} value={text} disabled={save.isPending} onChange={setText}
       error={valid ? undefined : t('providerOptions.invalidSchema')}
       guide={<ArticleGuideLink article="provider-details" heading="request-options" title={t('models.groups.optionsGuide')} />} />

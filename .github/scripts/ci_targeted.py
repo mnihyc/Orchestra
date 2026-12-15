@@ -2,6 +2,9 @@
 
 Each non-empty line that is not a comment is one check:
   test <cargo test arguments>   e.g. `test -p orch-api-core --test admin_mode`; the connector is built once first
+  shard <name> [stop=<minutes>] one whole share of the full CI's tests (`shard api-1`), run by the same program as
+                                there, with a line each minute of the runner's memory, disk and largest processes;
+                                with `stop=75` the share is stopped after 75 minutes so that the log survives
   clippy | doc | fmt            the whole CI's lint, documentation and formatting checks
   contracts                     regenerate the generated contract files (`cargo xtask contracts`) and list what differed
   web <npm script>              e.g. `web lint`, `web typecheck`, `web test`, `web build`; `npm ci` runs once first
@@ -19,9 +22,12 @@ import importlib.util
 import os
 from pathlib import Path
 import shlex
+import signal
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 
 ROOT = os.getcwd()
 FRONTEND = os.path.join(ROOT, "frontend")
@@ -35,6 +41,88 @@ FIXTURE_MODULE.loader.exec_module(FIXTURES)
 def run(label, command, cwd=ROOT, env=None):
     print(f"::group::{label}", flush=True)
     code = subprocess.run(command, cwd=cwd, env={**os.environ, **(env or {})}).returncode
+    print("::endgroup::", flush=True)
+    print(f"{'PASSED' if code == 0 else 'FAILED'}: {label}", flush=True)
+    return code == 0
+
+
+def runner_report():
+    """What fills a runner: memory, disk, the largest processes and the containers, as lines of the log."""
+    print("::group::runner report " + time.strftime("%H:%M:%S", time.gmtime()), flush=True)
+    for command in (["free", "-m"], ["df", "-h", "/"],
+                    ["bash", "-c", "ps -eo pid,rss,etimes,comm --sort=-rss | head -9"],
+                    ["bash", "-c", "docker stats --no-stream --format '{{.Name}} {{.MemUsage}}' 2>&1 | head -5"],
+                    ["bash", "-c", "echo databases: $(psql 'postgres://orch:orch@127.0.0.1:5432/postgres' -Atc "
+                                   "'select count(*) from pg_database' 2>&1)"]):
+        subprocess.run(command, check=False, timeout=60)
+    print("::endgroup::", flush=True)
+
+
+def sample_pressure(done):
+    """Every second: how little memory was left, how much swap was used, how late this thread woke (a runner whose
+    processes starve its own agent wakes late), and, at each new low of free memory, the processes that held it."""
+    low, deepest, swapped, late, load = None, 6000, 0, 0.0, 0.0
+    deepest_swap = 0
+    minute = time.monotonic()
+    while not done.is_set():
+        asked = time.monotonic()
+        done.wait(1)
+        late = max(late, time.monotonic() - asked - 1)
+        try:
+            fields = {line.split(":")[0]: int(line.split()[1]) for line in open("/proc/meminfo")}
+            available = fields["MemAvailable"] // 1024
+            swapped = max(swapped, (fields["SwapTotal"] - fields["SwapFree"]) // 1024)
+            load = max(load, float(open("/proc/loadavg").read().split()[0]))
+        except (OSError, KeyError, ValueError):
+            continue
+        low = available if low is None else min(low, available)
+        if available < deepest - 500:
+            deepest = available
+            print(f"pressure: new low of available memory {available} MB at {time.strftime('%H:%M:%S', time.gmtime())}",
+                  flush=True)
+            subprocess.run(["bash", "-c", "ps -eo pid,rss,comm,args --sort=-rss | head -6 | cut -c1-150"], check=False)
+        used = (fields["SwapTotal"] - fields["SwapFree"]) // 1024
+        if used >= deepest_swap + 700:
+            deepest_swap = used
+            print(f"pressure: swap used {used} MB of {fields['SwapTotal'] // 1024} MB with {available} MB available "
+                  f"at {time.strftime('%H:%M:%S', time.gmtime())}; the programs that hold it:", flush=True)
+            subprocess.run(["bash", "-c", "ps -eo pid,rss,vsz,etimes,comm,args --sort=-rss | head -12 | cut -c1-170"],
+                           check=False)
+        if time.monotonic() - minute >= 60:
+            print(f"pressure: in the last minute lowest available {low} MB, most swap used {swapped} MB, "
+                  f"latest wake {late:.2f} s late, load {load:.1f}", flush=True)
+            low, swapped, late, load, minute = None, 0, 0.0, 0.0, time.monotonic()
+
+
+def run_shard(label, rest, environment):
+    """One share of the whole CI's tests as the whole CI runs it, with a report each minute, stopped on request."""
+    name, *options = shlex.split(rest)
+    stop = next((float(option[5:]) * 60 for option in options if option.startswith("stop=")), None)
+    print(f"::group::{label}", flush=True)
+    done = threading.Event()
+
+    def watch():
+        while not done.wait(60):
+            runner_report()
+
+    watcher = threading.Thread(target=watch, daemon=True)
+    watcher.start()
+    sampler = threading.Thread(target=sample_pressure, args=(done,), daemon=True)
+    sampler.start()
+    runner_report()
+    # The whole CI builds with one Cargo job (its `CARGO_BUILD_JOBS`): a share is built so here too.
+    process = subprocess.Popen([sys.executable, ".github/scripts/ci_test_shard.py", "--shard", name],
+                               env={**os.environ, "CARGO_BUILD_JOBS": "1", **environment}, start_new_session=True)
+    try:
+        code = process.wait(timeout=stop)
+    except subprocess.TimeoutExpired:
+        print(f"::error::the share {name} was stopped after {stop / 60:g} minutes on request", flush=True)
+        runner_report()
+        os.killpg(process.pid, signal.SIGTERM)
+        code = 1
+        process.wait()
+    done.set()
+    runner_report()
     print("::endgroup::", flush=True)
     print(f"{'PASSED' if code == 0 else 'FAILED'}: {label}", flush=True)
     return code == 0
@@ -87,7 +175,7 @@ def main(path, group="all", plan_native=False, *, prepare_first_start=False):
     if not checks:
         print(f"{path} names no check", file=sys.stderr)
         return 2
-    known = {"release-checks", "release-first-start", "test", "clippy", "doc", "fmt", "contracts", "web", "web-e2e"}
+    known = {"shard", "release-checks", "release-first-start", "test", "clippy", "doc", "fmt", "contracts", "web", "web-e2e"}
     unknown = [check for check in checks if check.partition(" ")[0] not in known]
     if unknown:
         for check in unknown:
@@ -108,7 +196,7 @@ def main(path, group="all", plan_native=False, *, prepare_first_start=False):
         return 0
     results = []
     fixture_environment = {}
-    if group != "platform" and any(check.startswith("test ") for check in checks):
+    if group != "platform" and any(check.startswith(("test ", "shard ")) for check in checks):
         passed, fixture_environment = prepare_native_fixtures(path)
         results.append(("prepare native Docker fixtures", passed))
     first_start_inputs = Path(ROOT) / ".tmp" / "first-start-inputs"
@@ -128,6 +216,14 @@ def main(path, group="all", plan_native=False, *, prepare_first_start=False):
                 environment = {**environment, "ORCH_PLATFORM_PYTHON": sys.executable}
             results.append((check, run(check, ["cargo", "test", "--locked", "--no-fail-fast", *shlex.split(rest)],
                                        env=environment)))
+        elif word == "shard":
+            if not connector and group != "platform":
+                connector = True
+                results.append((
+                    "build the connector the tests start",
+                    run("build the connector", ["cargo", "build", "--locked", "-p", "orch-connector"]),
+                ))
+            results.append((check, run_shard(check, rest, fixture_environment)))
         elif check == "release-checks":
             for label, command in [
                 ("release helpers", [sys.executable, "-I", "-B", "-m", "unittest", "discover",

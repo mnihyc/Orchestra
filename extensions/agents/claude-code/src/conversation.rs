@@ -345,7 +345,10 @@ pub fn start_with_settler(
         stop_asked: None,
         reported_permission_mode: None,
         plan_proceeded: None,
+        plan_restore: None,
         instruction_sources: Vec::new(),
+        read_at_start: None,
+        reported_loads: std::collections::BTreeSet::new(),
     };
     tokio::spawn(conversation.run(receiver));
     (ConversationHandle { sender }, failing)
@@ -680,6 +683,8 @@ struct Conversation {
     needs_restart: bool,
     /// The tool use of a plan a person proceeded with, until its result shows that plan mode was left.
     plan_proceeded: Option<String>,
+    /// The request that puts the thread's approval mode back after a proceeded plan.
+    plan_restore: Option<String>,
     requests: HashMap<String, oneshot::Sender<ControlOutcome>>,
     /// Requests for what fills the context, by their id.
     context_asks: HashMap<String, ContextAsk>,
@@ -699,9 +704,49 @@ struct Conversation {
     /// The native permission mode confirmed by this process's system/init.
     reported_permission_mode: Option<String>,
     instruction_sources: Vec<orch_agent_contract::session::InstructionFile>,
+    /// What the running process read of the directory's own files when it started, as far as a stamp can tell
+    /// ([`crate::directory_files`]); none where no whole stamp could be taken.
+    read_at_start: Option<crate::directory_files::DirectoryFiles>,
+    /// The files a process of this conversation said it loaded: imports and nested files that no rule names.
+    reported_loads: std::collections::BTreeSet<std::path::PathBuf>,
+}
+
+/// Whether two sessions are given the same skills in the same directory, in whatever order they are named. The
+/// process takes the directory as a plugin when it starts: one that is given, taken away or laid out elsewhere
+/// needs a new process, and what changes inside it is for [`crate::directory_files`] to see.
+fn same_skills(
+    one: Option<&orch_agent_contract::session::SessionSkills>,
+    other: Option<&orch_agent_contract::session::SessionSkills>,
+) -> bool {
+    match (one, other) {
+        (None, None) => true,
+        (Some(one), Some(other)) => {
+            one.dir == other.dir
+                && one.names.iter().collect::<std::collections::BTreeSet<_>>()
+                    == other
+                        .names
+                        .iter()
+                        .collect::<std::collections::BTreeSet<_>>()
+        }
+        _ => false,
+    }
 }
 
 impl Conversation {
+    /// Whether a file the running process read when it started has changed since, as far as a stamp can tell.
+    /// Where no stamp could be taken, then or now, it is taken to have: the process is restarted as it always was.
+    fn directory_files_changed(&self) -> bool {
+        let now = crate::directory_files::DirectoryFiles::now(
+            &self.params.setup,
+            &self.params.spec,
+            &self.reported_loads,
+        );
+        match (&self.read_at_start, now) {
+            (Some(then), Some(now)) => then.changed_by(&now),
+            _ => true,
+        }
+    }
+
     fn background_busy(&self) -> bool {
         self.mapper.background_running()
             || self.native_wake_wait.is_some()
@@ -1281,6 +1326,7 @@ impl Conversation {
             || spec.settings.memory != self.params.spec.settings.memory
             || spec.settings.orch_tools != self.params.spec.settings.orch_tools
             || spec.settings.orch_tool_schemas != self.params.spec.settings.orch_tool_schemas
+            || !same_skills(spec.skills.as_ref(), self.params.spec.skills.as_ref())
             || spec.settings.cwd != self.params.spec.settings.cwd
             || spec.settings.directory != self.params.spec.settings.directory
             || spec.settings.mounts != self.params.spec.settings.mounts
@@ -1599,10 +1645,14 @@ impl Conversation {
         self.check_credential_is_there().await?;
         // Directory files are cached by a running native process. A resumed process reads the
         // actual files again; doing this at an idle turn boundary also preserves in-turn steering.
+        // It is done where one of those files changed since the process started: a start and a resume of
+        // the whole conversation before every turn cost about a second, and a first request without the
+        // servers the program connects at its start.
         if self.materialized
             && !crate::sessions::through_executor(&self.params.spec)
             && self.process.is_some()
             && !self.background_busy()
+            && self.directory_files_changed()
         {
             self.needs_restart = true;
         }
@@ -1725,11 +1775,11 @@ impl Conversation {
         };
         live.plan = false;
         let mode = crate::approvals::permission_mode(live.approval_mode);
-        self.mapper.expect_permission_mode(mode);
-        self.mapper.forget_permission_report();
+        self.mapper.plan_left(mode);
         let id = self.next_request_id();
         let (reply, _) = oneshot::channel();
         self.requests.insert(id.clone(), reply);
+        self.plan_restore = Some(id.clone());
         if !self
             .write(&control_request(
                 &id,
@@ -1738,6 +1788,7 @@ impl Conversation {
             .await
         {
             self.requests.remove(&id);
+            self.plan_restore = None;
         }
     }
 
@@ -1818,6 +1869,13 @@ impl Conversation {
                 "the working directory of the session could not be made: {error}"
             )));
         }
+        // Taken before the process starts: a file written while it starts differs at the next boundary, which
+        // costs one restart more and never a change that goes unread.
+        self.read_at_start = crate::directory_files::DirectoryFiles::now(
+            &self.params.setup,
+            &self.params.spec,
+            &self.reported_loads,
+        );
         self.generation += 1;
         let running = match spawn(
             self.params.launcher.as_ref(),
@@ -2189,6 +2247,7 @@ impl Conversation {
             && matches!(decision, ApprovalDecision::Option { option_id, .. } if option_id == crate::approvals::OPTION_PROCEED)
         {
             self.plan_proceeded = Some(ask.tool_use_id.clone().unwrap_or_default());
+            self.mapper.plan_is_being_left();
         }
         self.asks.remove(request_ref);
         if self.write(&line).await {
@@ -2331,6 +2390,15 @@ impl Conversation {
                 let modes = self.mapper.permission_mode_answer(&frame);
                 self.emit_all(modes).await;
                 if let Some((id, outcome)) = frame.control_outcome() {
+                    if self.plan_restore.as_deref() == Some(id.as_str()) {
+                        self.plan_restore = None;
+                        if matches!(outcome, ControlOutcome::Success(_)) {
+                            self.mapper.plan_left_into_the_threads_mode();
+                        } else {
+                            let held = self.mapper.plan_left_into_the_programs_mode();
+                            self.emit_all(held).await;
+                        }
+                    }
                     if self
                         .settings_ask
                         .as_ref()
@@ -2438,6 +2506,20 @@ impl Conversation {
         {
             // This callback only observes. It never changes loading or supplies an input.
             let _ = self.write(&control_success(request_id, json!({}))).await;
+            // The file was read a moment ago: it joins what this process read when it started, so that a change
+            // of an import or a nested file restarts the process at the next boundary like one of a named file.
+            if let Some(path) = request
+                .get("input")
+                .and_then(|input| input.get("file_path"))
+                .and_then(Json::as_str)
+                .map(std::path::PathBuf::from)
+                .filter(|path| path.is_absolute())
+            {
+                if let Some(read) = &mut self.read_at_start {
+                    read.loaded(&path);
+                }
+                self.reported_loads.insert(path);
+            }
             if let Some(source) = request
                 .get("input")
                 .and_then(|input| crate::instruction_sources::loaded(input, &self.params.spec))
@@ -2537,6 +2619,38 @@ impl Conversation {
             };
             let _ = self.write(&control_success(&ask.control_id, answer)).await;
             return;
+        }
+        // A mode means the same when Orch's executor tools carry the work. The harness never asks before it reads
+        // a file, searches or stops a background command of its own, in any mode, a plan included; the executor's
+        // tools for these are answered here, and no person is asked.
+        if ask.is_free_by_executor() {
+            let _ = self
+                .write(&control_success(&ask.control_id, ask.allow()))
+                .await;
+            return;
+        }
+        // The harness's own `acceptEdits` allows its edit tools inside its working directory, so the executor's
+        // file changes inside the thread's directory are allowed here the same way a bypass is.
+        if self.turn.is_some()
+            && self
+                .live
+                .as_ref()
+                .is_some_and(|live| live.approval_mode == ApprovalMode::OnRequest && !live.plan)
+        {
+            let program = crate::sessions::through_executor(&self.params.spec).then(|| {
+                crate::sessions::working_directory(&self.params.setup, &self.params.spec)
+                    .display()
+                    .to_string()
+            });
+            if ask.is_edit_by_executor_inside(
+                &self.params.spec.settings.directory,
+                program.as_deref(),
+            ) {
+                let _ = self
+                    .write(&control_success(&ask.control_id, ask.allow()))
+                    .await;
+                return;
+            }
         }
         let ctx = ToolContext {
             outputs: None,
