@@ -420,69 +420,88 @@ async fn wait_for_lock(
 }
 
 #[tokio::test]
-async fn real_preference_and_inbox_receiver_waits_recheck_the_key_before_the_first_notice_effect() {
-    for boundary in ["preferences", "receiver"] {
-        for expired in [false, true] {
-            let scene = Scene::new(0, false).await;
-            let (_, secret) = key(&scene.desk, scene.own()).await;
-            sqlx::query(
-                "INSERT INTO notification_prefs(user_id) VALUES($1) ON CONFLICT DO NOTHING",
-            )
-            .bind(scene.reader.id())
-            .execute(&scene.desk.world.db.pool)
+async fn the_inbox_receivers_wait_rechecks_the_key_before_the_first_notice_effect() {
+    // The request waits at one place before its first effect: the receiver's Inbox row, which
+    // orders the receiver's feed and the absence of the notice. It reads the receiver's
+    // preferences and account without a lock, so only a lock on that row holds it.
+    for cut in ["none", "expired", "revoked"] {
+        let expired = cut == "expired";
+        let scene = Scene::new(0, false).await;
+        let (token, secret) = key(&scene.desk, scene.own()).await;
+        let mut holder = scene.desk.world.db.pool.begin().await.unwrap();
+        let pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+            .fetch_one(&mut *holder)
             .await
             .unwrap();
-            let mut holder = scene.desk.world.db.pool.begin().await.unwrap();
-            let pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
-                .fetch_one(&mut *holder)
-                .await
-                .unwrap();
-            let query = if boundary == "preferences" {
-                sqlx::query_scalar::<_, Id>(
-                    "SELECT user_id FROM notification_prefs WHERE user_id=$1 FOR UPDATE",
-                )
-                .bind(scene.reader.id())
-                .fetch_one(&mut *holder)
-                .await
-                .unwrap();
-                "%notification_prefs%"
+        sqlx::query_scalar::<_, Id>(
+            "SELECT user_id FROM user_inboxes WHERE user_id=$1 FOR NO KEY UPDATE",
+        )
+        .bind(scene.reader.id())
+        .fetch_one(&mut *holder)
+        .await
+        .unwrap();
+        let pending = tokio::spawn(notify(
+            scene.desk.world.app.clone(),
+            secret.clone(),
+            scene.document,
+            scene.reader.id(),
+        ));
+        wait_for_lock(&scene, &pending, pid, "%user_inboxes%FOR NO KEY UPDATE%").await;
+        let mut revoking = None;
+        match cut {
+            "expired" => scene.desk.world.advance(chrono::Duration::hours(2)),
+            "revoked" => {
+                // The request holds its key's row from its check to its effect, so a revoke made now
+                // cannot commit between the two: it waits for the request, which has used a live key.
+                let pool = scene.desk.world.db.pool.clone();
+                let at = scene.desk.world.now();
+                revoking = Some(tokio::spawn(async move {
+                    sqlx::query("UPDATE api_tokens SET revoked_at=$2 WHERE id=$1")
+                        .bind(token)
+                        .bind(at)
+                        .execute(&pool)
+                        .await
+                }));
+                tokio::time::timeout(std::time::Duration::from_secs(30), async {
+                    loop {
+                        let waiting: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock' AND query LIKE 'UPDATE api_tokens SET revoked_at%')")
+                            .fetch_one(&scene.desk.world.db.pool).await.unwrap();
+                        if waiting { break; }
+                        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                    }
+                }).await.unwrap();
+            }
+            _ => {}
+        }
+        holder.commit().await.unwrap();
+        let reply = tokio::time::timeout(std::time::Duration::from_secs(30), pending)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            reply.status,
+            if expired {
+                StatusCode::UNAUTHORIZED
             } else {
-                sqlx::query_scalar::<_, Id>("SELECT id FROM users WHERE id=$1 FOR NO KEY UPDATE")
-                    .bind(scene.reader.id())
-                    .fetch_one(&mut *holder)
-                    .await
-                    .unwrap();
-                "%FOR NO KEY UPDATE%"
-            };
-            let pending = tokio::spawn(notify(
+                StatusCode::NO_CONTENT
+            },
+            "{}",
+            String::from_utf8_lossy(&reply.raw)
+        );
+        assert_eq!(
+            count(&scene.desk, scene.reader.id()).await,
+            i64::from(!expired)
+        );
+        if let Some(revoking) = revoking {
+            revoking.await.unwrap().unwrap();
+            let after = notify(
                 scene.desk.world.app.clone(),
                 secret,
                 scene.document,
                 scene.reader.id(),
-            ));
-            wait_for_lock(&scene, &pending, pid, query).await;
-            if expired {
-                scene.desk.world.advance(chrono::Duration::hours(2));
-            }
-            holder.commit().await.unwrap();
-            let reply = tokio::time::timeout(std::time::Duration::from_secs(30), pending)
-                .await
-                .unwrap()
-                .unwrap();
-            assert_eq!(
-                reply.status,
-                if expired {
-                    StatusCode::UNAUTHORIZED
-                } else {
-                    StatusCode::NO_CONTENT
-                },
-                "{}",
-                String::from_utf8_lossy(&reply.raw)
-            );
-            assert_eq!(
-                count(&scene.desk, scene.reader.id()).await,
-                i64::from(!expired)
-            );
+            )
+            .await;
+            assert_eq!(after.status, StatusCode::UNAUTHORIZED);
         }
     }
 }
@@ -956,12 +975,14 @@ async fn chat_person_grants_and_notices_recheck_after_real_page_chat_and_receive
                     "%FROM chats%FOR UPDATE%"
                 }
                 _ => {
-                    sqlx::query("SELECT id FROM users WHERE id=$1 FOR NO KEY UPDATE")
-                        .bind(scene.reader.id())
-                        .fetch_one(&mut *blocker)
-                        .await
-                        .unwrap();
-                    "%FOR NO KEY UPDATE%"
+                    sqlx::query(
+                        "SELECT user_id FROM user_inboxes WHERE user_id=$1 FOR NO KEY UPDATE",
+                    )
+                    .bind(scene.reader.id())
+                    .fetch_one(&mut *blocker)
+                    .await
+                    .unwrap();
+                    "%user_inboxes%FOR NO KEY UPDATE%"
                 }
             };
             let pending = tokio::spawn(chat_grant_request(

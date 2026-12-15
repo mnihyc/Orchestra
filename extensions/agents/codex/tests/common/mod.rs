@@ -473,6 +473,18 @@ impl Rig {
         self.boot_with(start).await
     }
 
+    /// As [`Rig::boot_subscription`], with settings the program reads beside Orch's own (the adapter writes the
+    /// home's configuration file itself, so a file put there before the start is replaced).
+    pub async fn boot_subscription_with_config(
+        &mut self,
+        config: serde_json::Value,
+    ) -> AgentStarted {
+        let mut start = self.agent_start();
+        start.provider_kind = Some(orch_agent_contract::descriptor::ProviderKind::Subscription);
+        start.profile.config = config;
+        self.boot_with(start).await
+    }
+
     async fn boot_with(&mut self, start: AgentStart) -> AgentStarted {
         let started = self.adapter.start(start, self.sink.clone()).await.unwrap();
         if prefix_container_mode() {

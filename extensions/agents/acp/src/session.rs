@@ -600,6 +600,12 @@ impl Session {
             return;
         };
         let asked = approvals::permission(&view, params, &state.mapper.place());
+        // One of the executor's tools that only read: answered with the agent's own option for the one call. Nobody
+        // is asked and no approval is shown, in any mode.
+        if let Some(answer) = approvals::answer_without_a_person(&view, &asked) {
+            let _ = self.rpc.respond(&id, answer);
+            return;
+        }
         let request_ref = fresh_request_ref(&mut state, "perm", Some(view.id.as_str()));
         let event = SessionEvent::ApprovalRequested(ApprovalRequested {
             turn_id,

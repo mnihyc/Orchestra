@@ -37,7 +37,8 @@ export function FileChip({ source, presentation, reference, onOpen, bare = false
 }
 
 /** ImageThumb remains the family for visual attachments: bounded, lazy, and opening the normal viewer. */
-export function FileAttachment({ source, presentation, thumbnail = true }: { source: FileSource; presentation?: ChipPresentation; thumbnail?: boolean }) {
+/** `row`: a visual file stands as one row, a thumbnail of a control's height beside its name and size (the composer's ready files), not as a card. */
+export function FileAttachment({ source, presentation, thumbnail = true, row = false }: { source: FileSource; presentation?: ChipPresentation; thumbnail?: boolean; row?: boolean }) {
   const { t } = useTranslation();
   const [viewing, setViewing] = useState(false);
   const preview = useQuery({ ...previewQuery(source), enabled: false });
@@ -46,8 +47,9 @@ export function FileAttachment({ source, presentation, thumbnail = true }: { sou
   const viewer = defaultViewer(facts).id;
   const visual = viewer === 'image' || viewer === 'pdf' || viewer === 'media' && !facts.mediaType.startsWith('audio/');
   if (preview.isError && fileFailure(preview.error) === 'private') return <FileState state="private" />;
-  return <span className="inline-flex max-w-full flex-col items-start gap-1 align-top" data-file-attachment="">
-    {thumbnail && visual && size !== 'large' && presentation?.place !== 'compact' && <button type="button" aria-label={t('fileMedia.openFile', { name: source.name })} onClick={() => setViewing(true)} className="focus-inset block max-w-full rounded-md"><FilePreview source={source} /></button>}
+  const asRow = row && visual && thumbnail;
+  return <span className={cx('inline-flex max-w-full align-top', asRow ? 'items-center gap-2' : 'flex-col items-start gap-1')} data-file-attachment="">
+    {thumbnail && visual && size !== 'large' && presentation?.place !== 'compact' && <button type="button" aria-label={t('fileMedia.openFile', { name: source.name })} onClick={() => setViewing(true)} className="focus-inset block max-w-full rounded-md"><FilePreview source={source} small={asRow} /></button>}
     <FileChip source={source} presentation={presentation} />
     {imageDeliveryFragment(source.imageDelivery, t) !== undefined && <span className="text-xs text-text-muted">{imageDeliveryFragment(source.imageDelivery, t)}</span>}
     {viewing && <FileOverlay source={source} onClose={() => setViewing(false)} />}

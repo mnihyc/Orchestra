@@ -3,7 +3,9 @@
 //! **Permission.** `session/request_permission` names a tool call and offers options. The adapter shows what the
 //! call is (a command, a change of files, a plan to proceed with, or something else) with the agent's options as
 //! they are: each is allowed or refused, once or for good. The answer is the option's id, with the person's words
-//! in `_meta.orch.note` for an agent that reads them.
+//! in `_meta.orch.note` for an agent that reads them. A request for one of the tools of Orch's executor that only
+//! read is not shown: the adapter answers it with the agent's own option for the one call
+//! ([`answer_without_a_person`]).
 //!
 //! **Questions.** `elicitation/create` in form mode becomes questions: a field with a fixed set of values is a
 //! choice, a switch is Yes or No, a list of such values allows several, anything else is answered freely. What
@@ -188,6 +190,49 @@ pub fn permission(view: &ToolView, params: &Json, place: &Place<'_>) -> Permissi
         offered,
         tool_call_id: view.id.clone(),
     }
+}
+
+impl PermissionRequest {
+    /// The agent's own option that allows this one call and keeps nothing for later, where it offered one.
+    fn allow_once(&self) -> Option<&str> {
+        self.request
+            .options
+            .iter()
+            .find(|option| {
+                option.style == OptionStyle::Allow && option.scope == Some(OptionScope::Once)
+            })
+            .map(|option| option.id.as_str())
+    }
+}
+
+/// The answer the adapter gives by itself, with nobody asked, to a request to be allowed a tool of Orch's executor
+/// that only reads ([`Understood::free_by_executor`]): the agent's own option that allows the one call.
+///
+/// A mode means the same when the executor carries the work. A program does not ask before it reads a file where
+/// it works; to it the executor's tools are tools of a server like any other, which a program may ask for each
+/// time, and a thread whose tools run in its environment would then stop before every file it reads. What such a
+/// tool reaches is held by the executor and follows the thread's sandbox mode, so no path is judged here.
+///
+/// An option that lets the agent keep the permission for good is never chosen for it: where the agent offers no
+/// option for the one call, a person is asked as before. A plan to proceed with, a command and a change of files
+/// are a person's to decide as they were.
+#[must_use]
+pub fn answer_without_a_person(view: &ToolView, asked: &PermissionRequest) -> Option<Json> {
+    if asked.style != Style::Protocol
+        || view.kind == "switch_mode"
+        || !view.understood.free_by_executor()
+    {
+        return None;
+    }
+    let option_id = asked.allow_once()?.to_owned();
+    permission_answer(
+        asked,
+        &ApprovalDecision::Option {
+            option_id,
+            note: None,
+        },
+    )
+    .ok()
 }
 
 /// The plan a companion plugin put up for review, shown with Proceed and Keep planning.
@@ -817,6 +862,120 @@ mod tests {
             permission_cancelled(),
             json!({ "outcome": { "outcome": "cancelled" } })
         );
+    }
+
+    /// A request that offers these options, each `(id, kind)`.
+    fn offering(options: &[(&str, &str)]) -> Json {
+        json!({
+            "sessionId": "s", "toolCall": { "toolCallId": "call_1" },
+            "options": options.iter().map(|(id, kind)| json!({ "optionId": id, "name": id, "kind": kind })).collect::<Vec<_>>()
+        })
+    }
+
+    #[test]
+    fn a_read_by_the_executor_is_answered_with_the_agents_own_option_for_the_one_call() {
+        let program = program();
+        let place = place(&program);
+        // The option for good stands first: it is passed over, and the one for the call is taken.
+        let offered = offering(&[
+            ("always", "allow_always"),
+            ("once", "allow_once"),
+            ("no", "reject_once"),
+        ]);
+        let once = json!({ "outcome": { "outcome": "selected", "optionId": "once" } });
+        for tool in [
+            "Read",
+            "Glob",
+            "Grep",
+            "TaskStop",
+            "read",
+            "list",
+            "search",
+            "shell_output",
+            "shell_stop",
+        ] {
+            let view = view(
+                &format!("mcp__exec__{tool}"),
+                "other",
+                json!({ "file_path": "/etc/hosts" }),
+                &place,
+            );
+            let asked = permission(&view, &offered, &place);
+            assert_eq!(
+                answer_without_a_person(&view, &asked),
+                Some(once.clone()),
+                "{tool}"
+            );
+        }
+        // The usual two options: the one that allows is for the one call.
+        let read = view(
+            "mcp__exec__Read",
+            "other",
+            json!({ "file_path": "a.txt" }),
+            &place,
+        );
+        assert_eq!(
+            answer_without_a_person(&read, &permission(&read, &params(), &place)),
+            Some(json!({ "outcome": { "outcome": "selected", "optionId": "allow-once" } }))
+        );
+    }
+
+    #[test]
+    fn a_person_is_asked_where_the_agent_offers_no_option_for_the_one_call_and_for_everything_else()
+    {
+        let program = program();
+        let place = place(&program);
+        let read = view(
+            "mcp__exec__Read",
+            "other",
+            json!({ "file_path": "a.txt" }),
+            &place,
+        );
+        // Only for good, or only refusals, or nothing the adapter knows: the permission is not the adapter's to give.
+        for options in [
+            &[("always", "allow_always"), ("no", "reject_once")][..],
+            &[("no", "reject_once"), ("never", "reject_always")][..],
+            &[("odd", "something_else")][..],
+            &[][..],
+        ] {
+            let asked = permission(&read, &offering(options), &place);
+            assert_eq!(answer_without_a_person(&read, &asked), None, "{options:?}");
+        }
+        // A command and a change of files by the executor, the agent's own tools, the tools of another server and a
+        // tool of the executor that is not known are asked for as before.
+        for (name, kind) in [
+            ("mcp__exec__Bash", "other"),
+            ("mcp__exec__shell", "other"),
+            ("mcp__exec__Write", "other"),
+            ("mcp__exec__edit", "other"),
+            ("mcp__exec__Fetch", "other"),
+            ("bash", "other"),
+            ("write", "other"),
+            ("read_file", "read"),
+            ("find", "search"),
+            ("mcp__github__Read", "other"),
+            ("mystery", "other"),
+        ] {
+            let view = view(
+                name,
+                kind,
+                json!({ "command": "ls", "file_path": "a.txt" }),
+                &place,
+            );
+            let asked = permission(&view, &params(), &place);
+            assert_eq!(answer_without_a_person(&view, &asked), None, "{name}");
+        }
+        // A request to leave a mode is a plan to proceed with, whatever tool it names.
+        let mut plan = view("mcp__exec__Read", "switch_mode", json!({}), &place);
+        plan.content = vec![
+            json!({ "type": "content", "content": { "type": "text", "text": "# Plan\n1. a" } }),
+        ];
+        let asked = permission(&plan, &params(), &place);
+        assert_eq!(asked.request.request_kind, HarnessRequestKind::Plan);
+        assert_eq!(answer_without_a_person(&plan, &asked), None);
+        // A plan a plugin put up for review is answered in the plugin's words by a person only.
+        let review = plan_review(&json!({ "callId": "call_1", "plan": "# Plan" })).unwrap();
+        assert_eq!(answer_without_a_person(&read, &review), None);
     }
 
     #[test]
