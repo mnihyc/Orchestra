@@ -1,0 +1,5 @@
+test -p orch-api-core --test personal
+test -p orch-api-core --test profiles
+test -p orch-api-core --test admin_system
+test -p orch-api-core --test thread_opening_scopes
+test -p orch-db --lib

@@ -76,8 +76,9 @@ async fn make_host(world: &World, owner: Id, home: Option<Id>) -> (Id, Id) {
     .await
     .unwrap();
     if home.is_none() {
-        // Owners count through root membership; a system fixture needs its actual ordinary doors.
-        for permission in ["host.view", "host.use", "host.manage"] {
+        // Owners count through root membership; a system fixture needs its actual ordinary doors. Starting a
+        // resource of the system for its maker alone already names the maker in its Use row.
+        for permission in ["host.view", "host.manage"] {
             orch_db::queries::access::testing::add_entry(
                 &mut conn,
                 &orch_db::queries::access::PageKey::new("host", id, "live"),

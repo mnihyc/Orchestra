@@ -7,7 +7,7 @@ import { ALLOW_DENY, harnessApproval } from '../doubles/thread-rows.ts';
 import { settleAs } from './inbox-support.ts';
 import { ACME, addApproval, changeTree, expectAccessibleInBothThemes, PEOPLE, scenario, signIn } from './support.ts';
 
-const DOUBLE = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '41871'}`;
+const DOUBLE = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '31871'}`;
 /** These fixture controls have no external work; fail a stalled local answer within the normal test budget. */
 const CONTROL_TIMEOUT_MS = 10_000;
 const TITLE = 'Hunt the login bug with two helpers and keep the complete result available for review';
@@ -106,9 +106,10 @@ test('a decision, rename and removal update the existing home without detail or 
   const work = page.locator('[data-org-work]');
   const row = work.locator(`[data-work-thread="${ACME.repro}"]`);
   await expect(row.getByText('Waiting for your approval', { exact: true })).toBeVisible();
-  // Two quiet samples avoid counting the dependent first-load reads as work caused by this act.
+  // A second without a read on its way avoids counting the dependent first-load reads as work caused by this act: the left
+  // bar reads each level of its open branches only after the level above it has come (a gap of a few frames between them).
   let quiet = 0;
-  await expect.poll(() => { quiet = initialReads.size === 0 ? quiet + 1 : 0; return quiet; }, { timeout: CONTROL_TIMEOUT_MS }).toBeGreaterThanOrEqual(2);
+  await expect.poll(() => { quiet = initialReads.size === 0 ? quiet + 1 : 0; return quiet; }, { timeout: CONTROL_TIMEOUT_MS, intervals: [250] }).toBeGreaterThanOrEqual(4);
   const reads: string[] = [];
   page.on('request', (request) => { if (request.method() === 'GET' && request.url().includes('/api/v1/')) reads.push(request.url()); });
   await settleAs('home-deploy', 'grace');
