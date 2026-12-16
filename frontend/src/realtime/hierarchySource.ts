@@ -11,6 +11,8 @@ interface Reader {
 interface Source {
   reader:number|undefined;
   readers:Set<Reader>;
+  /** Who asked for each window of the feed, by the feed's number, and under which of its own: a frame goes to its reader at once, not after a look at every window of every reader. */
+  owners:Map<number,{reader:Reader;local:number}>;
   subscription:Subscription|null;
   control:FeedFrame|null;
   nextWindow:number;
@@ -21,26 +23,29 @@ export function followHierarchy(socket:Pick<RealtimeSocket,'subscribe'>,root:str
   const version=client.session.getState().readerVersion;
   let source=sources.get(socket);
   if(source!==undefined&&source.reader!==version){source.readers.clear();source.subscription?.unsubscribe();source.subscription=null;sources.delete(socket);source=undefined;}
-  if(source===undefined){source={reader:version,readers:new Set(),subscription:null,control:null,nextWindow:1};sources.set(socket,source);}
+  if(source===undefined){source={reader:version,readers:new Set(),owners:new Map(),subscription:null,control:null,nextWindow:1};sources.set(socket,source);}
   const held=source,reader:Reader={root,listener,windows:new Map()};held.readers.add(reader);
-  const pages=():HierarchyPage[]=>[...held.readers].flatMap((reader)=>{
-    const wanted=reader.listener.hierarchy?.()??[],ids=new Set(wanted.map((page)=>page.window));
-    for(const id of reader.windows.keys())if(!ids.has(id))reader.windows.delete(id);
-    return wanted.map((page)=>{
-      let window=reader.windows.get(page.window);
-      if(window===undefined){window=held.nextWindow++;reader.windows.set(page.window,window);}
-      return {window,root:reader.root,query:page.query};
+  const pages=():HierarchyPage[]=>{
+    held.owners.clear();
+    return [...held.readers].flatMap((reader)=>{
+      const wanted=reader.listener.hierarchy?.()??[],ids=new Set(wanted.map((page)=>page.window));
+      for(const id of reader.windows.keys())if(!ids.has(id))reader.windows.delete(id);
+      return wanted.map((page)=>{
+        let window=reader.windows.get(page.window);
+        if(window===undefined){window=held.nextWindow++;reader.windows.set(page.window,window);}
+        held.owners.set(window,{reader,local:page.window});
+        return {window,root:reader.root,query:page.query};
+      });
     });
-  });
+  };
   if(held.subscription===null) {
     held.subscription=socket.subscribe(hierarchyFeed(),{since:()=>null,hierarchy:pages,onFrame:(frame)=>{
       if(sources.get(socket)!==held||held.reader!==client.session.getState().readerVersion)return;
       if(frame.op==='subscribed'||frame.op==='error'&&frame.code==='too_many_subscriptions')held.control=frame;
       else if(frame.op==='resync'||frame.op==='closed'||frame.op==='error')held.control=null;
       if((frame.op==='event'||frame.op==='sync')&&typeof frame.data.window==='number') {
-        for(const reader of held.readers)for(const [local,window]of reader.windows)if(window===frame.data.window) {
-          reader.listener.onFrame({...frame,data:{...frame.data,window:local}});return;
-        }
+        const owner=held.owners.get(frame.data.window);
+        if(owner!==undefined&&held.readers.has(owner.reader))owner.reader.listener.onFrame({...frame,data:{...frame.data,window:owner.local}});
         return;
       }
       for(const reader of [...held.readers])if(held.readers.has(reader))reader.listener.onFrame(frame);

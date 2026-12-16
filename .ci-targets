@@ -1,0 +1,4 @@
+test -p orch-api-core --test call_recovery
+test -p orch-api-core --test provider_policy
+test -p orch-api-core --test provider_harness
+test -p orch-api-core --test imports_history

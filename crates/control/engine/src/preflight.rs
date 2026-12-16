@@ -210,6 +210,8 @@ struct Plan {
     passed: Vec<caps::Passed>,
     /// The bypass of the input as it stands after the entries that no longer hold are dropped.
     bypass: Option<Json>,
+    /// The member of a model pool that serves the turn, when the thread is bound to a pool.
+    pool: Option<orch_db::queries::model_pools::TurnPool>,
 }
 
 fn parse_arrangement(word: Option<&str>) -> Option<ArrangementType> {
@@ -834,9 +836,21 @@ impl Engine {
                 return Ok(Outcome::Blocked(blocked));
             };
 
-            let actual_settings =
+            let mut actual_settings =
                 Self::preflight_phase(|| crate::inputs::settings_for(unit.conn, &input, &settings))
                     .await?;
+            // A thread bound to a model pool runs this turn on the member the pool's policy chooses now.
+            let pooled = match Self::preflight_phase(|| {
+                self.pooled_member(unit, &thread, &input, &settings, &mut actual_settings)
+            })
+            .await?
+            {
+                Err(blocked) => {
+                    Self::preflight_phase(|| self.block(unit, &thread, &blocked)).await?;
+                    return Ok(Outcome::Blocked(blocked));
+                }
+                Ok(pooled) => pooled,
+            };
             let settings = &actual_settings;
             if Self::preflight_phase(|| {
                 crate::native_actions::hold_invalid(
@@ -854,7 +868,7 @@ impl Engine {
                 continue;
             }
             let mut plan = match Self::preflight_phase(|| {
-                self.check_binding(unit, &thread, Some(&input), settings)
+                self.check_binding(unit, &thread, Some(&input), settings, pooled.as_ref())
             })
             .await?
             {
@@ -864,6 +878,7 @@ impl Engine {
                 }
                 Ok(plan) => plan,
             };
+            plan.pool = pooled;
             if Self::preflight_phase(|| {
                 crate::background_wake::running(unit.conn, Some(thread_id), None, None)
             })
@@ -1111,7 +1126,7 @@ impl Engine {
             return Ok(None);
         }
         Ok(self
-            .check_binding(unit, thread, None, settings)
+            .check_binding(unit, thread, None, settings, None)
             .await?
             .err())
     }
@@ -1178,11 +1193,17 @@ impl Engine {
                 .access
                 .provider_use(&mut *unit.conn, &request)
                 .await?;
-            return Ok(if answer.is_allowed() {
-                Person::Fine
-            } else {
-                Person::Held
-            });
+            return Ok(
+                if answer.is_allowed()
+                    || self
+                        .pool_serves(unit, thread, settings, thread.owner_id)
+                        .await?
+                {
+                    Person::Fine
+                } else {
+                    Person::Held
+                },
+            );
         };
         let callers = match authority {
             Some(authority) => {
@@ -1294,11 +1315,14 @@ impl Engine {
             .access
             .provider_use(unit.conn, &ask(author))
             .await?;
-        Ok(if answer.is_allowed() {
-            Person::Fine
-        } else {
-            Person::NeedsModel
-        })
+        // A thread bound to a model pool is served by the pool's members: one the pool lends them serves too.
+        Ok(
+            if answer.is_allowed() || self.pool_serves(unit, thread, settings, author).await? {
+                Person::Fine
+            } else {
+                Person::NeedsModel
+            },
+        )
     }
 
     /// Read the ordinary input's current Use answer for capability metadata. This has no
@@ -1473,6 +1497,258 @@ impl Engine {
     }
 
     /// Checks 2 to 12, in their order. The first that fails is the answer.
+    /// Whether the model pool a thread is bound to has a member of the thread's provider that `person` is served by:
+    /// one they use themselves, or the pool lends them. A thread bound to a model has no pool to ask.
+    async fn pool_serves(
+        &self,
+        unit: &mut Unit<'_>,
+        thread: &ThreadRow,
+        settings: &Resolved,
+        person: Id,
+    ) -> Result<bool, EngineError> {
+        let Some(bound) =
+            orch_db::queries::model_pools::of_thread(&mut *unit.conn, thread.node_id).await?
+        else {
+            return Ok(false);
+        };
+        let Some(provider) = thread.provider_id else {
+            return Ok(false);
+        };
+        self.pool_has_server(
+            &mut *unit.conn,
+            &crate::binding::model_pool::Pick {
+                node: thread.node_id,
+                pool: bound.pool_id,
+                caller: Caller::session(person).with_admin_mode(false),
+                request: new_id(),
+                provider: Some(provider),
+                switch_from: None,
+                effort: settings.effort.as_deref(),
+                models_allowed: settings.models_allowed.as_deref(),
+                environment: thread.environment_id,
+                source: Json::Null,
+            },
+        )
+        .await
+    }
+
+    /// The member of a pool that serves the turn runs on another provider than the thread's session: the thread is
+    /// switched to it by the ordinary switch (the one a recovery to another provider starts), the input waits
+    /// behind it, and the turn starts on the other side once the thread stands there. A switch made for this input
+    /// to this member before is not made again: while it runs the thread stays held, and one that did not finish
+    /// says why.
+    async fn switch_to_pool_member(
+        &self,
+        unit: &mut Unit<'_>,
+        thread: &ThreadRow,
+        input: &InputRow,
+        served: &orch_db::queries::model_pools::TurnPool,
+        driving: &crate::inputs::InputCallers,
+    ) -> Result<Result<Option<orch_db::queries::model_pools::TurnPool>, Blocked>, EngineError> {
+        let held = || {
+            Blocked::new(
+                crate::locks::SWITCHING,
+                "It is being switched to another provider, profile or environment; what is sent to it waits.",
+            )
+        };
+        let preflight = crate::ids::derived(
+            "pool.switch",
+            &[
+                thread.node_id.as_bytes(),
+                input.id.as_bytes(),
+                served.provider_id.as_bytes(),
+                served.model.as_bytes(),
+            ],
+        );
+        let earlier: Option<(String, Option<Json>)> = sqlx::query_as(
+            "SELECT state, error FROM jobs WHERE kind='thread_fork' AND node_id=$1 AND plan->>'preflight_id'=$2
+              ORDER BY created_at DESC LIMIT 1",
+        )
+        .bind(thread.node_id)
+        .bind(preflight.to_string())
+        .fetch_optional(&mut *unit.conn)
+        .await
+        .map_err(orch_db::DbError::from)?;
+        match earlier {
+            Some((state, _)) if matches!(state.as_str(), "queued" | "running") => {
+                return Ok(Err(held()));
+            }
+            Some((state, error)) if state != "succeeded" => {
+                let why = error
+                    .as_ref()
+                    .and_then(|error| error.get("message"))
+                    .and_then(Json::as_str)
+                    .unwrap_or("it did not finish");
+                return Ok(Err(Blocked::new(
+                    "error",
+                    format!(
+                        "Switching to {} for {} did not finish: {why}",
+                        served.model, served.pool_name
+                    ),
+                )));
+            }
+            _ => {}
+        }
+        let Some(choice) = served.choice_id else {
+            return Err(EngineError::unreadable(
+                "the pool's member was chosen without a recorded choice",
+            ));
+        };
+        let request: orch_api_contract::forks::ForkRequest =
+            serde_json::from_value(serde_json::json!({
+                "result": "replace",
+                "to": {"provider_id": served.provider_id, "model": served.model},
+                "history": {"mode": "all"},
+            }))?;
+        let started = self
+            .start_input_switch(
+                unit,
+                thread,
+                crate::calls::InputSwitch {
+                    input_id: input.id,
+                    actor: driving.user(),
+                    captured: driving.captured(),
+                    request: &request,
+                    pool: Some(crate::calls::InputPool {
+                        choice,
+                        provider: served.provider_id,
+                        model: served.model.clone(),
+                    }),
+                    preflight,
+                },
+            )
+            .await;
+        Ok(Err(match started {
+            Ok(_) => {
+                self.kick();
+                held()
+            }
+            Err(error) => Blocked::new(
+                "error",
+                format!(
+                    "The thread could not be switched to {} for {}: {error}",
+                    served.model, served.pool_name
+                ),
+            ),
+        }))
+    }
+
+    /// The member of the model pool a thread is bound to that serves the turn of `input`, chosen by the pool's policy
+    /// now (once for the input: the same input asks again and gets the same member). The settings the turn is
+    /// checked against take its model, and the thread's own model setting follows it, as a change of model does. A
+    /// thread bound to a model, not a pool, is left as it is; when no member can serve, the turn does not start and
+    /// the pool's members say why.
+    async fn pooled_member(
+        &self,
+        unit: &mut Unit<'_>,
+        thread: &ThreadRow,
+        input: &InputRow,
+        base: &Resolved,
+        settings: &mut Resolved,
+    ) -> Result<Result<Option<orch_db::queries::model_pools::TurnPool>, Blocked>, EngineError> {
+        use crate::binding::model_pool::{Pick, Picked, no_member_sentence};
+        let Some(bound) =
+            orch_db::queries::model_pools::of_thread(&mut *unit.conn, thread.node_id).await?
+        else {
+            return Ok(Ok(None));
+        };
+        // An input that asks for a model of its own keeps it.
+        if settings.model != base.model {
+            return Ok(Ok(None));
+        }
+        let Some(provider) = thread.provider_id else {
+            return Ok(Ok(None));
+        };
+        let caller =
+            Caller::session(input.author_id.unwrap_or(thread.owner_id)).with_admin_mode(false);
+        // The member that the policy chooses may run on another provider than the thread's session: the thread is
+        // then switched to it, as it is by a person, for an input that has someone to switch it for.
+        let switchable = crate::inputs::input_author_caller(
+            unit,
+            thread.node_id,
+            input,
+            self.inner.clock.as_ref(),
+        )
+        .await?;
+        let picked = self
+            .pick_pool_member(
+                &mut *unit.conn,
+                &Pick {
+                    node: thread.node_id,
+                    pool: bound.pool_id,
+                    caller,
+                    request: crate::ids::derived(
+                        "pool.turn",
+                        &[thread.node_id.as_bytes(), input.id.as_bytes()],
+                    ),
+                    provider: if switchable.is_some() {
+                        None
+                    } else {
+                        Some(provider)
+                    },
+                    switch_from: switchable.as_ref().map(|_| provider),
+                    effort: settings.effort.as_deref(),
+                    models_allowed: settings.models_allowed.as_deref(),
+                    environment: thread.environment_id,
+                    source: serde_json::json!({
+                        "kind": "turn",
+                        "node": thread.node_id,
+                        "purpose": "agent",
+                        "input": input.id,
+                    }),
+                },
+            )
+            .await?;
+        match picked {
+            Picked::Member(served) if served.provider_id != provider => {
+                let Some(driving) = switchable else {
+                    return Err(EngineError::unreadable(
+                        "a member of another provider was chosen for a thread that cannot be switched",
+                    ));
+                };
+                self.switch_to_pool_member(unit, thread, input, &served, &driving)
+                    .await
+            }
+            Picked::Member(served) => {
+                if settings.model.as_deref() != Some(served.model.as_str()) {
+                    let at = unit.now();
+                    let written = orch_settings::write::write(
+                        &mut *unit.conn,
+                        &orch_settings::write::Write {
+                            actor: orch_db::audit::Actor::System,
+                            target: orch_settings::Target::Node(thread.node_id),
+                            key: setting_keys::AGENT_MODEL,
+                            value: Json::String(served.model.clone()),
+                            locked: None,
+                            expected_revision: None,
+                            may_lock: false,
+                            origin: &orch_db::audit::Origin::default(),
+                        },
+                        at,
+                    )
+                    .await;
+                    if let Err(error) = written {
+                        tracing::warn!(thread = %thread.node_id, %error, "the pool's member could not be written as the thread's model");
+                    }
+                    settings.model = Some(served.model.clone());
+                }
+                Ok(Ok(Some(served)))
+            }
+            Picked::None { pool, members } => {
+                let mut names = std::collections::HashMap::new();
+                for (provider, _, _) in &members {
+                    if let Some(row) = resources::provider(&mut *unit.conn, *provider).await? {
+                        names.insert(*provider, row.name);
+                    }
+                }
+                Ok(Err(Blocked::new(
+                    "model_not_allowed",
+                    no_member_sentence(&pool, &members, &names),
+                )))
+            }
+        }
+    }
+
     /// Checks 2 to 11 for the input that would start the turn; without an input, what the thread itself stands on
     /// (a block whose cause is the thread's binding or its place is looked at again though nothing waits): no
     /// limit was let past, no recovery trial is reserved, and the thread's owner is the one whose entry counts.
@@ -1482,6 +1758,7 @@ impl Engine {
         thread: &ThreadRow,
         input: Option<&InputRow>,
         settings: &Resolved,
+        pooled: Option<&orch_db::queries::model_pools::TurnPool>,
     ) -> Result<Result<Plan, Blocked>, EngineError> {
         let conn = &mut *unit.conn;
         // 2
@@ -1562,6 +1839,21 @@ impl Engine {
             _ => false,
         };
         if !crate::providers::request_status_available(&provider.status) && !trial {
+            if provider.status == "needs_setup"
+                && provider.kind == "subscription"
+                && provider.status_detail.is_some()
+            {
+                // Its sign-in lapsed or was found missing, and the program may have renewed it since it was last
+                // asked: ask once more now (a minute's read bound applies), and the thread goes on by itself when
+                // the answer is a sign-in.
+                let engine = self.clone();
+                let provider_id = provider.id;
+                tokio::spawn(async move {
+                    if let Err(error) = engine.refresh_provider(provider_id).await {
+                        tracing::debug!(%provider_id, %error, "the provider could not be asked again at a start");
+                    }
+                });
+            }
             return Ok(Err(Blocked::new(
                 "provider_unavailable",
                 crate::providers::unavailable_detail(&provider),
@@ -1710,12 +2002,6 @@ impl Engine {
             return Ok(Err(Blocked::new("binding_invalid", why)));
         }
         // 9
-        if let Some(why) = self
-            .bypass_environment(conn, environment.id, settings.approval_mode)
-            .await?
-        {
-            return Ok(Err(Blocked::new("binding_invalid", why)));
-        }
         if let Some(blocked) =
             environment_unavailable(&environment, machine_of_environment.as_ref())
         {
@@ -1739,7 +2025,7 @@ impl Engine {
             offers,
             settings,
             entry: self
-                .entry_arrangements(unit, thread, input, &provider, settings)
+                .entry_arrangements(unit, thread, input, &provider, settings, pooled)
                 .await?,
             colocated,
             runtime,
@@ -1920,6 +2206,7 @@ impl Engine {
             allowance: None,
             passed: Vec::new(),
             bypass: None,
+            pool: None,
         }))
     }
 
@@ -1949,6 +2236,7 @@ impl Engine {
         input: Option<&InputRow>,
         provider: &ProviderRow,
         settings: &Resolved,
+        pooled: Option<&orch_db::queries::model_pools::TurnPool>,
     ) -> Result<Option<Vec<ArrangementType>>, EngineError> {
         let person = input.and_then(InputRow::answers).unwrap_or(thread.owner_id);
         let purpose = match crate::inputs::saved_authority(
@@ -1970,23 +2258,48 @@ impl Engine {
             &caller,
         )
         .await?;
-        let answer = self
+        let ask = |pool| ProviderUse {
+            pool,
+            purpose,
+            person,
+            node: thread.node_id,
+            provider: provider.id,
+            model: settings.model.as_deref(),
+            effort: settings.effort.as_deref(),
+            runs_in: RunsIn::of(thread.environment_id),
+        };
+        let mut answer = self
             .inner
             .access
-            .provider_use(
-                &mut *unit.conn,
-                &ProviderUse {
-                    pool: pool.as_ref(),
-                    purpose,
-                    person,
-                    node: thread.node_id,
-                    provider: provider.id,
-                    model: settings.model.as_deref(),
-                    effort: settings.effort.as_deref(),
-                    runs_in: RunsIn::of(thread.environment_id),
-                },
-            )
+            .provider_use(&mut *unit.conn, &ask(pool.as_ref()))
             .await?;
+        // A member that the pool lends to the person serves the turn as their own use of it would.
+        if matches!(answer, Answer::Refused(_))
+            && pool.is_none()
+            && let Some(served) = pooled.filter(|served| {
+                served.provider_id == provider.id
+                    && Some(served.model.as_str()) == settings.model.as_deref()
+            })
+            && let Some(choice) = served.choice_id
+        {
+            let lent = crate::resource_choice::ProviderSelection::load(
+                &mut *unit.conn,
+                choice,
+                thread.node_id,
+                provider.id,
+                settings.model.as_deref(),
+                orch_access_contract::permissions::UsagePurpose::Turn,
+                &caller,
+            )
+            .await;
+            if let Ok(lent) = lent {
+                answer = self
+                    .inner
+                    .access
+                    .provider_use(&mut *unit.conn, &ask(Some(&lent)))
+                    .await?;
+            }
+        }
         Ok(match answer {
             Answer::Allowed { arrangements } => arrangements,
             // Nothing says what the entries allow: the types in which the credential stays, and a
@@ -2075,6 +2388,9 @@ impl Engine {
             seq,
         )
         .await?;
+        if let Some(served) = &plan.pool {
+            orch_db::queries::model_pools::record_turn(&mut *unit.conn, turn.id, served).await?;
+        }
         crate::background_wake::record_overlap(unit, thread, input.answers(), turn.id).await?;
         crate::background_wake::bind_turn(unit, input, turn.id).await?;
         self.bind_before(unit, thread, input, &plan.environment, &turn)

@@ -7,6 +7,8 @@ import type { SettingsTarget } from '@/api/settings';
 import type { SettingReach } from '@/generated/api-types';
 
 export type SettingReachTarget = Extract<SettingsTarget, { kind: 'node' | 'system' }>;
+/** The settings whose change reaches the work below a place later than the save: the server counts who with the reach. */
+export const APPLICATION_KEYS: ReadonlySet<string> = new Set(['agents.skills', 'mcp.enabled', 'env.mounts', 'env.template_id']);
 export const settingReachKey = (target: SettingReachTarget, key: string, snapshot: string) =>
   ['setting-reach', target.kind, target.kind === 'node' ? target.id : 'system', key, snapshot] as const;
 

@@ -9,7 +9,7 @@
 //! Nothing here decides anything. A row that is not stored is not returned,
 //! and a removed entry is returned by nothing but what asks for the record.
 
-use super::read_facts::with_snapshot;
+use super::read_facts::with_authority;
 use crate::{Conn, DbError};
 use chrono::{DateTime, Utc};
 use orch_types::{Id, Json};
@@ -324,7 +324,7 @@ pub async fn roles_in_places(
     places.sort_unstable();
     places.dedup();
     let mut result = Vec::new();
-    let missing = with_snapshot(conn, |facts| {
+    let missing = with_authority(conn, |facts| {
         let mut missing = Vec::new();
         for id in &places {
             match facts.roles.get(&(now, *id)) {
@@ -350,7 +350,7 @@ pub async fn roles_in_places(
     .fetch_all(&mut *conn)
     .await?;
     if let Some(missing) = missing {
-        let _ = with_snapshot(conn, |facts| {
+        let _ = with_authority(conn, |facts| {
             for id in missing {
                 facts.roles.entry((now, id)).or_default();
             }
@@ -472,7 +472,7 @@ pub async fn owner_entries(conn: &mut Conn, objects: &[PageKey]) -> Result<Vec<E
         .map(|page| (page.object_kind.clone(), page.object_id))
         .collect();
     let mut result = Vec::new();
-    let missing = with_snapshot(conn, |facts| {
+    let missing = with_authority(conn, |facts| {
         let mut missing = Vec::new();
         for key in &keys {
             match facts.owners.get(key) {
@@ -505,7 +505,7 @@ pub async fn owner_entries(conn: &mut Conn, objects: &[PageKey]) -> Result<Vec<E
     .fetch_all(&mut *conn)
     .await?;
     if let Some(missing) = missing {
-        let _ = with_snapshot(conn, |facts| {
+        let _ = with_authority(conn, |facts| {
             for key in missing {
                 facts.owners.entry(key).or_default();
             }
@@ -728,6 +728,7 @@ pub async fn count_page_change(
     by: Option<Id>,
     at: DateTime<Utc>,
 ) -> Result<i64, DbError> {
+    crate::pool::discard_attempt_facts();
     Ok(sqlx::query_scalar(
         "INSERT INTO permission_rows (object_kind, object_id, page, profile, permission, updated_by, updated_at)
          VALUES ($1, $2, $3, 'any', $4, $5, $6)
@@ -769,6 +770,7 @@ pub async fn write_row(
     by: Option<Id>,
     at: DateTime<Utc>,
 ) -> Result<(), DbError> {
+    crate::pool::discard_attempt_facts();
     sqlx::query(
         "INSERT INTO permission_rows (object_kind, object_id, page, profile, permission, inherit, locked, updated_by, updated_at)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
@@ -834,6 +836,7 @@ pub async fn insert_entry_for_share(
     entry: &NewEntry<'_>,
     share_inside: Option<bool>,
 ) -> Result<(), DbError> {
+    crate::pool::discard_attempt_facts();
     sqlx::query(
         "INSERT INTO permission_entries (id, object_kind, object_id, page, profile, permission, holder_kind, holder_id,
                                          holder_role, options, expires_at, note, source, created_by, created_at, share_inside)
@@ -1009,6 +1012,7 @@ pub async fn rewrite_entry(
     note: &str,
     renewed_at: Option<DateTime<Utc>>,
 ) -> Result<bool, DbError> {
+    crate::pool::discard_attempt_facts();
     let done = sqlx::query(
         "UPDATE permission_entries SET options = $2, expires_at = $3, note = $4,
                 renewed_at = CASE WHEN expires_at IS DISTINCT FROM $3 THEN COALESCE($5, renewed_at) ELSE renewed_at END,
@@ -1033,6 +1037,7 @@ pub async fn remove_entry(
     by: Id,
     at: DateTime<Utc>,
 ) -> Result<bool, DbError> {
+    crate::pool::discard_attempt_facts();
     let done = sqlx::query(
         "UPDATE permission_entries SET removed_at = $3, removed_by = $2, revision = revision + 1
           WHERE id = $1 AND removed_at IS NULL",
@@ -1054,6 +1059,7 @@ pub async fn reset_page(
     by: Id,
     at: DateTime<Utc>,
 ) -> Result<Vec<Id>, DbError> {
+    crate::pool::discard_attempt_facts();
     sqlx::query(
         "UPDATE permission_rows SET inherit = true, locked = false, updated_by = $4, updated_at = $5,
                                     revision = revision + 1
@@ -1108,6 +1114,8 @@ pub async fn epoch(conn: &mut Conn) -> Result<i64, DbError> {
 /// the counter's row is locked for a commit, never for a request. What is
 /// returned is the epoch the change takes unless another one commits first.
 pub async fn bump_epoch(conn: &mut Conn) -> Result<i64, DbError> {
+    // Whatever scope the change has, and whether or not the epoch moves: a writer's attempt reads again what it read.
+    crate::pool::discard_attempt_facts();
     // A change of existing authority also moves the authorization epochs of its scope (its request's root org,
     // or the system's) at commit, where every write that decided under them checks them. Births only add a
     // fresh object's authority and move the cache alone. Personal credentials are checked from their locked
@@ -1130,6 +1138,7 @@ pub async fn bump_epoch(conn: &mut Conn) -> Result<i64, DbError> {
 /// The caller has pinned that object's identity/home in its transaction. Only
 /// this mutation uses the supplied scope; later writes retain the caller's scope.
 pub async fn bump_epoch_in_root(conn: &mut Conn, root: Id) -> Result<i64, DbError> {
+    crate::pool::discard_attempt_facts();
     if !super::transaction_guard::in_transaction(conn) {
         return Err(DbError::Rule {
             constraint: "scoped_authority_requires_transaction".into(),
@@ -1354,6 +1363,7 @@ pub async fn lock_group(conn: &mut Conn, group: Id) -> Result<Option<i64>, DbErr
 }
 
 async fn touch_group(conn: &mut Conn, group: Id) -> Result<(), DbError> {
+    crate::pool::discard_attempt_facts();
     sqlx::query("UPDATE groups SET revision=revision+1 WHERE id=$1")
         .bind(group)
         .execute(conn)
@@ -1368,6 +1378,7 @@ async fn insert_group_holder(
     by: Id,
     at: DateTime<Utc>,
 ) -> Result<bool, DbError> {
+    crate::pool::discard_attempt_facts();
     lock_group(conn, group).await?;
     let changed = sqlx::query("INSERT INTO group_members (group_id, user_id, member_group_id, member_node_id, member_org_id, member_role, added_by, added_at)
                  VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT DO NOTHING")
@@ -1397,6 +1408,7 @@ pub async fn remove_group_holder(
     group: Id,
     holder: &GroupHolderRow,
 ) -> Result<bool, DbError> {
+    crate::pool::discard_attempt_facts();
     lock_group(conn, group).await?;
     let changed = sqlx::query("DELETE FROM group_members WHERE group_id = $1 AND user_id IS NOT DISTINCT FROM $2::uuid
         AND member_group_id IS NOT DISTINCT FROM $3::uuid AND member_node_id IS NOT DISTINCT FROM $4::uuid
@@ -1755,6 +1767,7 @@ pub struct NewRole<'a> {
 /// longer counts. Holding the same role there, or a lasting role when this
 /// one lasts too, is a taken unique value.
 pub async fn put_role(conn: &mut Conn, new: &NewRole<'_>) -> Result<(), DbError> {
+    crate::pool::discard_attempt_facts();
     sqlx::query(
         "UPDATE node_roles SET removed_at = $4, removed_by = $5, revision = revision + 1
           WHERE node_id = $1 AND subject_kind = $2 AND subject_id = $3 AND removed_at IS NULL
@@ -1807,6 +1820,7 @@ pub async fn change_role(
     change: &RoleChange<'_>,
     expected: i64,
 ) -> Result<Option<RoleRow>, DbError> {
+    crate::pool::discard_attempt_facts();
     Ok(sqlx::query_as(concat!(
         "UPDATE node_roles SET role = COALESCE($2, role),
                 expires_at = CASE WHEN $3 THEN $4 ELSE expires_at END,
@@ -1832,6 +1846,7 @@ pub async fn remove_role(
     by: Id,
     at: DateTime<Utc>,
 ) -> Result<bool, DbError> {
+    crate::pool::discard_attempt_facts();
     let done = sqlx::query(
         "UPDATE node_roles SET removed_at = $3, removed_by = $2, revision = revision + 1
           WHERE id = $1 AND removed_at IS NULL",
@@ -1856,6 +1871,7 @@ pub async fn add_member(
     invited_by: Option<Id>,
     at: DateTime<Utc>,
 ) -> Result<(), DbError> {
+    crate::pool::discard_attempt_facts();
     sqlx::query(
         "INSERT INTO org_members (org_id, user_id, domain_id, joined_at, invited_by)
          VALUES ($1, $2, $3, $4, $5)",
@@ -1901,6 +1917,7 @@ pub async fn create_group_before<E: From<DbError>>(
     at: DateTime<Utc>,
     before: impl FnOnce() -> Result<(), E>,
 ) -> Result<(), E> {
+    crate::pool::discard_attempt_facts();
     before()?;
     sqlx::query(
         "INSERT INTO groups (id, org_id, name, description, created_by, created_at, updated_at)
@@ -1926,6 +1943,7 @@ pub async fn change_group(
     description: Option<&str>,
     at: DateTime<Utc>,
 ) -> Result<(), DbError> {
+    crate::pool::discard_attempt_facts();
     sqlx::query(
         "UPDATE groups SET name = COALESCE($2, name), description = COALESCE($3, description), updated_at = $4
           WHERE id = $1",
@@ -1948,6 +1966,7 @@ pub async fn delete_group(
     by: Id,
     at: DateTime<Utc>,
 ) -> Result<(i64, i64), DbError> {
+    crate::pool::discard_attempt_facts();
     let roles = sqlx::query(
         "UPDATE node_roles SET removed_at = $3, removed_by = $2, revision = revision + 1
           WHERE subject_kind = 'group' AND subject_id = $1 AND removed_at IS NULL",
@@ -2195,6 +2214,7 @@ pub async fn suspend_member(
     by: Id,
     at: DateTime<Utc>,
 ) -> Result<(), DbError> {
+    crate::pool::discard_attempt_facts();
     sqlx::query(
         "INSERT INTO org_suspensions (org_id, user_id, reason, suspended_by, suspended_at)
          VALUES ($1, $2, $3, $4, $5)",
@@ -2211,6 +2231,7 @@ pub async fn suspend_member(
 
 /// Lifts a suspension; the answer says whether there was one.
 pub async fn end_suspension(conn: &mut Conn, org: Id, user: Id) -> Result<bool, DbError> {
+    crate::pool::discard_attempt_facts();
     let done = sqlx::query("DELETE FROM org_suspensions WHERE org_id = $1 AND user_id = $2")
         .bind(org)
         .bind(user)
@@ -2558,6 +2579,7 @@ async fn end_membership_rows(
     at: DateTime<Utc>,
     owned: Vec<OwnedNode>,
 ) -> Result<Ended, DbError> {
+    crate::pool::discard_attempt_facts();
     let mut ended = Ended::default();
     for node in owned {
         sqlx::query(
@@ -2708,6 +2730,7 @@ pub async fn move_member(
     by: Id,
     at: DateTime<Utc>,
 ) -> Result<String, DbError> {
+    crate::pool::discard_attempt_facts();
     sqlx::query(
         "UPDATE node_roles SET removed_at = $4, removed_by = $3, revision = revision + 1
           WHERE node_id = $1 AND subject_kind = 'user' AND subject_id = $2 AND removed_at IS NULL",
@@ -2796,6 +2819,7 @@ pub async fn copy_page(
     by: Id,
     at: DateTime<Utc>,
 ) -> Result<(u64, u64), DbError> {
+    crate::pool::discard_attempt_facts();
     let rows = sqlx::query(
         "INSERT INTO permission_rows (object_kind, object_id, page, profile, permission, inherit, locked,
                                       updated_by, updated_at)
@@ -2860,6 +2884,7 @@ pub struct PersonRole<'a> {
 
 /// Gives the person a role of their own in the place, and returns the giving.
 pub async fn give_role_to_person(conn: &mut Conn, role: &PersonRole<'_>) -> Result<Id, DbError> {
+    crate::pool::discard_attempt_facts();
     let id = orch_types::new_id();
     sqlx::query(
         "INSERT INTO node_roles (id, node_id, subject_kind, subject_id, role, expires_at, note, created_by,
@@ -2881,6 +2906,7 @@ pub async fn give_role_to_person(conn: &mut Conn, role: &PersonRole<'_>) -> Resu
 
 /// Takes the giving `role` away, by `by` at `at`, and counts the change.
 pub async fn end_role(conn: &mut Conn, role: Id, by: Id, at: DateTime<Utc>) -> Result<(), DbError> {
+    crate::pool::discard_attempt_facts();
     sqlx::query(
         "UPDATE node_roles SET removed_at = $3, removed_by = $2, revision = revision + 1
           WHERE id = $1 AND removed_at IS NULL",
@@ -2895,6 +2921,7 @@ pub async fn end_role(conn: &mut Conn, role: Id, by: Id, at: DateTime<Utc>) -> R
 
 /// Makes the giving `role` the role `to`, and counts the change.
 pub async fn set_role(conn: &mut Conn, role: Id, to: &str) -> Result<(), DbError> {
+    crate::pool::discard_attempt_facts();
     sqlx::query("UPDATE node_roles SET role = $2, revision = revision + 1 WHERE id = $1")
         .bind(role)
         .bind(to)
@@ -2926,6 +2953,7 @@ pub async fn set_domain(
     by: Id,
     at: DateTime<Utc>,
 ) -> Result<bool, DbError> {
+    crate::pool::discard_attempt_facts();
     Ok(sqlx::query(
         "UPDATE org_members SET domain_id = $3, moved_at = $5, moved_by = $4
           WHERE org_id = $1 AND user_id = $2",
@@ -3006,6 +3034,7 @@ pub async fn begin_trial(conn: &mut Conn) -> Result<Trial<'_>, DbError> {
 
 /// Ends the trial and undoes everything written in it.
 pub async fn end_trial(trial: Trial<'_>) -> Result<(), DbError> {
+    crate::pool::discard_attempt();
     Ok(trial.rollback().await?)
 }
 
@@ -3020,6 +3049,7 @@ pub mod testing {
 
     /// Makes `user` a system admin.
     pub async fn make_system_admin(conn: &mut Conn, user: Id) -> Result<(), DbError> {
+        crate::pool::discard_attempt_facts();
         sqlx::query("UPDATE users SET is_system_admin = true WHERE id = $1")
             .bind(user)
             .execute(conn)
@@ -3035,6 +3065,7 @@ pub mod testing {
         user: Id,
         domain: Id,
     ) -> Result<(), DbError> {
+        crate::pool::discard_attempt_facts();
         sqlx::query("INSERT INTO org_members (org_id, user_id, domain_id) VALUES ($1, $2, $3)")
             .bind(root)
             .bind(user)
@@ -3046,6 +3077,7 @@ pub mod testing {
 
     /// Ends the membership of `user` in the root org `root`.
     pub async fn remove_member(conn: &mut Conn, root: Id, user: Id) -> Result<(), DbError> {
+        crate::pool::discard_attempt_facts();
         sqlx::query("DELETE FROM org_members WHERE org_id = $1 AND user_id = $2")
             .bind(root)
             .bind(user)
@@ -3065,6 +3097,7 @@ pub mod testing {
         by: Id,
         expires_at: Option<DateTime<Utc>>,
     ) -> Result<Id, DbError> {
+        crate::pool::discard_attempt_facts();
         let id = new_id();
         sqlx::query(
             "INSERT INTO node_roles (id, node_id, subject_kind, subject_id, role, expires_at, created_by)
@@ -3089,6 +3122,7 @@ pub mod testing {
         by: Id,
         at: DateTime<Utc>,
     ) -> Result<(), DbError> {
+        crate::pool::discard_attempt_facts();
         sqlx::query("UPDATE node_roles SET removed_at = $3, removed_by = $2 WHERE id = $1")
             .bind(role)
             .bind(by)
@@ -3100,6 +3134,7 @@ pub mod testing {
 
     /// A group named `name` kept by the org `org`.
     pub async fn insert_group(conn: &mut Conn, org: Id, name: &str, by: Id) -> Result<Id, DbError> {
+        crate::pool::discard_attempt_facts();
         let id = new_id();
         sqlx::query("INSERT INTO groups (id, org_id, name, created_by) VALUES ($1, $2, $3, $4)")
             .bind(id)
@@ -3113,6 +3148,7 @@ pub mod testing {
 
     /// Puts `user` into `group`.
     pub async fn add_to_group(conn: &mut Conn, group: Id, user: Id) -> Result<(), DbError> {
+        crate::pool::discard_attempt_facts();
         sqlx::query("INSERT INTO group_members (group_id, user_id) VALUES ($1, $2)")
             .bind(group)
             .bind(user)
@@ -3123,6 +3159,7 @@ pub mod testing {
 
     /// Takes `user` out of `group`.
     pub async fn remove_from_group(conn: &mut Conn, group: Id, user: Id) -> Result<(), DbError> {
+        crate::pool::discard_attempt_facts();
         sqlx::query("DELETE FROM group_members WHERE group_id = $1 AND user_id = $2")
             .bind(group)
             .bind(user)
@@ -3133,6 +3170,7 @@ pub mod testing {
 
     /// Suspends `user` in the org `org`, by `by`.
     pub async fn suspend_in(conn: &mut Conn, org: Id, user: Id, by: Id) -> Result<(), DbError> {
+        crate::pool::discard_attempt_facts();
         sqlx::query(
             "INSERT INTO org_suspensions (org_id, user_id, suspended_by) VALUES ($1, $2, $3)",
         )
@@ -3146,6 +3184,7 @@ pub mod testing {
 
     /// Lifts the suspension of `user` in `org`.
     pub async fn lift_suspension(conn: &mut Conn, org: Id, user: Id) -> Result<(), DbError> {
+        crate::pool::discard_attempt_facts();
         sqlx::query("DELETE FROM org_suspensions WHERE org_id = $1 AND user_id = $2")
             .bind(org)
             .bind(user)
@@ -3218,6 +3257,7 @@ pub mod testing {
         inherit: bool,
         locked: bool,
     ) -> Result<(), DbError> {
+        crate::pool::discard_attempt_facts();
         sqlx::query(
             "INSERT INTO permission_rows (object_kind, object_id, page, profile, permission, inherit, locked)
              VALUES ($1, $2, $3, $4, $5, $6, $7)
@@ -3410,7 +3450,7 @@ pub async fn holder_people_many(
     if sources.is_empty() {
         return Ok(Vec::new());
     }
-    let Some(mut people) = super::read_facts::with_snapshot(conn, |facts| {
+    let Some(mut people) = super::read_facts::with_authority(conn, |facts| {
         sources
             .iter()
             .map(|source| (*source, facts.audiences.get(&(now, *source)).cloned()))
@@ -3435,7 +3475,7 @@ pub async fn holder_people_many(
             slot.push(user);
         }
         for (source, rows) in missing.into_iter().zip(found) {
-            let _ = super::read_facts::with_snapshot(conn, |facts| {
+            let _ = super::read_facts::with_authority(conn, |facts| {
                 facts.audiences.insert((now, source), rows.clone());
             });
             people.insert(source, Some(rows));

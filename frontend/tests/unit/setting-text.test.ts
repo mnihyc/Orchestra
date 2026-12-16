@@ -54,6 +54,18 @@ describe('catalogue wording', () => {
     expect(i18n.resolvedLanguage).toBe('en');
     expect(localized.key).toBe(def.key);
   });
+  it('finds the settings of deletion by the words a person uses for it: trash, soft delete and the Chinese ones', async () => {
+    await loadSearchCatalogues();
+    await setLocale('en');
+    const keys = ['retention.deleted_keep_days', 'retention.delete_archived_days', 'mount.delete_data_fate', 'env.removed_keep_days'];
+    const defs = SETTINGS_REGISTRY.filter((entry) => keys.includes(entry.key)).map((entry) => localizedSetting(entry, i18n));
+    expect(defs.map((entry) => entry.key).sort()).toEqual([...keys].sort());
+    for (const word of ['trash', 'soft', '回收站', '软删除']) {
+      expect(answer(settingEntries(defs), word).map(({ item }) => item.key).sort(), word).toEqual([...keys].sort());
+    }
+    // The words are the search's own: the key and the title of each setting stay what they were.
+    expect(defs.map((entry) => entry.title).sort()).toEqual(['Delete archived places', 'Deleted items kept', 'Mount data on deletion', 'Removed files']);
+  });
   it('Chinese readers search real Chinese names and keywords without changing the technical key', async () => {
     await setLocale('zh-CN');
     try {

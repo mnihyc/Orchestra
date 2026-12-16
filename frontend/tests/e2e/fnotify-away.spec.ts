@@ -5,7 +5,7 @@ import type { AwayPrefs, AwayRoute } from '../../src/features/settings/personal/
 import { approvalsMade, askCapability, notify, notifyMany, onlyChannels, settleAs } from './inbox-support.ts';
 import { ACME, expectAccessibleSettled, PEOPLE, scenario, signIn } from './support.ts';
 
-const DOUBLE = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '41871'}`;
+const DOUBLE = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '31871'}`;
 interface Held { routes: AwayRoute[]; prefs: AwayPrefs; requests: { path: string; key: string | null; body: Record<string, unknown> }[]; rows: { id: string; title: string; read_at: string | null; waiting_for_me: boolean }[] }
 async function away<T = unknown>(path: string, body: unknown = {}): Promise<T> {
   const reply = await fetch(`${DOUBLE}/__double/away${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
@@ -21,7 +21,16 @@ async function placeInbox(page: Page) {
   await page.getByRole('combobox', { name: 'Group notifications' }).click();
   await page.getByRole('option', { name: 'Place', exact: true }).click();
 }
-async function bell(page: Page) { await page.getByRole('button', { name: 'Notifications for this thread' }).click(); }
+/** The thread's bell: its notifications are in the thread's menu, which opens them in a dialog that stays open while the bell is
+ * used; the bell in it opens the choices. */
+async function bell(page: Page) {
+  const dialog = page.getByRole('dialog', { name: 'Notifications for this thread', exact: true });
+  if (!await dialog.isVisible()) {
+    await page.locator('[data-thread-header] [data-thread-more]').click();
+    await page.getByRole('menuitem', { name: 'Notifications for this thread', exact: true }).click();
+  }
+  await dialog.getByRole('button', { name: 'Notifications for this thread' }).click();
+}
 async function chooseTime(page: Page, time = '12:30') {
   const dialog = page.getByRole('dialog');
   await dialog.getByLabel('Date', { exact: true }).fill('2099-01-01');
@@ -76,7 +85,8 @@ test('the scoped bell names configured ways, pause and attention, and opens the 
   await page.getByRole('menuitem', { name: 'Pause until…' }).click();
   await chooseTime(page);
   await page.getByRole('button', { name: 'Pause notifications' }).click();
-  await expect(page.getByRole('dialog')).toHaveCount(0);
+  // The pause is made and its dialog closes; the thread's notifications stay open beneath it.
+  await expect(page.getByRole('dialog', { name: 'Outside notifications', exact: true })).toHaveCount(0);
   await bell(page);
   await expect(page.getByText('Outside Orch: paused until', { exact: false })).toBeVisible();
   await page.keyboard.press('Escape');
