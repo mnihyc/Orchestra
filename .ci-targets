@@ -1,0 +1,4 @@
+test -p orch-api-core --test everything_resources
+web-e2e tests/e2e/model-pools.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/thread-start.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/start-requests.spec.ts --retries=0 --reporter=line

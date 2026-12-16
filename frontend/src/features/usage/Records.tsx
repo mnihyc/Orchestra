@@ -1,26 +1,30 @@
 /** The ledger rows behind what is on screen, each followed to its turn, with the rate its credits were counted at and where that rate came from.
  *
  * Every figure of the screen is the sum of rows that are listed here, newest first and a page at a time,
- * as far back as the first turn. A row says when, in which thread, whose it is, what model it ran on and
- * how much it came to; its thread opens for whoever may read it. Use that had no rate reads "–" and never 0,
- * a credit counted at an estimate carries "≈", and the rest of a row (what it ran on, how large its prompt
- * was, who reported it, and the rate it was counted at with where that came from) is behind the button
- * beside its credits.
+ * as far back as the first turn. A record is one line of what it has: when, in which thread, whose it is, what
+ * model it ran on, how many tokens and how much it came to, in cells that fold into the thread's own line where
+ * the room is narrow; its thread opens for whoever may read it. A figure that is not known or is zero is left
+ * out of the line (a record never says "—" or a row of zeros), a credit counted at an estimate carries "≈", and
+ * the rest of a record (effort and speed, what it ran on, how large its prompt was, the parts of its input, who
+ * reported it, and the rate it was counted at with where that came from) is behind the button beside its credits.
  */
 import { useInfiniteQuery } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
+import type { TFunction } from 'i18next';
 import { Info } from 'lucide-react';
-import { Fragment, memo } from 'react';
+import { memo, type ReactNode } from 'react';
 import { Section } from '@/shell/Page';
 import { useTranslation } from 'react-i18next';
 
 import { eventsQuery } from '@/api/usage';
 import type { Rate, UsageEvent } from '@/generated/api-types';
 import { EventCredits } from '@/features/usage/Amounts';
+import { decimal } from '@/features/usage/figures';
 import { type Span, type UsageScope, type UsageSearch, recordsParams } from '@/features/usage/search';
 import { effortDisplayName, modelDisplayName } from '@/features/models/names';
 import { programNameIn } from '@/features/resources/programNames';
-import { RequestFacts, TokenFacts, useRequestFactRows, useTokenFactRows } from './RequestFacts';
+import { RequestFacts, TokenFacts } from './RequestFacts';
+import { serviceQuantityWords } from './services';
 import { tierAvailable, tierLabel } from './tier';
 import { purposeLabel } from './words';
 import { useFormatContext } from '@/lib/appearance';
@@ -80,6 +84,18 @@ function RecordButton({ event }: { event: UsageEvent }) {
         <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1">
           <dt>{t('usage.records.provider')}</dt>
           <dd className="text-text">{event.provider.name}</dd>
+          {event.effort !== null && (
+            <>
+              <dt>{t('usage.chip.effort')}</dt>
+              <dd className="text-text">{effortDisplayName(event.effort, t)}</dd>
+            </>
+          )}
+          {tierAvailable(event) && (event.tier !== null || event.tier_unknown === true) && (
+            <>
+              <dt>{t('usage.chip.tier')}</dt>
+              <dd className="text-text">{tierLabel(event, t)}</dd>
+            </>
+          )}
           <dt>{t('usage.records.agent')}</dt>
           <dd className="text-text">{agent}</dd>
           <dt>{t('usage.records.environment')}</dt>
@@ -103,7 +119,18 @@ function RecordButton({ event }: { event: UsageEvent }) {
   );
 }
 
-function Thread({ event,scope }: { event: UsageEvent;scope:UsageScope }) {
+/** What is known of a record under its thread's name, in one wrapping line: where it was (the place and the turn, which may break), then its figures (each whole). */
+function Line({ place, figures }: { place: readonly string[]; figures: readonly ReactNode[] }) {
+  return place.length + figures.length === 0 ? null : (
+    <span className="flex flex-wrap gap-x-3 gap-y-0.5 text-sm text-text-muted">
+      {/* The parts are few and in a fixed order. */}
+      {place.map((part, at) => <span key={`place-${at}`} className="min-w-0 wrap-anywhere">{part}</span>)}
+      {figures.map((part, at) => <span key={`figure-${at}`} className="whitespace-nowrap">{part}</span>)}
+    </span>
+  );
+}
+
+function Thread({ event, scope, figures }: { event: UsageEvent; scope: UsageScope; figures: readonly ReactNode[] }) {
   const { t } = useTranslation();
   const topic = event.topic.redacted || event.topic.name === null ? t('usage.key.hidden', { kind: t('usage.key.kind.topic') }) : event.topic.name;
   const context=[event.project,event.topic].filter((place)=>scope.kind!=='node' || place.id!==scope.id).map((place)=>place.redacted || place.name===null ? t('usage.key.hidden',{kind:t(`usage.key.kind.${place.kind}`)}) : place.name).join(' / ');
@@ -111,7 +138,7 @@ function Thread({ event,scope }: { event: UsageEvent;scope:UsageScope }) {
     return (
       <span className="flex min-w-0 flex-col">
         <span className="wrap-anywhere text-text">{event.purpose==='summary' || event.purpose==='embeddings'?t(event.purpose==='embeddings'?'usage.records.embeddings':'usage.records.summary'):purposeLabel(event.purpose,t)}</span>
-        {!(scope.kind==='node' && scope.id===event.topic.id) && <span className="wrap-anywhere text-sm text-text-muted">{topic}</span>}
+        <Line place={scope.kind==='node' && scope.id===event.topic.id ? [] : [topic]} figures={figures} />
       </span>
     );
   }
@@ -126,28 +153,21 @@ function Thread({ event,scope }: { event: UsageEvent;scope:UsageScope }) {
       ) : (
         <span className="wrap-anywhere text-text-muted">{t('usage.key.hidden', { kind: t('usage.key.kind.thread') })}</span>
       )}
-      <span className="flex flex-wrap gap-x-3 gap-y-1 text-sm wrap-anywhere text-text-muted">
-        {context!=='' && <span>{context}</span>}{event.turn_ordinal!==null && readable && !(scope.kind==='node' && scope.id===thread.id) && <span>{t('usage.records.turn',{number:event.turn_ordinal})}</span>}
-      </span>
+      <Line place={[...(context!=='' ? [context] : []), ...(event.turn_ordinal!==null && readable && !(scope.kind==='node' && scope.id===thread.id) ? [t('usage.records.turn',{number:event.turn_ordinal})] : [])]} figures={figures} />
     </span>
   );
 }
 
-function RecordFacts({ event,scope }: { event: UsageEvent;scope:UsageScope }) {
-  const {t}=useTranslation();
-  const parts = [
-    ...(event.effort===null?[]:[{name:t('usage.chip.effort'),value:effortDisplayName(event.effort,t)}]),
-    ...(!tierAvailable(event) || event.tier===null && event.tier_unknown !== true?[]:[{name:t('usage.chip.tier'),value:tierLabel(event,t)}]),
-    ...(scope.kind==='provider'?[]:[{name:t('usage.chip.provider'),value:event.provider.name}]),
-  ];
-  const request = useRequestFactRows(event, false, true);
-  const tokens = useTokenFactRows(event);
-  return <dl className="grid min-w-0 grid-cols-[fit-content(50%)_minmax(0,1fr)] items-baseline gap-x-2 text-left text-sm">
-    {[...parts, ...request, ...tokens].map((fact, index) => <Fragment key={index}>
-      <dt className="min-w-0 wrap-anywhere text-text-muted">{fact.name}</dt>
-      <dd className="m-0 min-w-0 wrap-anywhere text-text tabular-nums">{fact.value}</dd>
-    </Fragment>)}
-  </dl>;
+/** The model a record ran on, or nothing where it did not say. */
+function modelOf(event: UsageEvent, t: TFunction): string | null {
+  const offering = event.timing?.service_usage?.offering;
+  if (offering !== undefined) return offering;
+  return event.model_display.trim() === '' ? null : modelDisplayName(event.model_display, t);
+}
+
+/** The tokens of a record, or nothing where it had none (a service is counted in its own unit, never in tokens). */
+function tokensOf(event: UsageEvent): number | null {
+  return event.timing?.service_usage !== undefined && event.timing.service_usage !== null || event.tokens.total_tokens <= 0 ? null : event.tokens.total_tokens;
 }
 
 export interface RecordsProps {
@@ -171,28 +191,19 @@ function RecordsView({ scope, search, span, depth, className }: RecordsProps) {
       id: 'thread',
       header: t('usage.records.thread'),
       cell: (event, shown) => {
-        const tokensShown = shown.has('tokens');
-        const folded = [
+        const model = modelOf(event, t);
+        const tokens = tokensOf(event);
+        const service = event.timing?.service_usage;
+        const figures = [
           ...(shown.has('when') ? [] : [<RelativeTime key="when" at={event.at} />]),
           // One's own records are all one's own.
           ...(shown.has('who') || scope.kind === 'me' ? [] : [event.user === null ? t('usage.key.nobody') : event.user.display_name]),
-          ...(shown.has('model') ? [] : [event.timing?.service_usage?.offering??modelDisplayName(event.model_display,t)]),
-          ...(tokensShown || event.timing?.service_usage!==undefined && event.timing.service_usage!==null ? [] : [formatTokens(event.tokens.total_tokens, locale)]),
+          ...(shown.has('model') || model === null ? [] : [model]),
+          // A service is counted in its own unit, which is the figure of its record.
+          ...(service === undefined || service === null ? [] : [serviceQuantityWords(service.unit, service.quantity.state === 'told' ? service.quantity.value : null, t, locale)]),
+          ...(shown.has('tokens') || tokens === null ? [] : [t('usage.board.tokens', { tokens: formatTokens(tokens, locale) })]),
         ];
-        return (
-          <div className="flex min-w-0 flex-col">
-            <Thread event={event} scope={scope} />
-            <RecordFacts event={event} scope={scope} />
-            {folded.length > 0 && (
-              <span className="flex flex-wrap gap-x-3 gap-y-1 text-sm text-text-muted">
-                {folded.map((part, at) => (
-                  // The parts are few and in a fixed order.
-                  <span key={at}>{part}</span>
-                ))}
-              </span>
-            )}
-          </div>
-        );
+        return <Thread event={event} scope={scope} figures={figures} />;
       },
     },
     { id: 'when', header: t('usage.records.when'), from: 'sm', className: 'whitespace-nowrap', cell: (event) => <RelativeTime at={event.at} className="whitespace-nowrap text-text-muted" /> },
@@ -206,17 +217,20 @@ function RecordsView({ scope, search, span, depth, className }: RecordsProps) {
             cell: (event: UsageEvent) => (event.user === null ? <span className="text-text-muted">{t('usage.key.nobody')}</span> : <UserChip user={event.user} size={24} />),
           },
         ]),
-    { id: 'model', header: rows.some((row)=>row.timing?.service_usage!==undefined && row.timing.service_usage!==null)?t('usagePerf.choices.splits.offering.name'):t('usage.records.model'), from: 'md', cell: (event) => <span className="wrap-anywhere text-text">{event.timing?.service_usage?.offering ?? modelDisplayName(event.model_display, t)}</span> },
+    { id: 'model', header: rows.some((row)=>row.timing?.service_usage!==undefined && row.timing.service_usage!==null)?t('usagePerf.choices.splits.offering.name'):t('usage.records.model'), from: 'md', cell: (event) => <span className="wrap-anywhere text-text">{modelOf(event, t)}</span> },
     {
       id: 'tokens',
       header: t('usage.records.tokens'),
       from: 'md',
       align: 'end',
-      cell: (event) => (
-        <div className="tabular-nums" title={event.context_tokens === null ? undefined : t('usage.records.prompt', { tokens: formatNumber(event.context_tokens, locale) })}>
-          {event.timing?.service_usage!==undefined && event.timing.service_usage!==null?'–':formatTokens(event.tokens.total_tokens, locale)}
-        </div>
-      ),
+      cell: (event) => {
+        const tokens = tokensOf(event);
+        return tokens === null ? null : (
+          <div className="tabular-nums" title={event.context_tokens === null ? undefined : t('usage.records.prompt', { tokens: formatNumber(event.context_tokens, locale) })}>
+            {formatTokens(tokens, locale)}
+          </div>
+        );
+      },
     },
     {
       id: 'credits',
@@ -225,7 +239,9 @@ function RecordsView({ scope, search, span, depth, className }: RecordsProps) {
       className: 'whitespace-nowrap',
       cell: (event) => (
         <span className="flex items-center justify-end gap-1">
-          <EventCredits event={event} />
+          {/* Credits that are not known (no rate) or are zero are left out: what a record was counted at is behind the button. */}
+          {event.credits !== null && decimal(event.credits) !== 0 && <EventCredits event={event} />}
+          {event.credits === null && <span className="sr-only">{t('usage.amounts.noRate')}</span>}
           <RecordButton event={event} />
         </span>
       ),

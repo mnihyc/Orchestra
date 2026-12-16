@@ -61,6 +61,7 @@ async fn owning_a_provider_does_not_bypass_the_destinations_address_policy_at_cr
                 agent_id: s.on.agent,
                 provider_id: s.on.provider,
                 arrangement: None,
+                pool_id: None,
             }),
             model: Some(MODEL.to_owned()),
             environment: Some(EnvironmentChoice::Use(s.on.environment)),

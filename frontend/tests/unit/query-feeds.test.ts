@@ -166,6 +166,20 @@ describe('visible subscriptions', () => {
     off(); stop(); cache.clear(); feedSequences.delete(name);
   });
 
+  it('takes an environment out of the lists that hold it when its feed says it is gone, and leaves the other rows', () => {
+    const cache = new QueryClient(), live = wire();
+    const key = ['environment', detailEnvironment.id], name = `env:${detailEnvironment.id}`;
+    const other = { ...detailEnvironment, id: 'another-environment', name: 'Another workspace' };
+    cache.setQueryData(['environments'], [detailEnvironment, other]);
+    cache.setQueryData(key, detailEnvironment);
+    const observer = new QueryObserver(cache, { queryKey: key, queryFn: vi.fn(() => Promise.resolve(detailEnvironment)), staleTime: Infinity });
+    const off = observer.subscribe(() => undefined), stop = installQueryFeeds(live.socket, cache);
+    live.listeners.get(name)?.onFrame({ op: 'closed', id: 1, feed: name, reason: 'deleted' });
+    expect(cache.getQueryData<{ id: string }[]>(['environments'])?.map((row) => row.id)).toEqual(['another-environment']);
+    expect(cache.getQueryState(key)?.error).toMatchObject({ status: 404 });
+    off(); stop(); cache.clear(); feedSequences.delete(name);
+  });
+
   it('rejoins a complete native snapshot at the same sequence without HTTP, keeps the shown one until then and removes hidden former projections', () => {
     const cache = new QueryClient(), live = wire();
     const key = ['processes', 'e1'], hidden = ['processes', 'e1', 'hidden'], other = ['processes', 'e2'];
