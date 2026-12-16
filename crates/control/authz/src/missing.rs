@@ -26,7 +26,7 @@ use orch_types::Id;
 
 use crate::Error;
 use crate::engine::{Frame, Site};
-use crate::holders::{admins_at, owner_people, people_of};
+use crate::holders::{admins_at, owner_people, people_of, people_of_all};
 
 use crate::holders::SCAN_MOST;
 
@@ -254,9 +254,7 @@ pub async fn who_may_name_outsiders(
         .into_iter()
         .map(|named| named.entry.holder)
         .collect();
-    for holder in named {
-        entitled.extend(people_of(conn, frame, site, &holder).await?);
-    }
+    entitled.extend(people_of_all(conn, frame, site, &named).await?);
     if frame.policy().owners_name_outsiders {
         entitled.extend(owner_people(conn, frame, site.id, site.root).await?);
     }

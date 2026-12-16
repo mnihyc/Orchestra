@@ -949,6 +949,7 @@ impl Forking {
                     worktree: None,
                     titled_by_automation: request.name.is_none(),
                     settings,
+                    own_settings: Vec::new(),
                     page,
                 },
                 new_thread,
@@ -3228,12 +3229,6 @@ impl Engine {
             self.inner.config.interrupt_force,
         )
         .map_err(EngineError::unreadable)?;
-        if let Some(why) = self
-            .bypass_environment(conn, environment.id, approval)
-            .await?
-        {
-            return Err(EngineError::unreadable(why));
-        }
         let available_models = if approval == orch_agent_contract::descriptor::ApprovalMode::Auto {
             self.review_models(conn, &thread, provider.id, Some(recipe.by), &settings)
                 .await?
@@ -3291,6 +3286,7 @@ impl Engine {
         };
         let segment = threads::SegmentRow {
             session_skills: None,
+            program_commands: None,
             session_outcome: None,
             native_history: None,
             sandbox_resolution: None,
@@ -3333,6 +3329,8 @@ impl Engine {
             files_changed: None,
             files_changed_paths: None,
             files_changed_complete: None,
+            files_added: None,
+            files_removed: None,
             recording_notice: None,
             recording_indexing: None,
             end_manifest_blob: None,

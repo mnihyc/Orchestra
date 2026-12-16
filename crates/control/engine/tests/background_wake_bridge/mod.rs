@@ -613,25 +613,6 @@ impl Bridge {
             );
         }
         let segment = world.segment_of(thread).await;
-        phase("native-session-open");
-        let native_owner = &mut native;
-        let (opening, opened) = world
-            .open_session_with_native(thread, segment, move |opening_id| async move {
-                native_owner.open(opening_id, thread, segment, wake).await
-            })
-            .await;
-        phase("native-session-opened");
-        let reference = opened.native_session_ref.clone();
-        let stored: String = world
-            .scalar(
-                "SELECT native_session_ref FROM segments WHERE id=$1",
-                segment,
-            )
-            .await;
-        assert_eq!(
-            stored, reference,
-            "Engine retains the actual native session receipt"
-        );
         let release = native.workspace().join("release-native-task");
         let command = if wake || matches!(kind, Kind::Codex) {
             format!(
@@ -702,11 +683,32 @@ impl Bridge {
                 )
             }
         };
+        // The engine's own opening of the session is held until the native program has opened under it.
+        let held = world.hold_session_open();
         let submitted = world
             .engine()
             .submit_input(&Caller::session(author), thread, common::queued(&script))
             .await
             .unwrap();
+        phase("native-session-open");
+        let native_owner = &mut native;
+        let (opening, opened) = world
+            .open_session_with_native(held, thread, segment, move |opening_id| async move {
+                native_owner.open(opening_id, thread, segment, wake).await
+            })
+            .await;
+        phase("native-session-opened");
+        let reference = opened.native_session_ref.clone();
+        let stored: String = world
+            .scalar(
+                "SELECT native_session_ref FROM segments WHERE id=$1",
+                segment,
+            )
+            .await;
+        assert_eq!(
+            stored, reference,
+            "Engine retains the actual native session receipt"
+        );
         let first = world.turn_start(thread, 0).await;
         let origin = first.turn_id;
         let turn: TurnStart = serde_json::from_value(serde_json::to_value(first).unwrap()).unwrap();

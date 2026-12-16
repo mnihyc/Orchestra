@@ -115,9 +115,12 @@ async fn only_an_accepted_piece_attributes_an_upload_to_its_verified_command() {
     assert_eq!(attributed(first_command).await.unwrap().received, 4);
     assert!(attributed(next_command).await.is_none());
 
+    // A retry that repeats acknowledged bytes is taken; one that changes them is refused and attributes nothing.
+    let mut changed = bytes[..4].to_vec();
+    changed[0] ^= 0xff;
     let rejected = depot
         .content
-        .put(depot.machine, next_command, &hash, 0, size, &bytes[..4])
+        .put(depot.machine, next_command, &hash, 0, size, &changed)
         .await;
     assert_eq!(rejected.status, StatusCode::CONFLICT);
     assert!(attributed(next_command).await.is_none());

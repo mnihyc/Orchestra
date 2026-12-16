@@ -69,7 +69,9 @@ it('locates a deep native option without writes on typing, then reopens after a 
   expect(writer.write).not.toHaveBeenCalled();
   expect(writer.refuse).not.toHaveBeenCalled();
   expect(writer.reset).not.toHaveBeenCalled();
-  expect(screen.getByRole('option', { name: 'Style 12' })).toHaveAccessibleDescription(explanation);
+  // What the parameter is about stands once under the list, whole, and not under each of its options.
+  expect(screen.getByRole('option', { name: 'Style 12' })).not.toHaveAccessibleDescription(explanation);
+  expect(screen.getAllByText(explanation)).toHaveLength(1);
   await user.keyboard('{Enter}');
   await waitFor(() => expect(writer.refuse).toHaveBeenCalledExactlyOnceWith(refusal, 'agent.params.style'));
   await waitFor(() => expect(input).toHaveAttribute('aria-expanded', 'true'));

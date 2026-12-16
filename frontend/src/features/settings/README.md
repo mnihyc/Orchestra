@@ -75,7 +75,12 @@ retains Reset and optional inherited contributions. Native `writable` is decisiv
 mixed collections say only some values are read-only, and a newly refused row drops its editor.
 “Where it applies” opens native applicability and overrides together on the row, without a gear or
 an initial request per key. A changed value hides old reach until opened again; no inferred counts
-or automatic repair reads. The shared settings frame provides one gap between all direct sections.
+or automatic repair reads. For the four settings whose change waits for the work below a place (skills,
+MCP servers, mounts, the template) the same read also says who takes a change and when, in the words of a
+resource's own impact: the threads at their next turn, the running environments only when updated (with
+the existing Update act), the existing environments that keep their template. It is counted over everything
+below the place, names only what the reader may see, and appears beside the saved value too, from that one
+read (a switch-off of an MCP server adds the calls it refuses now). The shared settings frame provides one gap between all direct sections.
 
 What is not built yet says so on the page, as a route does that has no screen: the usage screen (`Usage`), the
 providers' models overview (`Models`), and the editor of the text a channel sends (`Text…`, a button that says
@@ -90,6 +95,7 @@ Tested against the fake API (`tests/doubles/settings.ts`): `tests/e2e/settings.s
 - `SettingRow.tsx`: Effective value, provenance, lock and apply semantics.
 - `ResourceChoice.tsx`: Template and Host settings offer usable served resource names inside that same revisioned row. Read-only/current unavailable references do not print ids; disabled choices retain the current name, and automatic host selection writes null. Selected names share one stable detail cache; full option lists load only while the actual picker opens. Opening a choice never writes, and a refused/empty list leaves Retry or recovery reachable.
 - `choiceCopy.ts`: Supplies the current setting key as context so nested schema enums use the same short name and separate explanation in both languages. `SettingValue` supplies it once; `ValueControl` keeps schema shape and offered values independent of business keys. Copy comes from `i18n/choices.ts`; unknown plugin values retain their declared term.
+- `Reach.tsx`: A setting's reach below its place, opened on the row, and the line beside a saved value that says when its change reaches the work below (`SettingLanding`).
 - `runtimeEffects.ts`: Change effects follow the current driver; memory warnings compare the draft to measured use.
 - `ValueControl.tsx`: The control that edits a value, drawn from the shape of its schema: a switch, a whole number with its unit, one word of several, a text, a list, a map, an object, or JSON where nothing fits better.
 - `settingsModel.ts`: What the settings editor knows of a key and its value without drawing anything: the group a key belongs to, which keys a place has, where the value in force comes from, and what kind of control its schema asks for.

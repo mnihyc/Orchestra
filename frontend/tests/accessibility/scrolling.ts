@@ -20,7 +20,9 @@ export async function scrollingFaults(page: Page, within?: string): Promise<stri
     };
     const area = (element: HTMLElement) => element.closest('[data-view-group],[data-workbench-bar],[data-mobile-main],[role="dialog"]') ?? document.body;
     const name = (element: HTMLElement) => `${element.tagName.toLowerCase()}${element.id ? `#${element.id}` : ''}${element.getAttribute('aria-label') ? `[${element.getAttribute('aria-label')}]` : ''}${element.hasAttribute('data-scroll-area') ? '[data-scroll-area]' : ''}`;
-    const allowedContent = new Set(['code', 'table', 'diagram', 'choices']);
+    // What may scroll on its own inside a view, by the purpose it declares; a section list that keeps its place beside long
+    // content says `navigation` (SectionNav, since 52b99743c9).
+    const allowedContent = new Set(['code', 'table', 'diagram', 'choices', 'navigation']);
     const faults: string[] = [];
     for (const element of nodes) {
       if (!(element instanceof HTMLElement) || allowedContent.has(element.dataset.scrollAllow ?? '')) continue;

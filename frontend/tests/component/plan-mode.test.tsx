@@ -135,12 +135,11 @@ it('keeps the Plan switch unchanged after a refused answer and displays the reas
   expect(useComposerStore.getState().planning['thread-plan']).toBe(true);
 });
 
-it.each([['en', 'First message default'], ['zh-CN', '首条消息默认']] as const)('names the first-message Plan default even when that default is off (%s)', async (locale, words) => {
-  await setLocale(locale);
+it('shows no note of the first-message default beside Plan, off or on', async () => {
   const changed = vi.fn();
-  show(<PlanSwitch on={false} defaulted onChange={changed} />);
-  expect(screen.getByText(words, { exact: true })).toBeVisible();
+  show(<PlanSwitch on={false} onChange={changed} />);
   const control = screen.getByRole('button', { name: i18n.t('composer.plan.label') });
+  expect(control).toHaveTextContent(/^Plan$/);
   expect(control).toHaveAttribute('aria-pressed', 'false');
   await userEvent.click(control);
   expect(changed).toHaveBeenCalledExactlyOnceWith(true);

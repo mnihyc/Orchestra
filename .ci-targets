@@ -1,0 +1,4 @@
+test -p orch-api-core --test setting_reach
+test -p orch-api-admin --lib
+web-e2e tests/e2e/setting-landing.spec.ts --retries=0 --reporter=line
+web-e2e tests/e2e/settings-rows.spec.ts --retries=0 --reporter=line

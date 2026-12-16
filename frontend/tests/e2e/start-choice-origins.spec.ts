@@ -71,6 +71,8 @@ for (const width of [1440, 400]) for (const theme of ['light', 'dark'] as const)
         environments: offered.environments.map((row) => ({ ...row, is_default: false })),
       } });
     });
+    // A returning page asks the reads it remembers inside one opening request (POST /auth/session/open?read=…, fed6bdafc0), which the routes of this case never see; without that plan the page reads them itself.
+    await page.addInitScript(() => { try { localStorage.removeItem('orch.openings'); } catch { /* storage may be unavailable */ } });
     await page.reload();
     const ranked = page.locator('[data-quick-start] [data-runs-on]');
     const suggested = words.startImplicit.origin.suggested;
