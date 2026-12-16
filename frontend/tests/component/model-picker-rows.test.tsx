@@ -247,7 +247,8 @@ for (const locale of ['en', 'zh-CN'] as const) for (const theme of ['light', 'da
       const choice = option.closest('[data-choice-layout]');
       expect(choice).toHaveAttribute('data-choice-layout', 'picker'); expect(choice).toHaveClass('w-full');
       expect(option).toHaveClass('w-full'); expect(option).not.toHaveAttribute('aria-pressed');
-      expect(getComputedStyle(option).backgroundColor).toBe('rgba(0, 0, 0, 0)');
+      // No pill around a resting row; the row that holds the keyboard (the one in force, once the rows can be chosen) is lit as a focused row is.
+      if (option !== document.activeElement) expect(getComputedStyle(option).backgroundColor).toBe('rgba(0, 0, 0, 0)');
       expect(option.querySelectorAll('svg.lucide-check')).toHaveLength(option.getAttribute('aria-checked') === 'true' ? 1 : 0);
     }
     // Three models need no search.

@@ -19,6 +19,8 @@ for(const width of [1440,400]) for(const theme of ['light','dark'] as const) for
  expect((await page.request.patch('/api/v1/me',{headers:{Authorization:`Bearer ${auth.access_token}`},data:{theme,locale}})).ok()).toBe(true);
  const requests:string[]=[];page.on('request',r=>{const u=new URL(r.url());if(u.pathname.startsWith('/api/v1/')&&u.pathname!=='/api/v1/ws')requests.push(`${r.method()} ${u.pathname}${u.search}`);});
  await page.goto(route);await screenReady(page,locale,theme);await page.evaluate(async()=>{await document.fonts.ready;});
+ // A resource's own page keeps its facts and help under its header's Details.
+ if(family==='detail')await page.getByRole('button',{name:locale==='en'?'Details':'详情',exact:true}).click();
  const baseline=await page.evaluate(inspectLayout,LAYOUT_INPUT);
  const label=locale==='en'?'Help: Resource library':'帮助：资源库';
  const target=page.getByRole('button',{name:label,exact:true});await expect(target).toBeVisible();

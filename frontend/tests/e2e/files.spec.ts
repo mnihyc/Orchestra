@@ -70,13 +70,17 @@ test('a path in the conversation opens its file at the line it names', async ({ 
     turns: [turn('t1', { ordinal: 1, state: 'completed', inputId: 'in-1', startedAt: began, completedAt: began })],
   });
   await openThread(page);
+  // A finished turn's work is one line that opens to its steps in place (11a118ceae).
+  await page.getByRole('log', { name: 'Conversation' }).getByRole('button', { name: /^Worked(?: for .+?)? · 1 file reported by tools · 1 file read$/u }).click();
   // The step that read the file is opened, and the path it names is a link.
   await page.getByRole('button', { name: /^Read src\/app\.ts/ }).click();
   await page.getByRole('button', { name: 'src/app.ts', exact: true }).click();
   await expect(page.getByRole('tab', { name: 'app.ts' })).toBeVisible();
   // The view is brought to the line the item names (the line is lit for a moment, which a slow machine can miss: the cursor stays).
   await expect(page.getByTestId('code-status')).toContainText('Line 4, column 1');
-  await page.getByRole('tab', { name: 'Idle Main thread · Fix login', exact: true }).click();
+  // The thread's tab is named by its state and name; its topic joins the name only where the places the page knows share
+  // the name (placeLabels, bounded to the loaded branches since 51b93fbc73).
+  await page.getByRole('tab', { name: /^Idle Main thread(?: · Fix login)?$/u }).click();
   // A change names its file the same way, and a path of the workspace that is not there says so.
   const changeDetails = page.getByRole('button', { name: /^Edited src\/util\.ts/ });
   if (await changeDetails.getAttribute('aria-expanded') !== 'true') await changeDetails.click();
@@ -95,6 +99,20 @@ test('an edit is saved on the version that was read, and what is written lands o
   await page.keyboard.press('Control+s');
   await expect(page.getByTestId('code-status')).not.toContainText('Unsaved');
   expect(await onDisk('web/src/app.ts')).toMatch(/^\/\/ edited\nimport \{ greet \}/);
+});
+
+test('a saved edit is what the tab shows when it is left and opened again', async ({ page }) => {
+  await openApp(page);
+  await typeAtStart(page, '// saved and left\n');
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect.poll(() => onDisk('web/src/app.ts')).toMatch(/^\/\/ saved and left\n/);
+  await expect(page.getByTestId('code-status')).not.toContainText('Unsaved');
+  // The tab is paused while another one is in front, and its editor is made again when it comes back.
+  await row(page, /^util\.ts/).click();
+  await expect(page.getByRole('tab', { name: 'util.ts' })).toHaveAttribute('aria-selected', 'true');
+  await page.getByRole('tab', { name: 'app.ts' }).click();
+  await expect(editor(page)).toContainText('// saved and left');
+  await expect(page.getByTestId('code-status')).not.toContainText('Unsaved');
 });
 
 test('a writable file stays editable after narrowing the screen and saves the complete text', async ({ page }) => {
@@ -151,8 +169,8 @@ test('a tab without unsaved text follows the file when somebody else writes it, 
 test('what was typed and not saved is kept on the device and put back when the page is loaded again', async ({ page }) => {
   await openApp(page);
   await typeAtStart(page, '// kept for later\n');
-  // The text is kept a moment after the last key.
-  await expect.poll(() => page.evaluate(() => Object.keys(localStorage).filter((key) => key.includes('.unsaved.')).length)).toBe(1);
+  // The text is kept a moment after the last key (under the file drafts' own key since af07fd51e2).
+  await expect.poll(() => page.evaluate(() => Object.keys(localStorage).filter((key) => key.includes('.file-drafts.')).length)).toBe(1);
   await page.reload();
   await page.getByRole('tab', { name: /app\.ts/ }).click();
   await expect(editor(page)).toContainText('// kept for later');
@@ -224,6 +242,44 @@ test('the tree follows what changes on disk without a request of the person: a f
   await expect(row(page, /^notes\.txt/)).toHaveCount(0);
 });
 
+test('the tab of a file that is deleted while it is open says so in place of its text, with nothing to save', async ({ page }) => {
+  await openThread(page);
+  await showView(page, /^Files/);
+  await row(page, /^src/).click();
+  await row(page, /^app\.ts/).click();
+  await expect(page.getByRole('tab', { name: 'app.ts' })).toBeVisible();
+  await expect(page.getByTestId('code-status')).toBeVisible();
+  await workspace('/delete', { path: 'web/src/app.ts' });
+  await expect(page.getByText('This file was deleted', { exact: true })).toBeVisible();
+  await expect(page.getByTestId('code-status')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Save' })).toHaveCount(0);
+});
+
+test('text that was typed and not saved stays when its file is deleted, and the file is made again only when the person keeps it', async ({ page }) => {
+  await openApp(page);
+  await typeAtStart(page, '// mine\n');
+  await workspace('/delete', { path: 'web/src/app.ts' });
+  // The editor keeps the person's text and says the file is gone: a deletion is a version like any other, and the person chooses.
+  await expect(page.getByText('This file was deleted while you were editing')).toBeVisible();
+  await expect(editor(page)).toContainText('// mine');
+  await expect(page.getByTestId('code-status')).toContainText('Unsaved');
+  expect(await onDisk('web/src/app.ts')).toBeNull();
+  // Keeping the text makes the file again on Save, and never before.
+  await page.getByRole('button', { name: 'Keep mine' }).click();
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect.poll(() => onDisk('web/src/app.ts')).toMatch(/^\/\/ mine\nimport \{ greet \}/);
+  await expect(page.getByText('This file was deleted while you were editing')).toHaveCount(0);
+  await expect(page.getByText('This file was deleted', { exact: true })).toHaveCount(0);
+  await expect(page.getByTestId('code-status')).not.toContainText('Unsaved');
+  await expect(editor(page)).toContainText('// mine');
+  // Coming back to the tab from another one shows the file as it was saved.
+  await row(page, /^util\.ts/).click();
+  await expect(page.getByRole('tab', { name: 'util.ts' })).toHaveAttribute('aria-selected', 'true');
+  await page.getByRole('tab', { name: 'app.ts' }).click();
+  await expect(editor(page)).toContainText('// mine');
+  await expect(editor(page)).toContainText('import { greet }');
+});
+
 test('where the live feed is not served the tree stays quiet and an explicit refresh reads changes', async ({ page }) => {
   await workspace('/feeds', { on: false });
   await openThread(page);
@@ -278,7 +334,8 @@ test('an environment that is away shows what was opened before, from when, and c
   await filesPanel(page).getByRole('button', { name: 'Search the files', exact: true }).click();
   await filesPanel(page).getByRole('radio', { name: 'Content', exact: true }).click();
   await filesPanel(page).getByRole('textbox', { name: 'Search the files' }).fill('greet');
-  await expect(page.getByText('Searching inside files needs the environment online.')).toBeVisible();
+  // Reworded by f60d76dbc9 ("Live file search streams visible names and text through replayable continuation pages").
+  await expect(page.getByText('Live file search needs the environment online.')).toBeVisible();
 });
 
 test('a file with nothing in it opens as an empty text that can be typed in and saved', async ({ page }) => {
@@ -341,4 +398,21 @@ test('a file that is slow to arrive shows its skeleton and then the text', async
   await showView(page, /^Files/);
   await row(page, /^notes\.txt/).click();
   await expect(editor(page)).toContainText('second');
+});
+
+test('the search by name goes on by itself through the slices of a big tree and says how far it is', async ({ page }) => {
+  await workspace('/search-slices', { count: 3 });
+  const cursors: string[] = [];
+  page.on('request', (request) => {
+    const url = new URL(request.url());
+    if (url.pathname.endsWith('/files/search') && url.searchParams.get('in') === 'names') cursors.push(url.searchParams.get('cursor') ?? '');
+  });
+  await openThread(page);
+  await showView(page, /^Files/);
+  await filesPanel(page).getByRole('button', { name: 'Search the files', exact: true }).click();
+  await filesPanel(page).getByRole('textbox', { name: 'Search the files' }).fill('util');
+  await expect(page.getByTestId('search-results').getByRole('button', { name: 'web/src/util.ts' })).toBeVisible();
+  await expect(page.getByTestId('search-results').getByRole('status')).toHaveText('Live search; 36,900 entries checked.');
+  await expect(page.getByRole('button', { name: 'Continue search' })).toHaveCount(0);
+  expect(cursors).toEqual(['', 'slice:1', 'slice:2']);
 });
