@@ -75,8 +75,13 @@ test('the help is searched by title and heading, and the keys listed are the one
   await page.goto('/search');
   await expect(page.getByRole('heading', { name: 'Search results', level: 1 })).toBeVisible();
   await atRest(page);
-  await page.keyboard.press('F1');
   const view = helpView(page);
+  // The workbench listens for its keys once its services' part has loaded after the frame (85a64b9192): F1 is pressed
+  // again until it is heard. Opening the help a second time keeps it open.
+  await expect(async () => {
+    await page.keyboard.press('F1');
+    await expect(view.getByRole('searchbox', { name: 'Search the help' })).toBeVisible({ timeout: 2_000 });
+  }).toPass({ timeout: 30_000 });
   await view.getByRole('searchbox', { name: 'Search the help' }).fill('conversation');
   await view.getByRole('button', { name: /Find in a conversation/ }).click();
   await expect(view.getByRole('heading', { name: 'Find in a conversation' })).toBeInViewport();
@@ -137,8 +142,11 @@ test('on every screen that has a route, F1 opens the help with something for it'
     await page.goto(path);
     await expect(page.getByRole('button', { name: 'Find anything' })).toBeVisible();
     await atRest(page);
-    await page.keyboard.press('F1');
-    await expect(helpView(page).getByRole('heading', { name: 'What this screen is for' }), path).toBeVisible();
+    // F1 is heard once the services' part of the workbench has loaded after the frame (85a64b9192): it is pressed again until the help shows.
+    await expect(async () => {
+      await page.keyboard.press('F1');
+      await expect(helpView(page).getByRole('heading', { name: 'What this screen is for' })).toBeVisible({ timeout: 2_000 });
+    }, path).toPass({ timeout: 30_000 });
     // Each says what the screen is for in words, and not that it knows nothing of it.
     await expect(helpView(page).getByText('Nothing is written about this screen yet.'), path).toHaveCount(0);
   }

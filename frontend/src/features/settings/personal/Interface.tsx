@@ -10,7 +10,7 @@ import { forgetViewChoiceDeviceData, forgetViewChoiceKind, useDeviceChoiceFailur
 import { deviceChoiceKind, VIEW_CHOICE_FIELDS as CHOICE_FIELDS, VIEW_CHOICE_KINDS as CHOICE_KINDS, type DeviceChoiceFailure } from '@/lib/viewChoiceFacts';
 import { DeviceChoiceFailureFacts } from '@/ui/DeviceChoiceFacts';
 import { StateLine } from '@/ui/StateLine';
-import { ScrollArea } from '@/ui/ScrollArea';
+import { ScrollRegion } from '@/ui/ScrollRegion';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { GraduationCap, HardDrive, Keyboard, RotateCcw } from 'lucide-react';
 import { useState } from 'react';
@@ -138,7 +138,7 @@ function OpenLinks() {
   const { t } = useTranslation();
   const choices = useSidebarPreferences();
   return <Section id="interface-opening" title={t('workbench.openLinks.label')}>
-    <Select size="sm" label={t('workbench.openLinks.label')} value={choices.openLinks ?? 'automatic'} onValueChange={choices.setOpenLinks}
+    <Select size="sm" hideLabel label={t('settings.compact.choiceFor', { name: t('workbench.openLinks.label') })} value={choices.openLinks ?? 'automatic'} onValueChange={choices.setOpenLinks}
       options={LINK_OPENINGS.map((value) => ({ value, name: t(`workbench.openLinks.${value}`) }))} />
   </Section>;
 }
@@ -446,7 +446,7 @@ function ThisPersonDevice({ userId }: { userId: string | null }) {
         <>
           {groups.length > 10 && <Input type="search" label={t('settings.interface.device.find')} hideLabel placeholder={t('settings.interface.device.find')} value={query} onChange={(event) => setQuery(event.target.value)} />}
           {visible.length === 0 && <StateLine compact message={t('ui.combobox.empty')} />}
-          <ScrollArea className="max-h-80"><ul className={`${boxClasses} divide-y divide-border`}>
+          <ScrollRegion kind="table" label={t('settings.interface.device.kept')} className="max-h-80 overflow-y-auto"><ul className={`${boxClasses} divide-y divide-border`}>
             {visible.map((item) => {
               const { what, known, choiceName, itemName } = item;
               return (
@@ -467,7 +467,7 @@ function ThisPersonDevice({ userId }: { userId: string | null }) {
                 </li>
               );
             })}
-          </ul></ScrollArea>
+          </ul></ScrollRegion>
           {inventory.readable && <div>
             <Button variant="danger-ghost" onClick={() => setForgetting(true)}>
               {t('settings.interface.device.forgetAll')}

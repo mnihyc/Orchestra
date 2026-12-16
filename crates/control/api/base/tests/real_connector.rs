@@ -1218,6 +1218,7 @@ impl Cluster {
             .call(ThreadInputCreate, &[&id])
             .token(&tree.owner.token)
             .body(&ThreadInputCreateBody {
+                draft_sent: false,
                 plan: false,
                 content: vec![ContentPart::Text {
                     text: say.to_owned(),
@@ -1548,6 +1549,7 @@ impl Cluster {
                         version: "1.0.0".to_owned(),
                         sha256: None,
                         daemon: false,
+                        sign_in: None,
                     }],
                     adapters: vec![MachineFactsAdapter {
                         needs_binary: Some(false),
@@ -1702,6 +1704,7 @@ async fn a_thread_made_over_http_runs_its_turn_on_a_real_connector_that_was_give
         kinds,
         [
             "provider.start",
+            "fs.stat",
             "fs.mkdir",
             "agent.start",
             "session.open",
@@ -1829,6 +1832,7 @@ async fn a_model_call_of_a_harness_on_another_machine_passes_the_forwarder_of_a_
         kinds,
         [
             (true, "provider.start".to_owned()),
+            (false, "fs.stat".to_owned()),
             (false, "fs.mkdir".to_owned()),
             (false, "agent.start".to_owned()),
             (false, "session.open".to_owned()),
@@ -2149,7 +2153,13 @@ async fn a_thread_on_a_harness_that_never_ran_is_made_and_its_turn_needs_no_key_
         .collect();
     assert_eq!(
         kinds,
-        ["agent.start", "fs.mkdir", "session.open", "turn.start"]
+        [
+            "agent.start",
+            "fs.stat",
+            "fs.mkdir",
+            "session.open",
+            "turn.start"
+        ]
     );
     let leases: i64 = sqlx::query_scalar("SELECT count(*) FROM leases WHERE thread_id = $1")
         .bind(thread)
@@ -2255,6 +2265,7 @@ async fn a_key_typed_on_the_machine_serves_a_turn_without_the_system_ever_holdin
         kinds,
         [
             "provider.start",
+            "fs.stat",
             "fs.mkdir",
             "agent.start",
             "session.open",

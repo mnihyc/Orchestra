@@ -436,7 +436,43 @@ pub fn models_with_limit(
     secrets: &[String],
     max_bytes: usize,
 ) -> Result<ReadModels, &'static str> {
-    if serde_json::to_vec(value).map_err(|_| "malformed")?.len() > max_bytes {
+    models_owned(value.clone(), secrets, max_bytes)
+}
+
+/// The size `value` has as text, counted without making the text.
+fn text_bytes(value: &Json) -> Result<usize, serde_json::Error> {
+    struct Count(usize);
+    impl std::io::Write for Count {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0 += bytes.len();
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut count = Count(0);
+    serde_json::to_writer(&mut count, value)?;
+    Ok(count.0)
+}
+
+/// What a suggestion keeps of the list's entry: the members it has and the source's own `x_` ones.
+fn kept_members(value: Json, fields: &[&str]) -> Option<Json> {
+    let Json::Object(mut object) = value else {
+        return None;
+    };
+    object.retain(|name, _| fields.contains(&name.as_str()) || name.starts_with("x_"));
+    Some(Json::Object(object))
+}
+
+/// [`models_with_limit`] over a list that is given up: each entry is taken out of it as it is read, so the list and
+/// the suggestions made of it are never both whole in memory.
+pub fn models_owned(
+    value: Json,
+    secrets: &[String],
+    max_bytes: usize,
+) -> Result<ReadModels, &'static str> {
+    if text_bytes(&value).map_err(|_| "malformed")? > max_bytes {
         return Err("too_large");
     }
     if value.is_null() {
@@ -445,16 +481,26 @@ pub fn models_with_limit(
             notes: Vec::new(),
         });
     }
-    let Some(values) = value.as_array() else {
+    let Json::Array(values) = value else {
         return Err("malformed");
     };
+    let total = values.len();
+    let scrubbing = secrets.iter().any(|secret| !secret.is_empty());
     let mut notes = Vec::new();
     let mut models = Vec::new();
     let mut seen = BTreeSet::new();
-    for (index, value) in values.iter().take(MODEL_DISCOVERY_MAX_MODELS).enumerate() {
-        let value = scrub_value(value, secrets);
-        let mut value = item(
-            &value,
+    for (index, value) in values
+        .into_iter()
+        .take(MODEL_DISCOVERY_MAX_MODELS)
+        .enumerate()
+    {
+        let value = if scrubbing {
+            scrub_value(&value, secrets)
+        } else {
+            value
+        };
+        let mut value = kept_members(
+            value,
             &[
                 "model_name",
                 "display_name",
@@ -494,7 +540,7 @@ pub fn models_with_limit(
             _ => notes.push(format!("models[{index}]")),
         }
     }
-    if values.len() > MODEL_DISCOVERY_MAX_MODELS {
+    if total > MODEL_DISCOVERY_MAX_MODELS {
         notes.push(format!("models[{MODEL_DISCOVERY_MAX_MODELS}]: too_large"));
     }
     Ok(ReadModels {

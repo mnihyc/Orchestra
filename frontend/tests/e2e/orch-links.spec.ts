@@ -4,7 +4,7 @@ import english from '../../src/i18n/en.json' with { type: 'json' };
 import chinese from '../../src/i18n/zh-CN.json' with { type: 'json' };
 import { chats } from './chat-support';
 import { DOCS } from './documents-support';
-import { ACME, DOUBLE, PEOPLE, scenario, signIn } from './support';
+import { ACME, DOUBLE, PEOPLE, readsOneByOne, scenario, signIn } from './support';
 
 for (const locale of ['en', 'zh-CN'] as const) for (const width of [400, 1440]) for (const theme of ['light', 'dark'] as const) {
   test(`declared links open here and copy publicly (${locale}, ${width}, ${theme})`, async ({ page, request, context }, info) => {
@@ -14,6 +14,8 @@ for (const locale of ['en', 'zh-CN'] as const) for (const width of [400, 1440]) 
     const alias = `https://inside.orch.test/doc/${DOCS.notes}`;
     const foreign = `https://inside.orch.test.evil.test/doc/${DOCS.private}`;
     const item = await chats('/item', { thread: ACME.mainThread, kind: 'agent_message', text: `[Plan](${alias}) · [External](${foreign})` });
+    // The case changes the shell's own reads on their way: a returning document then asks them one by one, not with its session.
+    await readsOneByOne(page);
     await page.route((url) => ['/api/v1/meta', '/api/v1/me/bootstrap', '/api/v1/me/authority'].includes(url.pathname), async (route) => {
       const reply = await route.fetch();
       const body = await reply.json() as Record<string, unknown>;
@@ -32,7 +34,8 @@ for (const locale of ['en', 'zh-CN'] as const) for (const width of [400, 1440]) 
     page.on('request', (one) => { if (new URL(one.url()).hostname.endsWith('.evil.test')) foreignRequests.push(one.url()); });
     await page.goto(`/thread/${ACME.mainThread}`);
     const row = page.locator(`[data-item="${String(item.id)}"]`).first();
-    const chip = row.locator(`a[href="/doc/${DOCS.notes}"]`);
+    // The link is a chip once what it names is read; a press before that follows the address, which is not what the case is about.
+    const chip = row.locator(`[data-chip-size] a[href="/doc/${DOCS.notes}"]`);
     await expect(chip).toBeVisible();
     await expect(row.getByRole('link', { name: 'External', exact: true })).toHaveAttribute('href', foreign);
     await chip.click();

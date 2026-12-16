@@ -487,7 +487,7 @@ pub struct ApiTokenInfo {
 pub struct TokenCreated {
     /// The secret, in the first answer only; `null` when the same creation is asked again with its key,
     /// since no secret is kept to be given twice. The canonical encoding is
-    /// opat_<lowercase hyphenated key UUID>_<43 base64url secret characters><6 Base62 CRC32 digits>.
+    /// `opat_<lowercase hyphenated key UUID>_<43 base64url secret characters><6 Base62 CRC32 digits>`.
     #[schemars(extend("x-storage-exact" = true))]
     pub token: Option<String>,
     /// The token as it is listed.
@@ -1207,8 +1207,8 @@ crate::endpoints! {
     /// Checks whether a public username or root-org slug is free, without accepting an email address.
     AuthNameAvailabilityGet: GET "/auth/name-availability", Public, query AuthNameAvailabilityGetQuery, none, json AuthNameAvailabilityGetReply, 200,
         operation Op::protocol();
-    /// Signs a person in with one proof, or two where they have a second step. Where the system asks a human check of this act, its token travels in the `X-Human-Check` header, on every call, the second step's included.
-    AuthLogin: POST "/auth/login", Public, none, json AuthLoginBody, json AuthResult, 200,
+    /// Signs a person in with one proof, or two where they have a second step. Where the system asks a human check of this act, its token travels in the `X-Human-Check` header, on every call, the second step's included. When the sign-in succeeds and the query names reads, the answer goes on as the page opening's lines of JSON: the session first, then each read as it is ready.
+    AuthLogin: POST "/auth/login", Public, query AuthSessionOpenQuery, json AuthLoginBody, json AuthResult, 200,
         operation Op::protocol();
     /// Mails a sign-in code where one may be sent; answers `202` whatever the name. Where the system asks a human check of this act, its token travels in the `X-Human-Check` header.
     AuthEmailCodeSend: POST "/auth/email-code", Public, none, json AuthEmailCodeSendBody, none, 202,

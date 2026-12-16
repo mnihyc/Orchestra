@@ -79,14 +79,11 @@ pub(crate) fn hold_of(job: &JobRow) -> Hold {
 }
 
 /// Resolves the environment of a provider's unit, retaining only sealed secret references in plans.
-pub(crate) async fn definition(
+pub async fn definition(
     conn: &mut orch_db::Conn,
     provider: Id,
     template: &Json,
 ) -> Result<Json, EngineError> {
-    let mut definition = template.clone();
-    let plugins = orch_settings_contract::unit::template_plugins(template, true)
-        .map_err(EngineError::unreadable)?;
     let needs: Option<Json> =
         setting(conn, SettingsPlace::Provider(provider), keys::RUNTIME_NEEDS).await?;
     let limits: Option<Json> = setting(
@@ -95,8 +92,26 @@ pub(crate) async fn definition(
         keys::RUNTIME_RESOURCES,
     )
     .await?;
-    let limits = crate::places::limits_of(template, limits.as_ref());
-    let needs = crate::places::needs_of(template, needs.as_ref(), Some(&limits));
+    let variables = variables(conn, provider).await?;
+    assembled(template, needs.as_ref(), limits.as_ref(), variables)
+}
+
+/// A provider unit's definition from its template and what its provider resolves: the needs a host counts it with,
+/// and its variables and program list beside the template's own. The unit that is made and the comparison a page
+/// shows of a running one both go through this one assembly, so a unit is behind its template only when the template
+/// or one of these values changed. (The page once assembled less than the unit was made from, and every provider's
+/// unit said "Update available" from its first minute.)
+pub(crate) fn assembled(
+    template: &Json,
+    needs: Option<&Json>,
+    limits: Option<&Json>,
+    variables: serde_json::Map<String, Json>,
+) -> Result<Json, EngineError> {
+    let mut definition = template.clone();
+    let plugins = orch_settings_contract::unit::template_plugins(template, true)
+        .map_err(EngineError::unreadable)?;
+    let limits = crate::places::limits_of(template, limits);
+    let needs = crate::places::needs_of(template, needs, Some(&limits));
     // The frozen unit declaration also counts inherited needs when a host reports its load.
     definition["needs"] = serde_json::json!({"cpu_millis":needs.cpu_millis,"memory_mb":needs.memory_mb,"disk_gb":needs.disk_gb});
     let mut env = definition
@@ -104,7 +119,7 @@ pub(crate) async fn definition(
         .and_then(Json::as_object)
         .cloned()
         .unwrap_or_default();
-    env.extend(variables(conn, provider).await?);
+    env.extend(variables);
     env.insert(
         "ORCH_PLUGINS".into(),
         Json::String(serde_json::to_string(&plugins).map_err(EngineError::from)?),
@@ -281,6 +296,17 @@ pub enum RuntimeStart {
     Job(Box<JobRow>),
 }
 
+/// Who asks for a provider's runtime to start, which decides what stands in the way of the start.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Asker {
+    /// A person, a program or the system on its own account.
+    Person,
+    /// A queued observation, which cannot undo an intentional stop.
+    Schedule,
+    /// A turn waiting for the unit, which does not try again by itself within a while of a failure.
+    Turn,
+}
+
 /// Why a provider's runtime cannot be started or stopped.
 #[derive(Debug, thiserror::Error)]
 pub enum RuntimeError {
@@ -293,6 +319,9 @@ pub enum RuntimeError {
     /// The provider is switched off or deleted.
     #[error("the provider is {0}")]
     Unavailable(String),
+    /// The last attempt to make or start the unit failed, recently enough that a turn does not try again.
+    #[error("{0}")]
+    Failed(String),
     /// A turn runs on it, and the request did not say to interrupt.
     #[error("{0} turns run on it")]
     Busy(i64),
@@ -826,7 +855,7 @@ impl Engine {
         provider: Id,
         by: Option<Id>,
     ) -> Result<RuntimeStart, RuntimeError> {
-        self.queue_provider_runtime(provider, by, false, None, false, None)
+        self.queue_provider_runtime(provider, by, false, None, Asker::Person, None)
             .await
     }
 
@@ -837,8 +866,15 @@ impl Engine {
         by: Id,
         admission: &crate::provider_relay::RuntimeAdmission,
     ) -> Result<RuntimeStart, RuntimeError> {
-        self.queue_provider_runtime(provider, Some(by), false, None, false, Some(admission))
-            .await
+        self.queue_provider_runtime(
+            provider,
+            Some(by),
+            false,
+            None,
+            Asker::Person,
+            Some(admission),
+        )
+        .await
     }
 
     /// A queued observation cannot undo an intentional stop made since its due selection.
@@ -847,7 +883,12 @@ impl Engine {
         provider: Id,
         scheduled: bool,
     ) -> Result<RuntimeStart, RuntimeError> {
-        self.queue_provider_runtime(provider, None, false, None, scheduled, None)
+        let asker = if scheduled {
+            Asker::Schedule
+        } else {
+            Asker::Person
+        };
+        self.queue_provider_runtime(provider, None, false, None, asker, None)
             .await
     }
 
@@ -857,13 +898,24 @@ impl Engine {
         by: Option<Id>,
         authority: Option<&crate::credentials::handover_authority::HandoverAuthority>,
     ) -> Result<RuntimeStart, RuntimeError> {
-        self.queue_provider_runtime(provider, by, false, authority, false, None)
+        self.queue_provider_runtime(provider, by, false, authority, Asker::Person, None)
+            .await
+    }
+
+    /// Starts the runtime for a turn that waits for it: refused, with the words of the last failure, when the last
+    /// attempt failed within the provider's retry time. That is asked in the transaction that queues the job, after
+    /// what is under way: a job that ends between two separate reads is neither, and a second one was made for it.
+    async fn start_provider_runtime_for_turn(
+        &self,
+        provider: Id,
+    ) -> Result<RuntimeStart, RuntimeError> {
+        self.queue_provider_runtime(provider, None, false, None, Asker::Turn, None)
             .await
     }
 
     /// Renews the native sign-in in its running runtime, or starts the same stopped runtime first.
     pub async fn renew_provider_runtime(&self, provider: Id) -> Result<RuntimeStart, RuntimeError> {
-        self.queue_provider_runtime(provider, None, true, None, false, None)
+        self.queue_provider_runtime(provider, None, true, None, Asker::Person, None)
             .await
     }
 
@@ -873,7 +925,7 @@ impl Engine {
         by: Option<Id>,
         renew: bool,
         authority: Option<&'a crate::credentials::handover_authority::HandoverAuthority>,
-        scheduled: bool,
+        asker: Asker,
         relay: Option<&'a crate::provider_relay::RuntimeAdmission>,
     ) -> BoxFuture<'a, Result<RuntimeStart, RuntimeError>> {
         Box::pin(async move {
@@ -938,7 +990,7 @@ impl Engine {
                     "its original runtime is being stopped".into(),
                 ));
             }
-            if scheduled
+            if asker == Asker::Schedule
                 && rows::live_runtime(&mut tx, provider)
                     .await?
                     .as_ref()
@@ -1125,6 +1177,20 @@ impl Engine {
                 }
                 None | Some(_) => Mode::Make,
             };
+            if asker == Asker::Turn {
+                // What is under way is the answer, as queueing would find it; with nothing under way the last end
+                // has been committed, and is read after that.
+                if let Some(job) = provider_jobs::open_of_provider(&mut tx, provider)
+                    .await?
+                    .into_iter()
+                    .next()
+                {
+                    return Ok(RuntimeStart::Job(Box::new(job)));
+                }
+                if let Some(why) = self.recently_failed(&mut tx, provider).await? {
+                    return Err(RuntimeError::Failed(why));
+                }
+            }
             match provider_provision::queue(&mut tx, now, provider, mode, by).await? {
                 provider_jobs::Queued::Made(job) => {
                     tx.commit().await.map_err(DbError::from)?;
@@ -1212,11 +1278,7 @@ impl Engine {
             }
             _ => {}
         }
-        if let Some(why) = self.recently_failed(provider_id).await? {
-            self.fail_turn_for_provider(thread, turn, &why).await?;
-            return Ok(Awaited::Failed);
-        }
-        match self.start_provider_runtime(provider_id, None).await {
+        match self.start_provider_runtime_for_turn(provider_id).await {
             Ok(_) => {}
             Err(RuntimeError::Internal(error)) => return Err(error),
             Err(other) => {
@@ -1231,9 +1293,12 @@ impl Engine {
 
     /// Why the last attempt to make or start the unit failed, when it did so recently enough that a
     /// turn does not try again by itself.
-    async fn recently_failed(&self, provider: Id) -> Result<Option<String>, EngineError> {
-        let mut conn = self.inner.db.acquire().await?;
-        let Some(job) = provider_jobs::latest_of_provider(&mut conn, provider).await? else {
+    async fn recently_failed(
+        &self,
+        conn: &mut orch_db::Conn,
+        provider: Id,
+    ) -> Result<Option<String>, EngineError> {
+        let Some(job) = provider_jobs::latest_of_provider(conn, provider).await? else {
             return Ok(None);
         };
         if job.kind != provider_jobs::PROVISION
@@ -1243,7 +1308,7 @@ impl Engine {
         }
         let ended = job.finished_at.unwrap_or(job.updated_at);
         let seconds: i64 = setting(
-            &mut conn,
+            conn,
             SettingsPlace::Provider(provider),
             keys::RUNTIME_RETRY_AFTER_SECS,
         )
