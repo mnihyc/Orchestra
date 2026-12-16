@@ -772,7 +772,7 @@ impl Engine {
             if error.data_code().is_none() {
                 return Err(error);
             }
-            sqlx::query("ROLLBACK TO SAVEPOINT storage_gap_item")
+            orch_db::pool::rollback_query("ROLLBACK TO SAVEPOINT storage_gap_item")
                 .execute(&mut *unit.conn)
                 .await
                 .map_err(orch_db::DbError::from)?;
@@ -1157,7 +1157,7 @@ impl Engine {
                 }
                 Err(error) if error.data_code().is_some() => {
                     let code = error.data_code().unwrap_or("22000").to_owned();
-                    sqlx::query("ROLLBACK TO SAVEPOINT native_event")
+                    orch_db::pool::rollback_query("ROLLBACK TO SAVEPOINT native_event")
                         .execute(&mut *unit.conn)
                         .await
                         .map_err(orch_db::DbError::from)?;
@@ -1356,6 +1356,21 @@ impl Engine {
                     batch.masker()?,
                 )
                 .await
+            }
+            Event::ProgramCommands(commands) => {
+                let value = serde_json::to_value(&commands)?;
+                let current: Option<Json> =
+                    sqlx::query_scalar("SELECT program_commands FROM segments WHERE id=$1")
+                        .bind(batch.segment.id)
+                        .fetch_one(&mut *unit.conn)
+                        .await
+                        .map_err(orch_db::DbError::from)?;
+                if current.as_ref() != Some(&value) {
+                    let seq = unit.stamp(batch.thread_id).await?;
+                    threads::set_program_commands(&mut *unit.conn, batch.segment.id, &value, seq)
+                        .await?;
+                }
+                Ok(())
             }
             Event::SessionTitle(title) => self.on_session_title(unit, batch, &title).await,
             Event::TurnLost(lost) => self.on_turn_lost(unit, batch, &lost).await,
@@ -2271,6 +2286,18 @@ impl Engine {
             )
             .await?;
         if let Some(value) = error.as_mut() {
+            if completed.error.as_ref().is_some_and(|failure| {
+                failure.code == "provider_unauthorized"
+                    && failure.reason.as_deref()
+                        == Some(orch_agent_contract::events::turn_error::REASON_SIGNED_OUT)
+            }) && let Some(provider) =
+                resources::provider(&mut *unit.conn, batch.segment.provider_id).await?
+            {
+                // The turn's sentence says where to sign in, in the words of the Add machine dialog.
+                value["message"] = Json::String(
+                    crate::providers::signed_out_words(&mut *unit.conn, &provider).await?,
+                );
+            }
             *value = crate::redaction::presentation::error(value, batch.masker()?)?;
         }
         if let Some(failure) = completed.error.as_ref()
@@ -2284,6 +2311,13 @@ impl Engine {
             match failure.code.as_str() {
                 "provider_exhausted" if !failure.retryable => {
                     self.record_provider_limit(unit, batch.segment.provider_id, failure)
+                        .await?;
+                }
+                "provider_unauthorized"
+                    if failure.reason.as_deref()
+                        == Some(orch_agent_contract::events::turn_error::REASON_SIGNED_OUT) =>
+                {
+                    self.sign_out_provider(unit, batch.segment.provider_id)
                         .await?;
                 }
                 "provider_unauthorized" => {

@@ -49,6 +49,14 @@ pub struct SettingReach {
     /// Readable places whose own effective row replaces this place's sources. A wider ignored minimum
     /// or a value behind a lock is not an override. Additive rows retain the inherited contribution.
     pub overrides: Page<NodeRef>,
+    /// What a change of this setting reaches below the place, and when: threads that read the
+    /// change at their next turn (skills, MCP servers; an MCP server switched off also refuses
+    /// its calls now) and running environments that keep what they started with until they are
+    /// updated (mounts, the template). Counted over everything below the place, including what
+    /// the reader may not see, which is counted and never named. Empty for a setting whose
+    /// change waits for nobody, and for a place with nothing below it that holds the value.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub applications: Vec<crate::resource_facts::ResourceApplicationGroup>,
 }
 
 /// Whether a setting is a parameter of the work or a policy of those who govern.
@@ -652,6 +660,11 @@ pub struct ThreadComposer {
     /// Absent while it can be, and while the environment has not reported its tools.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sandbox_shortfall: Option<crate::environment::SandboxReadiness>,
+    /// Where nobody set a tool access and the built-in default cannot be enforced where this thread runs, the
+    /// comparison it was fitted by (`fitted` is the level in use, and `sandbox_mode` says the same): what the
+    /// tooltip of the control says. Absent otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sandbox_fitted: Option<crate::environment::SandboxReadiness>,
 }
 
 /// Why a declared native approval choice is currently withheld.
@@ -661,7 +674,6 @@ pub enum ApprovalChoiceReason {
     ReviewerUnavailable,
     ReviewerAccessRequired,
     NotAllowedHere,
-    RequiredIsolationUnavailable,
     NotSupportedByBuild,
     AutoNotProven,
     AutoCheckNeedsHost,
@@ -675,7 +687,6 @@ pub enum ApprovalChoiceRequirement {
     NativeReviewer,
     ReviewerUse,
     PolicyAllowance,
-    IsolatedEnvironment,
     AgentBuild,
     AutoCheck,
 }

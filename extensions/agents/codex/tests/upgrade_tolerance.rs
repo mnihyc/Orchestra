@@ -165,6 +165,13 @@ impl Rig {
         let status = self.through("harness.status", 1).await;
         assert_eq!(status.len(), 1);
         assert_eq!(status[0].body["status"], "online");
+        // Each opening then identifies the configuration the program received, even when no tool server has
+        // reported a state yet (b06b3b61e7); the observations below start after it.
+        let configuration = self.through("item.completed", 1).await;
+        assert_eq!(
+            configuration.last().unwrap().body["payload"]["data"]["change"],
+            "mcp_configuration"
+        );
         (thread, opened.native_session_ref)
     }
     async fn turn(&mut self, thread: Id, native: &str) -> Id {

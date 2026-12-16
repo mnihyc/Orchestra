@@ -106,7 +106,9 @@ test('a mount shows its target and uses, and deleting a volume requires its actu
   await page.getByRole('tab', { name: words.resourceDetails.mount.uses, exact: true }).click();
   await expect(page.getByText('2 other uses are not visible to you.', { exact: true })).toBeVisible();
   await page.getByRole('tab', { name: 'Locations', exact: true }).click();
-  await page.getByRole('region', { name: 'Locations', exact: true }).getByRole('button', { name: 'Delete', exact: true }).click();
+  // A location's acts (copy its data, delete it) are its row's menu.
+  await page.getByRole('region', { name: 'Locations', exact: true }).getByRole('button', { name: words.operation.actions, exact: true }).click();
+  await page.getByRole('menuitem', { name: words.resourceDetails.remove, exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Delete location', exact: true });
   await expect(dialog.getByRole('button', { name: 'Delete', exact: true })).toBeDisabled();
   await dialog.getByRole('textbox', { name: 'Mount name to confirm', exact: true }).fill('datasets');
@@ -136,10 +138,13 @@ test('moving an environment’s home names the new place and changes it under th
   await page.goto(`/resources/environments/${RUNS_ON.workspace}`);
   await page.getByRole('button', { name: 'Edit', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Edit Workspace', exact: true });
-  await dialog.getByRole('button', { name: /^Take away / }).click();
-  await dialog.getByRole('combobox', { name: 'Belongs to', exact: true }).fill('Fix login');
-  await page.getByRole('option', { name: /Fix login/ }).click();
-  await expect(dialog).toContainText(/changes the defaults, settings and secret names/);
+  await dialog.getByRole('button', { name: 'Remove Acme', exact: true }).click();
+  // The place is chosen in the shared place tree, which its field opens with a search of its own.
+  await dialog.getByRole('combobox', { name: 'Belongs to', exact: true }).click();
+  await page.getByRole('searchbox', { name: words.settings.place.placeholder, exact: true }).fill('Fix login');
+  await page.getByRole('treeitem', { name: /Fix login$/ }).click();
+  // A move inside one organization says nothing more: the field names the new place, and Save moves it.
+  await expect(dialog.getByText('Acme / Research / Web / Fix login', { exact: true })).toBeVisible();
   const saved = page.waitForRequest((request) => request.method() === 'PATCH' && new URL(request.url()).pathname.endsWith(`/environments/${RUNS_ON.workspace}`));
   await dialog.getByRole('button', { name: 'Save', exact: true }).click();
   const body = (await bodySent(await saved)) as { home_node_id: string; expected_revision: number };
@@ -162,7 +167,8 @@ for (const locale of ['en', 'zh-CN'] as const) for (const theme of ['light', 'da
     const discovery: EnvironmentMcp = { next_cursor: null, applies: 'next_turn', servers: [], import: { allowed: true, reason: null }, found: [
       { source: 'codex', scope: 'user', name: 'http-proof', transport: 'http', directory: null, imported: null },
     ] };
-    await page.route('**/api/v1/environments/*/mcp', (route) => route.fulfill({ json: discovery }));
+    // The page reads each collection of the discovery (`?collection=servers|found`); one answer holds both.
+    await page.route(/\/api\/v1\/environments\/[^/?]+\/mcp(?:\?.*)?$/, (route) => route.fulfill({ json: discovery }));
     const imports: string[] = [];
     page.on('request', (request) => { if (request.method() === 'POST' && /\/environments\/[^/]+\/mcp\/imports$/.test(new URL(request.url()).pathname)) imports.push(request.url()); });
     let rows: unknown;

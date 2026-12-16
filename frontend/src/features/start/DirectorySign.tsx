@@ -15,9 +15,9 @@ import { useErrorText } from '@/ui/errorText';
 /** How long typing rests before the environment is asked: one request a pause, not one a key. */
 const SETTLE_MS = 400;
 
-export function DirectorySign({ environmentId, directory }: { environmentId: string | null; directory: string }) {
-  const { t } = useTranslation();
-  const describe = useErrorText();
+/** What the environment says of a directory typed for a new thread, asked once typing rests: shared by the sign beside the
+ * field and by the line above Create that says what a folder that is not there needs. */
+export function useDirectoryFound(environmentId: string | null, directory: string) {
   const [settled, setSettled] = useState(directory);
   useEffect(() => {
     const timer = window.setTimeout(() => setSettled(directory), SETTLE_MS);
@@ -30,6 +30,13 @@ export function DirectorySign({ environmentId, directory }: { environmentId: str
     enabled: asked,
     retry: false,
   });
+  return { asked, settled, found, missing: asked && settled === directory && found.isError && found.error instanceof ApiError && found.error.status === 404 };
+}
+
+export function DirectorySign({ environmentId, directory }: { environmentId: string | null; directory: string }) {
+  const { t } = useTranslation();
+  const describe = useErrorText();
+  const { asked, settled, found } = useDirectoryFound(environmentId, directory);
   if (!asked || settled !== directory) return null;
   if (found.isPending) return <span role="status" className="text-sm text-text-muted" data-directory-sign="checking">{t('start.where.directoryChecking')}</span>;
   if (found.isError && found.error instanceof ApiError && found.error.status === 404) return <span className="text-text-muted" data-directory-sign="new">{t('start.where.directoryNew')}</span>;

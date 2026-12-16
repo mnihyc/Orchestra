@@ -5,6 +5,7 @@
 import { FLOATING_EDGE as EDGE, FLOATING_GAP as GAP, floatingClasses, floatingRoom } from '@/ui/floating';
 import { onPromptOpened } from '@/ui/PromptScope';
 import { AUTOMATIC_FOCUS } from '@/ui/focus';
+import { inspectionOpen, surfaceOpen } from '@/ui/surfaces';
 
 export const OVERFLOW_REST_MS = 400;
 /** Enough time to cross the same six-pixel gap used by the ordinary tooltip. */
@@ -144,6 +145,7 @@ export function installOverflowTooltips(doc: Document): () => void {
   const dirty = new Set<HTMLElement>();
   const removed = new Set<Element>();
   let frame: number | null = null;
+  let later: number | undefined;
   let opening: number | undefined;
   let leaving: number | undefined;
   let pointer: HTMLElement | null = null;
@@ -200,6 +202,8 @@ export function installOverflowTooltips(doc: Document): () => void {
       tooltip.textContent = completeValue(source, focusTarget);
       tooltip.className = `${floatingClasses} z-(--layer-tooltip) overflow-auto rounded-sm bg-text px-2 py-1 text-xs whitespace-pre-wrap wrap-anywhere text-bg shadow-md`;
       Object.assign(tooltip.style, { position: 'fixed', left: `${EDGE}px`, top: `${EDGE}px` });
+      // The words of a clickable control (a row of a list) are its own: the hint stands over its neighbours, so it never takes their click.
+      if (source.closest(CONTROLS) !== null) tooltip.style.pointerEvents = 'none';
       doc.body.append(tooltip);
       const anchor = source.getBoundingClientRect();
       const size = tooltip.getBoundingClientRect();
@@ -276,7 +280,9 @@ export function installOverflowTooltips(doc: Document): () => void {
     hide();
     // This value hint sits above an inspection or prompt. Its Escape must finish
     // before that underlying layer handles the same key.
-    if (top) { event.preventDefault(); event.stopPropagation(); }
+    // With a list, a menu or a dialog open the key is that surface's: the hint closes and the same key goes on to it. An inspection card
+    // is drawn between the hint and those: the hint is the top layer, and the key closes it alone.
+    if (top && (!surfaceOpen(doc) || inspectionOpen(doc))) { event.preventDefault(); event.stopPropagation(); }
   }
   function anchorVisible(source: HTMLElement): boolean {
     const box = source.getBoundingClientRect();
@@ -378,32 +384,37 @@ export function installOverflowTooltips(doc: Document): () => void {
   }
   function schedule(root: HTMLElement) {
     dirty.add(root);
-    if (frame !== null) return;
+    if (frame !== null || later !== undefined) return;
+    // The scan reads the styles of what a frame has put on the screen and nothing waits for its result: it runs in the task after
+    // that frame was drawn, not before it, where it held the frame back by as long as it took.
     frame = view.requestAnimationFrame(() => {
       frame = null;
-      const roots = [...dirty];
-      dirty.clear();
-      if (roots.includes(doc.body)) {
-        // Full document/layout scans also reconcile values moved outside the observed subtree.
-        for (const element of candidates) if (!element.isConnected) retire(element);
-        removed.clear();
-      } else if (removed.size > 0) {
-        const pending = [...removed];
-        const seen = new Set<Element>();
-        removed.clear();
-        for (let element = pending.pop(); element !== undefined; element = pending.pop()) {
-          if (seen.has(element)) continue;
-          seen.add(element);
-          // A node moved within the document keeps its observation and keyboard stop.
-          if (element.isConnected) continue;
-          if (element instanceof HTMLElement) retire(element);
-          for (const child of element.children) pending.push(child);
-        }
-      }
-      for (const root of roots) if (root.isConnected && !roots.some((other) => other !== root && other.contains(root))) scan(root);
-      if (active !== null && (!active.source.isConnected || !textOverflows(active.source))) hide();
-      else if (active !== null) show(active.source, active.keyboard);
+      later = view.setTimeout(() => { later = undefined; scanDirty(); }, 0);
     });
+  }
+  function scanDirty() {
+    const roots = [...dirty];
+    dirty.clear();
+    if (roots.includes(doc.body)) {
+      // Full document/layout scans also reconcile values moved outside the observed subtree.
+      for (const element of candidates) if (!element.isConnected) retire(element);
+      removed.clear();
+    } else if (removed.size > 0) {
+      const pending = [...removed];
+      const seen = new Set<Element>();
+      removed.clear();
+      for (let element = pending.pop(); element !== undefined; element = pending.pop()) {
+        if (seen.has(element)) continue;
+        seen.add(element);
+        // A node moved within the document keeps its observation and keyboard stop.
+        if (element.isConnected) continue;
+        if (element instanceof HTMLElement) retire(element);
+        for (const child of element.children) pending.push(child);
+      }
+    }
+    for (const root of roots) if (root.isConnected && !roots.some((other) => other !== root && other.contains(root))) scan(root);
+    if (active !== null && (!active.source.isConnected || !textOverflows(active.source))) hide();
+    else if (active !== null) show(active.source, active.keyboard);
   }
   const mutations = new MutationObserver((records) => {
     for (const record of records) {
@@ -435,6 +446,7 @@ export function installOverflowTooltips(doc: Document): () => void {
     forgetCovered();
     hide();
     if (frame !== null) view.cancelAnimationFrame(frame);
+    view.clearTimeout(later);
     mutations.disconnect();
     sizes?.disconnect();
     for (const element of tabStops) restoreTab(element);

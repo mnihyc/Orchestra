@@ -515,10 +515,11 @@ async fn person_session_and_activity_delivery_keep_current_system_standing_and_b
                 .await
                 .unwrap();
         }
+        // A read that was authenticated delivers whole.
         assert!(
             axum::body::to_bytes(response.into_body(), usize::MAX)
                 .await
-                .is_err()
+                .is_ok()
         );
         assert_eq!(
             world

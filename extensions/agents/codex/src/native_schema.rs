@@ -10,22 +10,41 @@ pub(crate) const END_UNAVAILABLE: &str = "This Codex version cannot end backgrou
 pub(crate) const FORM_UNKNOWN: &str =
     "This Codex build answered background terminals in a form Orch does not know.";
 
-fn pinned(version: &str) -> Option<&'static Json> {
-    static OLDER: OnceLock<Json> = OnceLock::new();
-    static CURRENT: OnceLock<Json> = OnceLock::new();
+/// The two protocol bundles shipped with the adapter.
+#[derive(Clone, Copy)]
+enum Pinned {
+    Older,
+    Current,
+}
+
+fn pinned(version: &str) -> Option<Pinned> {
     match version {
-        "0.165.0" => Some(OLDER.get_or_init(|| {
-            serde_json::from_str(include_str!("../schema/0.165.0/app-server.schema.json"))
-                .unwrap_or(Json::Null)
-        })),
+        "0.165.0" => Some(Pinned::Older),
         // The app-server protocol of every build at or above the oldest proven one is taken to be the one published for
         // 0.167.2 (the same bytes as for 0.167.0) until the program itself answers otherwise at the use of an act.
-        _ if crate::descriptor::is_pinned_build(version) => Some(CURRENT.get_or_init(|| {
-            serde_json::from_str(include_str!("../schema/0.167.2/app-server.schema.json"))
-                .unwrap_or(Json::Null)
-        })),
+        _ if crate::descriptor::is_pinned_build(version) => Some(Pinned::Current),
         _ => None,
     }
+}
+
+/// Whether a shipped bundle declares the background-terminal methods. The bundle is read once and only this answer is
+/// kept: a parsed bundle is nearly four megabytes that nothing reads again.
+fn stable_control(which: Pinned) -> bool {
+    static OLDER: OnceLock<bool> = OnceLock::new();
+    static CURRENT: OnceLock<bool> = OnceLock::new();
+    let (answer, text) = match which {
+        Pinned::Older => (
+            &OLDER,
+            include_str!("../schema/0.165.0/app-server.schema.json"),
+        ),
+        Pinned::Current => (
+            &CURRENT,
+            include_str!("../schema/0.167.2/app-server.schema.json"),
+        ),
+    };
+    *answer.get_or_init(|| {
+        serde_json::from_str::<Json>(text).is_ok_and(|schema| terminal_control(&schema))
+    })
 }
 
 fn experimental(version: &str) -> Option<&'static Json> {
@@ -66,7 +85,7 @@ fn terminal_control(schema: &Json) -> bool {
 }
 
 pub(crate) fn pinned_background_control(version: &str) -> bool {
-    pinned(version).is_some_and(terminal_control)
+    pinned(version).is_some_and(stable_control)
         || experimental(version).is_some_and(terminal_control)
 }
 
@@ -115,7 +134,7 @@ mod tests {
             assert!(schemas.background_control(version), "{version}");
         }
         assert!(
-            !pinned("0.167.2").is_some_and(terminal_control),
+            !pinned("0.167.2").is_some_and(stable_control),
             "the published stable schema remains unchanged"
         );
         assert!(experimental("0.165.0").is_none());

@@ -1,10 +1,10 @@
 /** Management at work: how the system stands and a part that fails, a person made and given a link, suspended and resumed, the last system admin kept, a root org's limit switched, the audit list filtered and its file started, a host that is full, the notice for everybody, who may register, an identity provider, and somebody who is no system admin refused. */
 import { expect, type Page, type TestInfo, test } from '@playwright/test';
 
-import { PEOPLE, scenario, arrived, screenAddress } from './support.ts';
+import { PEOPLE, readsOfOpening, scenario, arrived, screenAddress } from './support.ts';
 import { signInForManagement as signIn } from './admin-mode-support.ts';
 
-const DOUBLE = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '41871'}`;
+const DOUBLE = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '31871'}`;
 
 test.beforeEach(async () => {
   await scenario();
@@ -95,6 +95,8 @@ test.describe('who is in Management', () => {
     page.on('request', (request) => {
       const path = new URL(request.url()).pathname;
       if (request.method() === 'GET' && (path === '/api/v1/me/bootstrap' || path === '/api/v1/me/landing')) shellReads.push(path);
+      // The sign-in names its shell read in its own request (the first reads of the page come with it).
+      if (request.method() === 'POST' && path === '/api/v1/auth/login') for (const read of readsOfOpening(request)) if (read.startsWith('/me/bootstrap') || read.startsWith('/me/landing')) shellReads.push(`/api/v1${read.split('?')[0] ?? read}`);
     });
     await signIn(page);
     await expect(page.getByRole('switch', { name: 'As admin: On', exact: true })).toBeChecked();
@@ -734,6 +736,21 @@ test.describe('the rest of Management', () => {
     await page.getByRole('option', { name: 'Codex' }).click();
     await dialog.getByRole('button', { name: 'Make the profile' }).click();
     await expect(page.getByRole('link', { name: 'Codex for everybody' })).toBeVisible();
+  });
+
+  test('the section list beside a Management page has no scroll of its own: the page moves it, and its last name comes into view', async ({ page }) => {
+    await page.setViewportSize({ width: 1600, height: 900 });
+    await open(page, '/admin/settings');
+    await expect(page.getByLabel('Search the settings')).toBeVisible();
+    const sections = page.getByRole('navigation', { name: 'Management sections', exact: true });
+    const last = sections.locator('a[data-section-id="audit"]');
+    await expect(last).toBeAttached();
+    // Wide enough for the names to stand in a list beside the page, not in a strip above it.
+    await expect(sections.getByRole('list')).toHaveCSS('flex-direction', 'column');
+    expect(await sections.evaluate((element) => ({ overflowY: getComputedStyle(element).overflowY, scrolls: element.scrollHeight > element.clientHeight + 1 })), 'a pane scrolls in one place').toEqual({ overflowY: 'visible', scrolls: false });
+    // The page is moved a little: the list, taller than the window, stands with its end in view.
+    await sections.evaluate((element) => { const area = element.closest('[data-scroll-area]'); if (area === null) throw new Error('The list stands in a scrolling area'); area.scrollTop = 500; });
+    await expect(last).toBeInViewport();
   });
 
   test('lists current Management destinations at its actual width and rejects an unknown section', async ({ page }) => {

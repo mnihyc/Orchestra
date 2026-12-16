@@ -6,9 +6,11 @@ export const THREAD_URGENCY = ['waiting_approval', 'blocked', 'failed', 'running
 
 export type ThreadUrgencyState = (typeof THREAD_URGENCY)[number];
 
-/** Quiet and archived states contribute no work mark to a place. */
+const URGENT: ReadonlySet<ThreadDisplayState | null | undefined> = new Set(THREAD_URGENCY);
+
+/** Quiet and archived states contribute no work mark to a place. Asked of every row of a tree for each change of it: it makes nothing for any. */
 export function isThreadUrgency(state: ThreadDisplayState | null | undefined): state is ThreadUrgencyState {
-  return THREAD_URGENCY.some((candidate) => candidate === state);
+  return URGENT.has(state);
 }
 
 const STATES: readonly ThreadDisplayState[] = ['waiting_approval', 'blocked', 'failed', 'running', 'queued', 'held', 'finished', 'idle', 'archived'];
@@ -65,13 +67,15 @@ export function containedThreadStates(rows: ReadonlyMap<string, TreeNode>): Read
       states.set(id,state);
     }
   };
-  for(const row of rows.values()) {
-    if(row.deleted||row.archived)continue;
+  // `forEach` makes no pair and no iterator for any of the rows: asked again for each change of a tree of thousands of rows, it is the
+  // part of a change that grows with the tree, and it leaves nothing behind for each row.
+  rows.forEach((row)=>{
+    if(row.deleted||row.archived)return;
     const folded=row.folded?.urgency;
     if(isThreadUrgency(folded))mark(row.id,folded);
     const state=cachedDisplay(row.thread)?.state;
     if(isThreadUrgency(state))mark(row.parent_id,state);
-  }
+  });
   contained.set(rows,states);
   return states;
 }
