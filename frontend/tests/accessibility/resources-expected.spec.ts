@@ -71,8 +71,11 @@ test('the menu under the right mouse button, and the dialog that renames from it
 
 test('the Edit dialog of each kind, with what cannot be changed read only beside its reason', async ({ page }) => {
   await signIn(page);
+  // A resource's one-row header shows its name, its state and its primary act; Edit is under its Details.
+  const details = () => page.locator('[data-main-area]:visible').first().locator('header').first().getByRole('button', { name: 'Details', exact: true }).click();
   const edit = async (path: string, title: string) => {
     await page.goto(path);
+    await details();
     await page.getByRole('button', { name: 'Edit', exact: true }).click();
     await expect(page.getByRole('dialog', { name: title })).toBeVisible();
     await expectAccessibleInBothThemes(page);
@@ -86,6 +89,7 @@ test('the Edit dialog of each kind, with what cannot be changed read only beside
 
   await page.goto('/resources/templates');
   await page.getByRole('link', { name: 'Node 22 dev', exact: true }).click();
+  await details();
   await page.getByRole('button', { name: 'Edit', exact: true }).click();
   await expect(page.getByRole('dialog', { name: 'Edit Node 22 dev' })).toBeVisible();
   await expectAccessibleInBothThemes(page);
@@ -94,6 +98,7 @@ test('the Edit dialog of each kind, with what cannot be changed read only beside
   // A host is edited on its Settings tab, which its Edit opens.
   await page.goto('/resources/hosts');
   await page.getByRole('link', { name: 'host-1', exact: true }).click();
+  await details();
   await page.getByRole('button', { name: 'Edit', exact: true }).click();
   await expect(page.getByRole('tab', { name: 'Settings', exact: true })).toHaveAttribute('aria-selected', 'true');
   await expectAccessibleInBothThemes(page);

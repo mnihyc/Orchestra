@@ -56,7 +56,8 @@ it('keeps an unfinished policy choice while its long collection is filtered away
   expect(screen.queryByRole('switch')).not.toBeInTheDocument();
   fireEvent.change(search,{target:{value:'environment.terminal'}});
   expect(screen.getByRole('switch')).toBeChecked();
-  expect(view.container.querySelector('[data-policy-keys]')).toHaveClass('max-h-(--list-max-height)');
+  // The list of keys grows with its page (one scroll a pane): it has no height bound of its own.
+  expect(view.container.querySelector('[data-policy-keys]')).not.toHaveClass('max-h-(--list-max-height)');
   expect(write).not.toHaveBeenCalled();
 });
 

@@ -139,11 +139,10 @@ export interface ResourceListProps<Row extends ResourceRow> extends Omit<Resourc
   readRow: (resource: ResourceListRow) => Row | null;
   filter?: ResourceFilter;
   columns: readonly Column<Row>[] | ((rows: readonly Row[]) => readonly Column<Row>[]);
-  poll?: { interval: number; while: (row: Row) => boolean };
 }
 
 /** Every resource kind has the same query, continuation, focus and name filter. */
-export function ResourceList<Row extends ResourceRow>({ readRow, filter: resource, columns, poll: _poll, ...props }: ResourceListProps<Row>) {
+export function ResourceList<Row extends ResourceRow>({ readRow, filter: resource, columns, ...props }: ResourceListProps<Row>) {
   const { t } = useTranslation();
   const { scope } = useContext(ListScope);
   const me = useQuery(meQuery);

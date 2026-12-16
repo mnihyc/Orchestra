@@ -170,12 +170,13 @@ export function Breakdowns({ tabs, tab, onTab, tableOf, search, onFilter, showin
     <Tabs
       frame={(navigation,panels)=><Section id="usage-breakdown" title={t('usage.sections.breakdown')} action={navigation}>{panels}</Section>}
       className={className}
+      strip
       label={t('usage.tables.label')}
       value={shown}
       onValueChange={onTab}
       tabs={tabs.map((dimension) => ({
         value: dimension,
-        label: dimension === 'thread' ? t('usage.tables.by.thread') : t(`usagePerf.choices.splits.${dimension}.name`),
+        label: t(`usagePerf.choices.splits.${dimension}.name`),
         menuLabel: t(`usage.tables.by.${dimension}`),
         panel: <div className="flex min-w-0 flex-col gap-3">{(() => {
           const state = tableOf(dimension);

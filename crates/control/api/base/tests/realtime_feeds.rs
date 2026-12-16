@@ -734,6 +734,146 @@ async fn unread_work_inside_a_closed_branch_changes_its_folded_row_without_sendi
     );
 }
 
+/// A thread's work changes what its topic and project carry (`folded`): the windows that hold those places as rows are sent
+/// again, and an open window beside them is not: it holds the project only among the places above its parent, whose facts
+/// are not folded there (`fold_parents`). The left bar of a large open tree is sent a few windows for a change far away.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn work_below_a_place_sends_the_windows_of_its_rows_and_not_an_open_window_beside_it() {
+    let rig = Rig::tuned(|tuning| tuning.sweep_every = Duration::ZERO).await;
+    let thread = rig.thread("Below the project").await;
+    // Beside the thread's topic: a folder of the project with a topic of its own, open in a window of its own.
+    let (folder, signup) = (orch_types::new_id(), orch_types::new_id());
+    {
+        let mut conn = rig.pool.acquire().await.unwrap();
+        hierarchy::testing::insert_node(
+            &mut conn,
+            folder,
+            "project",
+            Some(rig.project),
+            "Accounts",
+            rig.ada,
+        )
+        .await
+        .unwrap();
+        hierarchy::testing::insert_node(
+            &mut conn,
+            signup,
+            "topic",
+            Some(folder),
+            "Signup",
+            rig.ada,
+        )
+        .await
+        .unwrap();
+        for node in [folder, signup] {
+            orch_db::queries::access::testing::name_owner(
+                &mut conn,
+                node,
+                ("user", rig.ada),
+                rig.clock.now(),
+            )
+            .await
+            .unwrap();
+        }
+        sqlx::query("INSERT INTO thread_reads(user_id,thread_id,continuation_id,last_read_seq) SELECT $1,node_id,active_continuation_id,activity_seq FROM threads WHERE node_id=$2")
+            .bind(rig.ada).bind(thread).execute(&mut *conn).await.unwrap();
+        hierarchy::put_subscription(
+            &mut conn,
+            rig.ada,
+            rig.root,
+            "all",
+            "manual",
+            rig.clock.now(),
+        )
+        .await
+        .unwrap();
+    }
+    let feed = orch_realtime_contract::feeds::Feed::DocumentTree(
+        orch_realtime_contract::document_tree::DocumentTreeView::Hierarchy {},
+    )
+    .to_string();
+    let mut client = Client::signed_in(rig.server.addr, &rig.token).await;
+    client.sub(1, &feed, None).await;
+    client.expect("subscribed").await;
+    // The root's window holds the project, the project's holds the thread's topic and the folder, and the folder's holds its
+    // topic, with the project among the places above it.
+    for (window, parent) in [(1, rig.root), (2, rig.project), (3, folder)] {
+        follow_hierarchy_page(
+            &mut client,
+            &feed,
+            rig.root,
+            window,
+            json!({"parent_id":parent}),
+        )
+        .await;
+        let opening = loop {
+            let frame = next_of(&mut client, "event").await;
+            if frame["data"]["window"] == window {
+                break frame;
+            }
+        };
+        if window == 3 {
+            let above = opening["data"]["hierarchy"]["ancestors"]
+                .as_array()
+                .unwrap();
+            assert!(
+                above.iter().any(|row| row["id"] == json!(rig.project)),
+                "{opening}"
+            );
+        }
+    }
+    let mut tx = rig.pool.begin().await.unwrap();
+    sqlx::query("UPDATE threads SET activity_seq=activity_seq+1 WHERE node_id=$1")
+        .bind(thread)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    hierarchy::stamp(&mut tx, thread).await.unwrap();
+    tx.commit().await.unwrap();
+    let names = |frame: &Value, id: Id, key: &str, value: &Value| {
+        frame["data"]["hierarchy"]["nodes"]
+            .as_array()
+            .is_some_and(|rows| {
+                rows.iter()
+                    .any(|row| row["id"] == json!(id) && &row[key] == value)
+            })
+    };
+    let mut beside_sent = Vec::new();
+    loop {
+        let frame = next_of(&mut client, "event").await;
+        if frame["data"]["window"] == 3 {
+            beside_sent.push(frame.clone());
+        }
+        if frame["data"]["window"] == 1
+            && frame["data"]["hierarchy"]["nodes"]
+                .as_array()
+                .is_some_and(|rows| {
+                    rows.iter().any(|row| {
+                        row["id"] == json!(rig.project) && row["folded"]["unread"] == true
+                    })
+                })
+        {
+            break;
+        }
+    }
+    // A change of the folder's own topic changes its window: once that frame is in, all the thread's work sent is in too.
+    rename(&rig, signup, "Signup, renamed").await;
+    loop {
+        let frame = next_of(&mut client, "event").await;
+        if frame["data"]["window"] != 3 {
+            continue;
+        }
+        if names(&frame, signup, "name", &json!("Signup, renamed")) {
+            break;
+        }
+        beside_sent.push(frame);
+    }
+    assert!(
+        beside_sent.is_empty(),
+        "the folder's window was sent for work beside it: {beside_sent:?}"
+    );
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_private_node_chat_changes_neither_its_visible_parent_signals_nor_its_message_position() {
     use orch_access_contract::permissions::Permission;

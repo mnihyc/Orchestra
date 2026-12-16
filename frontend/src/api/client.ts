@@ -21,7 +21,7 @@ import { openingId } from '@/lib/opening';
 import { apiErrorSentence, fieldErrorSentence } from '@/i18n/errors';
 import { createServerClock, serverClock, type ServerClock } from '@/lib/serverClock';
 import { pageHtmlReads, type HtmlReads } from '@/api/htmlReads';
-import { askedRead } from '@/api/openingPlan';
+import { askedRead, forgotRead } from '@/api/openingPlan';
 
 /** Where every request of the API lives. */
 export const BASE_PATH = '/api/v1';
@@ -347,6 +347,8 @@ export interface ApiClientOptions {
   startupReads?: HtmlReads;
   /** Hears every read asked, as its path and query below the base, so that the document's opening can be kept. */
   askedRead?: (read: string) => void;
+  /** Hears that a read it was told of answered with something other than JSON, which an opening cannot carry. */
+  forgotRead?: (read: string) => void;
 }
 
 export interface ApiClient {
@@ -473,9 +475,7 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
   }
 
   function isCookieRequest(request: Request): boolean {
-    const path = new URL(request.url).pathname;
-    const threadSession = `${basePath}/auth/session/thread/`;
-    return cookieRequests.includes(path) || path.startsWith(threadSession) && /^[^/]+$/.test(path.slice(threadSession.length));
+    return cookieRequests.includes(new URL(request.url).pathname);
   }
 
   function carry(request: Request, bearer: string | null): Request {
@@ -551,6 +551,11 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
       ? request.clone().json().catch((): undefined => undefined)
       : Promise.resolve(undefined);
     const response = await authorized(request, bodySent);
+    // Only JSON reads can come with an opening: a stream or a file read in it would be refused, and the page left with that refusal.
+    if (request.method === 'GET' && response.ok && response.headers.get('content-type')?.startsWith('application/json') !== true) {
+      const url = new URL(request.url);
+      if (url.pathname.startsWith(`${basePath}/`)) options.forgotRead?.(url.pathname.slice(basePath.length) + url.search);
+    }
     if (response.ok && WRITES.has(request.method) && !isCookieRequest(request)) {
       const told = tellAct(request, response, input, readerVersion);
       // Its listeners report their own faults; an answer-first write's caller does not wait for them.
@@ -678,7 +683,7 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
 }
 
 /** The client of the application. */
-export const client = createApiClient({ clock: serverClock, startupReads: pageHtmlReads(), askedRead });
+export const client = createApiClient({ clock: serverClock, startupReads: pageHtmlReads(), askedRead, forgotRead });
 
 /** The typed requests of the API, on the application's client. */
 export const api = client.api;
@@ -690,6 +695,16 @@ export async function assetBytes(url: string, signal?: AbortSignal): Promise<Uin
   const response = await sendUntilSilent(request, (sent) => fetch(sent));
   if (!response.ok) throw new NetworkError('failed', response.status);
   return new Uint8Array(await response.arrayBuffer());
+}
+
+/** The API's own health address, which any front that serves the API passes: `ok` once the server can answer again. */
+const HEALTH_PATH = '/api/v1/health';
+
+/** Whether the API answers its health address: what a page whose live connection is down asks, cheaply, to know when the
+ * server is back. Any failure to answer is a no. */
+export async function serverAnswers(signal: AbortSignal): Promise<boolean> {
+  const response = await fetch(HEALTH_PATH, { cache: 'no-store', credentials: 'omit', signal });
+  return response.ok;
 }
 
 /** Reads the public installation observation while the authenticated API is unavailable. */

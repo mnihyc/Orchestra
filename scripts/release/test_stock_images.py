@@ -92,6 +92,43 @@ class EveryImageInput(unittest.TestCase):
             shell.write_text(shell.read_text().replace('ubuntu:24.04','ubuntu:24.04'+PIN))
             self.assertEqual(self.run_check(root).returncode,0)
 
+    def test_a_docker_word_that_ends_a_quoted_assertion_selects_nothing_and_a_command_beside_it_still_does(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory)
+            # A smoke test asserts on a fake Docker's log: the quote closes right after the image's name.
+            shell=self.put(root,'tools/smoke.sh','#!/bin/bash\ncheck "the pull was tried" grep -q \'docker pull --quiet nginx:1.31@sha256:n3\' "$WORK/docker.log"\ndocker run --rm busybox:1.37 true\n')
+            result=self.run_check(root)
+            self.assertEqual(result.returncode,1)
+            self.assertNotIn('No closing quotation',result.stderr)
+            self.assertNotIn('nginx:1.31',result.stderr)
+            self.assertIn('busybox:1.37',result.stderr)
+            shell.write_text(shell.read_text().replace('busybox:1.37','busybox:1.37'+PIN))
+            self.assertEqual(self.run_check(root).returncode,0)
+
+    def test_a_pattern_or_a_format_in_a_default_s_place_is_not_an_image(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory)
+            # A sed program and a printf format that speak of an image default select nothing; a real default beside them does.
+            shell=self.put(root,'tools/update.sh','#!/bin/bash\nmajor="$(sed -n \'s/^ARG POSTGRES_IMAGE=postgres:\\([0-9][0-9]*\\).*/\\1/p\' "$1")"\nprintf \'ARG POSTGRES_IMAGE=postgres:%s-alpine@sha256:p1\\nFROM %s\\n\' "$major" x\nBASE_IMAGE=ubuntu:24.04\n')
+            result=self.run_check(root)
+            self.assertEqual(result.returncode,1)
+            self.assertNotIn('postgres:',result.stderr)
+            self.assertIn('ubuntu:24.04',result.stderr)
+            shell.write_text(shell.read_text().replace('ubuntu:24.04','ubuntu:24.04'+PIN))
+            self.assertEqual(self.run_check(root).returncode,0)
+
+    def test_the_desktop_fixture_s_local_base_is_accepted_for_its_own_recipe_only(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory)
+            self.put(root,'images/orch-env-base/Dockerfile','FROM debian:bookworm'+PIN+'\n')
+            self.put(root,'crates/control/api/base/tests/displays_support/Dockerfile','FROM orch-display-fixture-base\n')
+            self.assertEqual(self.run_check(root).returncode,0)
+            # The same name in another recipe is an unpinned input: Docker would look for it in a registry.
+            self.put(root,'tools/other/Dockerfile','FROM orch-display-fixture-base\n')
+            result=self.run_check(root)
+            self.assertEqual(result.returncode,1)
+            self.assertIn('tools/other/Dockerfile: orch-display-fixture-base',result.stderr)
+
     def test_a_local_operator_helper_cannot_fall_back_to_a_registry(self):
         with tempfile.TemporaryDirectory() as directory:
             root=Path(directory)

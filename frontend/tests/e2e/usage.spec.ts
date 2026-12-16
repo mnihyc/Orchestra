@@ -701,7 +701,8 @@ test('a thread stopped by a cap says it is a usage limit and not a provider\'s, 
   await changeTree([{ id: ACME.idleThread, thread: { state: 'blocked', blocked_reason: 'quota_exceeded', pending_approvals: 0, activity_seq: 2, last_activity_at: null } }]);
   await signIn(page);
   await page.goto(`/thread/${ACME.idleThread}`);
-  await expect(page.locator('[data-thread-header]').getByText('Blocked', { exact: true })).toBeVisible();
+  // The head tells the state by its icon, named with the reason.
+  await expect(page.locator('[data-thread-header]').getByRole('img', { name: 'Blocked · usage cap reached' })).toBeVisible();
   const status = page.getByRole('contentinfo', { name: 'Status' });
   await expect(status.getByRole('button', { name: 'Provider limit' })).toHaveCount(0);
   // The bar reads no caps of its own; it names the stop and opens what limits the thread.
@@ -735,12 +736,13 @@ test('a system with no catalogue in force says so, and a model with no rate of i
 });
 
 
-for (const width of [400, 1440]) test(`a usage record aligns the labels and values in one grid at ${width}px`, async ({page}) => {
+for (const width of [400, 1440]) test(`an opened usage record aligns the labels and values in one grid at ${width}px`, async ({page}) => {
   await page.setViewportSize({width, height:900});
   await signIn(page);
   await page.goto('/usage?range=7d');
   const records = page.getByRole('table', {name:'Records'});
-  const grid = records.locator('dl').filter({has:page.locator('dt').filter({hasText:'Provider'})}).first();
+  await records.getByRole('button', {name:'More about this record'}).first().click();
+  const grid = page.getByRole('dialog', {name:'More about this record'}).locator('dl').filter({has:page.locator('dt').filter({hasText:'Provider'})}).first();
   await expect(grid).toBeVisible();
   const pairs = await grid.evaluate((list) => Array.from(list.querySelectorAll('dt'), (term) => {
     const value = term.nextElementSibling;
@@ -755,4 +757,39 @@ for (const width of [400, 1440]) test(`a usage record aligns the labels and valu
     expect(pair.topDifference).toBeLessThanOrEqual(1);
     expect(pair.valueLeft).toBeGreaterThan(pair.labelLeft);
   }
+});
+
+for (const width of [400, 1440]) test(`a usage record is one line of the figures it has, never a block of label rows, at ${width}px`, async ({page}) => {
+  await page.setViewportSize({width, height:900});
+  await signIn(page);
+  await page.goto('/usage?range=7d');
+  const records = page.getByRole('table', {name:'Records'});
+  await expect(records.getByRole('link', {name:'Main thread'}).first()).toBeVisible();
+  // No grid of labels in the line: the effort, the parts of the input and the speed are behind the record's button.
+  await expect(records.locator('dl')).toHaveCount(0);
+  await expect(records.getByText('Uncached input')).toHaveCount(0);
+  await expect(records.getByText('—')).toHaveCount(0);
+  const heights = await records.locator('tbody tr').evaluateAll((rows) => rows.slice(0, 5).map((row) => Math.round(row.getBoundingClientRect().height)));
+  expect(heights.length).toBeGreaterThan(0);
+  // Two lines at the most of the room that a phone gives a record (the name, then the place, the time, the model and the tokens), three where they wrap.
+  for (const height of heights) expect(height).toBeLessThanOrEqual(width === 400 ? 130 : 100);
+});
+
+for (const width of [400, 1440]) test(`the names of the Breakdown stay one row that scrolls at ${width}px, and its page does not`, async ({page}) => {
+  await page.setViewportSize({width, height:900});
+  await signIn(page);
+  await page.goto('/usage?range=7d');
+  const names = page.getByRole('tablist', {name:'The same total, divided', exact:true}).getByRole('tab');
+  await expect(names.first()).toBeVisible();
+  const tops = await names.evaluateAll((tabs) => [...new Set(tabs.map((tab) => Math.round(tab.getBoundingClientRect().top)))]);
+  expect(tops).toHaveLength(1);
+  // Pressing the last name brings it into view in its strip.
+  await names.last().click();
+  await expect(names.last()).toHaveAttribute('aria-selected', 'true');
+  const inView = await names.last().evaluate((tab) => {
+    const strip = tab.closest('[role=tablist]')!.getBoundingClientRect(), box = tab.getBoundingClientRect();
+    return box.left >= strip.left - 1 && box.right <= strip.right + 1;
+  });
+  expect(inView).toBe(true);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });

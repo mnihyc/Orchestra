@@ -505,7 +505,10 @@ impl effects::Apply for Set {
             orch_db::queries::access::bump_epoch_in_root(conn, root).await?;
             let mut entry = orch_db::audit::Entry::new(
                 orch_db::audit::Actor::User(principal.user()),
-                orch_access_contract::audit::AuditAction::ResourcePoolLendingChanged.as_str(),
+                orch_db::audit::action!(
+                    orch_access_contract::audit::AuditAction::ResourcePoolLendingChanged
+                )
+                .as_str(),
                 value.kind.as_str(),
                 Some(value.source),
                 "Changed lending through pools",
