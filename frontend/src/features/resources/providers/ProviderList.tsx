@@ -11,14 +11,13 @@
 import { Link } from '@tanstack/react-router';
 import { PROVIDER_STATUSES, PROVIDER_VIEWS, type ProviderView, type ProvidersSearch } from '@/features/resources/search';
 import { Plus, PlugZap } from 'lucide-react';
-import { useState } from 'react';
+import { lazy, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { resourceReaders } from '@/features/resources/inventory';
 import { useKnownPlaces } from '@/features/navigation/placeLabels';
 import { useHarnessTitle } from '@/features/resources/harnesses';
 import { useProviderActs } from '@/features/resources/providers/acts';
-import { AddProviderDialog } from '@/features/resources/providers/AddProvider';
 import { providerState, providerWhat } from '@/features/resources/providers/state';
 import { providerLabels } from './labels';
 import { ResourceHint, ResourceName } from '@/features/resource-facts/ResourceFacts';
@@ -34,10 +33,17 @@ import { StatusDot } from '@/ui/StatusDot';
 import type { Column } from '@/ui/Table';
 import { UserChip } from '@/ui/UserChip';
 import { Tooltip } from '@/ui/Tooltip';
-import { UpdateDialog } from '@/features/fleet/UpdateDialog';
+import { DeferredDialog } from '@/ui/DeferredDialog';
 import { RuntimeChange } from '@/features/resources/TechnicalValue';
 
 type ProviderTarget = FullProvider | ProviderListRow;
+
+// The dialogs of the list are not drawn with it: their code (the add form with its machine and sign-in choices, the update plan) is
+// asked for when the person reaches for the act (the pointer or the keyboard comes to its button), not with the screen's first draw.
+const loadAddProvider = () => import('@/features/resources/providers/AddProvider').then((module) => ({ default: module.AddProviderDialog }));
+const loadUpdate = () => import('@/features/fleet/UpdateDialog').then((module) => ({ default: module.UpdateDialog }));
+const AddProviderDialog = lazy(loadAddProvider);
+const UpdateDialog = lazy(loadUpdate);
 
 export { PROVIDER_STATUSES, PROVIDER_VIEWS, type ProviderView, type ProvidersSearch };
 
@@ -152,7 +158,7 @@ export function ProviderList({ search, onSearch }: { search: ProvidersSearch; on
   ]; };
 
   const add = (
-    <Button variant="primary" icon={<Plus aria-hidden />} onClick={() => setAdding(true)}>
+    <Button variant="primary" icon={<Plus aria-hidden />} onClick={() => setAdding(true)} onPointerEnter={() => { void loadAddProvider(); }} onFocus={() => { void loadAddProvider(); }}>
       {t('providers.list.add')}
     </Button>
   );
@@ -162,7 +168,7 @@ export function ProviderList({ search, onSearch }: { search: ProvidersSearch; on
       <ResourceList
         kind="providers"
         search={{ ...search }}
-        acts={{ ...acts.list, bulk: [{ id: 'update', label: t('change.env.menu.update'), can: () => true, open: (rows) => setUpdating(rows.map((row) => row.id)), done: () => '' }, ...(acts.list.bulk ?? [])], dialogs: <>{acts.list.dialogs}{updating !== null && <UpdateDialog targets={{ environments: [], providers: updating }} onClose={() => setUpdating(null)} />}</> }}
+        acts={{ ...acts.list, bulk: [{ id: 'update', label: t('change.env.menu.update'), can: () => true, open: (rows) => { void loadUpdate(); setUpdating(rows.map((row) => row.id)); }, done: () => '' }, ...(acts.list.bulk ?? [])], dialogs: <>{acts.list.dialogs}{updating !== null && <DeferredDialog open onClose={() => setUpdating(null)} title={t('change.env.menu.update')}><UpdateDialog targets={{ environments: [], providers: updating }} onClose={() => setUpdating(null)} /></DeferredDialog>}</> }}
         title={t('screens.providers.title')}
         icon={PlugZap}
         lead={t('providers.list.lead')}
@@ -200,7 +206,7 @@ export function ProviderList({ search, onSearch }: { search: ProvidersSearch; on
         }}
         noMatch={t('providers.list.noMatch')}
       />
-      {adding && <AddProviderDialog onClose={() => setAdding(false)} />}
+      {adding && <DeferredDialog open onClose={() => setAdding(false)} title={t('resourceCreation.providers')}><AddProviderDialog onClose={() => setAdding(false)} /></DeferredDialog>}
     </>
   );
 }

@@ -18,8 +18,15 @@ async function loadThrice<T>(load: () => Promise<T>, left = 3): Promise<T> {
   }
 }
 
+/** A part that can be fetched ahead of its first drawing. */
+export type LazyPart<Props> = ComponentType<Props> & {
+  /** Fetches the part now, so that its first drawing has it: for a part a page's main act opens. A fetch that fails here
+   * is left alone; the drawing fetches again and says a failure itself. */
+  preload: () => void;
+};
+
 /** A component fetched when first drawn. One that failed to arrive is fetched again the next time it is drawn. */
-export function lazyPart<Props extends object>(load: () => Promise<{ default: ComponentType<Props> }>): ComponentType<Props> {
+export function lazyPart<Props extends object>(load: () => Promise<{ default: ComponentType<Props> }>): LazyPart<Props> {
   const make = () =>
     lazy(() =>
       loadThrice(load).catch((error: unknown) => {
@@ -28,8 +35,10 @@ export function lazyPart<Props extends object>(load: () => Promise<{ default: Co
       }),
     );
   let current = make();
-  return function LazyPart(props: Props) {
+  function Part(props: Props) {
     const Inner = current;
     return <Inner {...(props as Props & React.JSX.IntrinsicAttributes)} />;
-  };
+  }
+  // The browser keeps a module it fetched: the drawing's own fetch then answers at once.
+  return Object.assign(Part, { preload: () => { void load().catch(() => undefined); } });
 }

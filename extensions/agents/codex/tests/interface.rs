@@ -23,6 +23,25 @@ const NOT_METHODS: [&str; 5] = [
     "orch/exports",
 ];
 
+/// The text of a source file up to its test module: the first `#[cfg(test)]` whose item is a module. A
+/// `#[cfg(test)]` on a single item above that module (a probe struct in `runtime.rs`) does not end the code.
+fn without_tests(text: &str) -> &str {
+    let mut at = 0;
+    for line in text.split_inclusive('\n') {
+        if line.trim_end() == "#[cfg(test)]" {
+            let item = text[at + line.len()..]
+                .lines()
+                .find(|next| !next.trim_start().starts_with("#["))
+                .unwrap_or_default();
+            if item.trim_start().starts_with("mod ") {
+                return &text[..at];
+            }
+        }
+        at += line.len();
+    }
+    text
+}
+
 /// The code of every source file, without its tests.
 fn code() -> String {
     let mut all = String::new();
@@ -34,7 +53,7 @@ fn code() -> String {
                 pending.push(path);
             } else if path.extension().is_some_and(|ext| ext == "rs") {
                 let text = std::fs::read_to_string(&path).unwrap();
-                all.push_str(text.split("#[cfg(test)]").next().unwrap());
+                all.push_str(without_tests(&text));
                 all.push('\n');
             }
         }

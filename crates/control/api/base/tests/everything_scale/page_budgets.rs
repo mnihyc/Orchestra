@@ -155,6 +155,8 @@ pub(super) async fn fixture(scale: i32, bound: bool) -> (World, Who, [Id; 5]) {
         )
     );
     drop(conn);
+    // The people are in place: the server's connections walk what a person holds, as the API's do once its schema is.
+    world.app.app.db.warm_holders().await;
     (world, reader, ids.try_into().unwrap())
 }
 

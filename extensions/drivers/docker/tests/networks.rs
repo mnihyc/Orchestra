@@ -789,6 +789,67 @@ async fn confined_provider_work(kind: &str, private_file: &str) {
     assert_eq!(stdout, b"frozen process input");
     assert_eq!(stderr, b"separate diagnostic");
     assert_eq!(echo.wait().await.unwrap(), Some(0));
+    // The daemon answers an attach before it marks the program as started: a program that ends as it starts
+    // still reports its own code, however soon the code is asked for. The gap showed in about one program in
+    // sixty, so two hundred of them go through, four at a time: the unit's process limit refuses the start of
+    // more than it has room for, and that refusal is a code as well.
+    for batch in 0..50_i64 {
+        let ran = futures::future::join_all((0..4_i64).map(|member| {
+            let (lab, unit) = (&lab, &unit);
+            async move {
+                let code = (batch * 4 + member) % 4;
+                let quick = lab
+                    .driver
+                    .prepare_work_process(
+                        unit,
+                        &orch_driver_contract::work::WorkProcessSpec {
+                            program: "/bin/sh".into(),
+                            args: vec!["-c".into(), format!("exit {code}")],
+                            env: Default::default(),
+                            cwd: None,
+                        },
+                    )
+                    .await
+                    .unwrap();
+                quick.start().await.unwrap();
+                (code, quick.wait().await.unwrap())
+            }
+        }))
+        .await;
+        for (code, reported) in ran {
+            assert_eq!(
+                reported,
+                Some(code),
+                "the code of a program that ends at once"
+            );
+        }
+    }
+    // Before the daemon has marked it as started, a program is neither running nor over, and has no code to
+    // report: asking for its code waits for it, and does not answer with none.
+    let late = lab
+        .driver
+        .prepare_work_process(
+            &unit,
+            &orch_driver_contract::work::WorkProcessSpec {
+                program: "/bin/sh".into(),
+                args: vec!["-c".into(), "exit 7".into()],
+                env: Default::default(),
+                cwd: None,
+            },
+        )
+        .await
+        .unwrap();
+    let waiting = tokio::spawn({
+        let late = late.clone();
+        async move { late.wait().await }
+    });
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    assert!(
+        !waiting.is_finished(),
+        "a program that has not started has no code to report yet"
+    );
+    late.start().await.unwrap();
+    assert_eq!(waiting.await.unwrap().unwrap(), Some(7));
     lab.driver.stop(&unit, Duration::ZERO).await.unwrap();
     assert!(
         lab.read(&unit, "/work/home/provider-sign-in")

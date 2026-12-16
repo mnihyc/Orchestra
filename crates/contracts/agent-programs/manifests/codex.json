@@ -57,6 +57,9 @@
       "printed": "schema",
       "needs": [
         {
+          "name": "account/chatgptAuthTokens/refresh"
+        },
+        {
           "name": "account/login/cancel"
         },
         {
@@ -175,6 +178,10 @@
         {
           "name": "thread/inject_items",
           "capability": "import_neutral"
+        },
+        {
+          "name": "thread/items/list",
+          "capability": "native_input_prefix"
         },
         {
           "name": "thread/list",

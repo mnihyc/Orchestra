@@ -13,7 +13,7 @@ use orch_types::Json;
 use serde_json::json;
 
 #[test]
-fn fixed_confinement_explanations_match_the_english_catalogue_and_name_the_setting_to_change() {
+fn fixed_confinement_explanations_match_the_english_catalogue_without_naming_a_setting_key() {
     let catalogue: Json = serde_json::from_str(include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../../frontend/src/i18n/en.json"
@@ -29,8 +29,7 @@ fn fixed_confinement_explanations_match_the_english_catalogue_and_name_the_setti
         ("sandboxUnsupported", SANDBOX_UNSUPPORTED, "sandbox.mode"),
     ] {
         assert_eq!(catalogue["threadConfinement"][key].as_str(), Some(message));
-        assert!(message.contains(setting));
-        assert!(message.contains("Choose"));
+        assert!(!message.contains(setting), "{message}");
     }
 }
 
@@ -58,14 +57,13 @@ async fn an_unsupported_sandbox_blocks_the_turn_with_the_actionable_setting_name
     world.wait_blocked(thread, "binding_invalid").await;
     let view = world.sync(thread).await;
     let detail = view.thread.blocked.unwrap().detail.unwrap();
-    assert!(detail.contains("This place asks for Workspace"), "{detail}");
-    assert!(detail.contains("cautious default"), "{detail}");
     assert!(
-        detail.contains("Allow Full access in this place's Sandbox setting"),
+        detail.starts_with("Tool access “Workspace” is set for "),
         "{detail}"
     );
+    assert!(detail.contains(" cannot be enforced there: "), "{detail}");
     assert!(
-        detail.contains("machine's policy") && detail.contains("environment template"),
+        detail.contains("Allow Full access in this place's Tool access setting"),
         "{detail}"
     );
     assert!(

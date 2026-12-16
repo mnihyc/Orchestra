@@ -75,8 +75,9 @@ it.each(modes)('lists all 24 Management destinations as links in one list or str
   for (const entry of LISTED) expect(within(nav).getByRole('link', { name: i18n.t(`admin.sections.${entry.id}.title`) })).toHaveAttribute('href', `/admin/${entry.id}`);
   const initial = i18n.t('admin.sections.overview.title'); const last = i18n.t('admin.sections.audit.title');
   current(nav, initial); expect(reads).toHaveBeenCalledTimes(1);
-  // The list scrolls by itself where it is longer than the window; where narrow, the same names are a row that scrolls sideways.
-  expect(nav.querySelector('ul')).toHaveClass('overflow-x-auto');
+  // The list scrolls by itself where it is longer than the window; where narrow, the same names take as many rows as they need.
+  expect(nav.querySelector('ul')).toHaveClass('flex-wrap');
+  expect(nav.querySelector('ul')).not.toHaveClass('overflow-x-auto');
   await user.click(within(nav).getByRole('link', { name: last }));
   await waitFor(() => expect(router.state.location.pathname).toBe('/admin/audit'));
   await waitFor(() => expect(router.state.status).toBe('idle'));
@@ -119,7 +120,7 @@ it.each(modes)('finds a Management section locally and follows it by keyboard in
   await waitFor(() => expect(reads).toHaveBeenCalledTimes(2));
 });
 
-it.each(['responsive', 'sidebar', 'nested'] as const)('keeps long section lists searchable with their own scroller in %s navigation', async (presentation) => {
+it.each(['responsive', 'sidebar', 'nested'] as const)('keeps long section lists searchable, with their own scroller in a list and as many rows as they need in a strip, in %s navigation', async (presentation) => {
   const user = userEvent.setup();
   const items = Array.from({ length: 12 }, (_, index) => ({ id: `section-${index}`, label: `Section ${index}`, link: <a href={`#section-${index}`} /> }));
   const navigation = <SectionNav label="Settings groups" current="section-0" items={items} presentation={presentation === 'sidebar' ? 'sidebar' : 'responsive'} />;
@@ -130,7 +131,7 @@ it.each(['responsive', 'sidebar', 'nested'] as const)('keeps long section lists 
   expect(within(nav).getByRole('link', { name: 'Section 11' })).toHaveAttribute('href', '#section-11');
   if (presentation === 'nested') expect(nav).toHaveAttribute('data-section-strip', 'true');
   if (presentation === 'sidebar') expect(nav).toHaveClass('overflow-y-auto');
-  else expect(nav.querySelector('ul')).toHaveClass('overflow-x-auto');
+  else { expect(nav.querySelector('ul')).toHaveClass('flex-wrap'); expect(nav.querySelector('ul')).not.toHaveClass('overflow-x-auto'); }
 });
 
 it('opens a section list that shows every name without asking any style of it', () => {

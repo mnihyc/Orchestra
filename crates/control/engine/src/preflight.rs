@@ -94,6 +94,9 @@ pub const WITHOUT_MODEL_REFUSED: &str = "refused";
 /// `thread.inputs_without_use`: such an input runs on the access of the thread's first owner.
 pub const WITHOUT_MODEL_ALLOWED: &str = "allowed";
 
+/// What a thread with an input waiting says while the session it left is still being closed.
+pub(crate) const SESSION_CLOSING: &str = "Its previous session is being closed.";
+
 /// The reasons of a block whose cause is the thread itself (what it is bound to, and where it runs), and not an
 /// input that waits: a thread blocked for one of them keeps it while its queue is empty, until the cause is mended.
 /// A reached cap (`quota_exceeded`), a failed start (`error`) and a switch (`switching`) are about the work that
@@ -423,12 +426,17 @@ impl Engine {
         {
             return Ok(Outcome::Blocked(Blocked::new("error", "call_recovery")));
         }
+        // The end of the session a thread left holds back a start, and nothing else: a thread with nothing waiting
+        // (the one a switch has just let go) is idle meanwhile, as it is once the session is closed.
         if Self::preflight_phase(|| {
             orch_db::queries::lifecycle::closing(&mut *unit.conn, thread_id)
         })
         .await?
+            && Self::preflight_phase(|| threads::count_pending_inputs(&mut *unit.conn, thread_id))
+                .await?
+                > 0
         {
-            let blocked = Blocked::new("error", "Its previous session is being closed.");
+            let blocked = Blocked::new("error", SESSION_CLOSING);
             Self::preflight_phase(|| self.block(unit, &thread, &blocked)).await?;
             return Ok(Outcome::Blocked(blocked));
         }
@@ -1562,6 +1570,21 @@ impl Engine {
             _ => false,
         };
         if !crate::providers::request_status_available(&provider.status) && !trial {
+            if provider.status == "needs_setup"
+                && provider.kind == "subscription"
+                && provider.status_detail.is_some()
+            {
+                // Its sign-in lapsed or was found missing, and the program may have renewed it since it was last
+                // asked: ask once more now (a minute's read bound applies), and the thread goes on by itself when
+                // the answer is a sign-in.
+                let engine = self.clone();
+                let provider_id = provider.id;
+                tokio::spawn(async move {
+                    if let Err(error) = engine.refresh_provider(provider_id).await {
+                        tracing::debug!(%provider_id, %error, "the provider could not be asked again at a start");
+                    }
+                });
+            }
             return Ok(Err(Blocked::new(
                 "provider_unavailable",
                 crate::providers::unavailable_detail(&provider),
@@ -1710,12 +1733,6 @@ impl Engine {
             return Ok(Err(Blocked::new("binding_invalid", why)));
         }
         // 9
-        if let Some(why) = self
-            .bypass_environment(conn, environment.id, settings.approval_mode)
-            .await?
-        {
-            return Ok(Err(Blocked::new("binding_invalid", why)));
-        }
         if let Some(blocked) =
             environment_unavailable(&environment, machine_of_environment.as_ref())
         {
