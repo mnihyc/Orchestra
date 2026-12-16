@@ -149,6 +149,116 @@ it('follows measured growth in the containing view and lets its reader stop the 
   } finally { view.unmount(); viewport.remove(); }
 });
 
+it('yields to a reader who starts up from the end until their movement has come to rest, and follows again only from the end', () => {
+  const viewport = document.createElement('div'); document.body.appendChild(viewport);
+  const slow = machine(viewport);
+  const view = render(<VirtualList viewport={viewport} count={40} keyOf={(index) => `row-${index}`} estimate={() => 50}
+    render={(index) => <p>Row {index}</p>} label="Yielding conversation" />, { container: viewport });
+  try {
+    // The opening's hold on the end is over; the list follows its end.
+    viewport.dispatchEvent(new Event('focusin'));
+    expect(viewport).not.toHaveAttribute('aria-busy'); expect(slow.distanceFromEnd()).toBe(0);
+    slow.resize(WINDOW_PX - 50); slow.frame(16); expect(slow.distanceFromEnd()).toBe(0);
+    // The reader starts up with the wheel: the first pixels are still within the slack that counts as the end.
+    act(() => { viewport.dispatchEvent(new WheelEvent('wheel', { deltaY: -120 })); });
+    viewport.scrollTop -= 30; viewport.dispatchEvent(new Event('scroll'));
+    expect(slow.distanceFromEnd()).toBe(30);
+    // The view changes size under them (the composer grows): nothing takes them back to the end while they move.
+    slow.resize(WINDOW_PX - 100); slow.frame(16);
+    expect(slow.distanceFromEnd()).toBe(80);
+    // Their movement comes to rest within the slack: they are at the end, and the list follows it again.
+    act(() => { viewport.dispatchEvent(new Event('scrollend')); });
+    slow.resize(WINDOW_PX - 150); slow.frame(16);
+    expect(slow.distanceFromEnd()).toBe(0);
+    // A key that goes up yields the same way, and a movement that ends away from the end is left there.
+    act(() => { viewport.dispatchEvent(new KeyboardEvent('keydown', { key: 'PageUp', bubbles: true })); });
+    viewport.scrollTop -= 400; viewport.dispatchEvent(new Event('scroll'));
+    act(() => { viewport.dispatchEvent(new Event('scrollend')); });
+    slow.resize(WINDOW_PX - 200); slow.frame(16);
+    expect(slow.distanceFromEnd()).toBe(450);
+  } finally { view.unmount(); viewport.remove(); }
+});
+
+it('goes on yielding through a page that stood still: a clock that ran out is no rest until frames have been painted', () => {
+  const viewport = document.createElement('div'); document.body.appendChild(viewport);
+  const slow = machine(viewport);
+  const view = render(<VirtualList viewport={viewport} count={40} keyOf={(index) => `row-${index}`} estimate={() => 50}
+    render={(index) => <p>Row {index}</p>} label="Stalled conversation" />, { container: viewport });
+  try {
+    viewport.dispatchEvent(new Event('focusin'));
+    expect(slow.distanceFromEnd()).toBe(0);
+    // Home is pressed at the end, and the page stands still for half a second before its next frame.
+    act(() => { viewport.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true })); });
+    act(() => { slow.frame(500); });
+    // The glide has begun and the browser has not reported it yet; the view changes size: nothing writes the end back.
+    viewport.scrollTop -= 20;
+    slow.resize(WINDOW_PX - 50); act(() => { slow.frame(16); });
+    expect(slow.distanceFromEnd()).toBe(70);
+    // The scroll is reported, and two frames later the clock alone has not run out: still the reader's movement.
+    viewport.dispatchEvent(new Event('scroll'));
+    act(() => { slow.frame(16); }); act(() => { slow.frame(16); });
+    slow.resize(WINDOW_PX - 60); act(() => { slow.frame(16); });
+    expect(slow.distanceFromEnd()).toBe(80);
+    // Frames and time have both passed without a scroll: the movement rests within the slack, and the end is followed again.
+    act(() => { slow.frame(150); });
+    slow.resize(WINDOW_PX - 100); act(() => { slow.frame(16); });
+    expect(slow.distanceFromEnd()).toBe(0);
+  } finally { view.unmount(); viewport.remove(); }
+});
+
+it('lets a Home glide end at the very top: the browser is told not to anchor for that one movement, and anchors again after it', () => {
+  const viewport = document.createElement('div'); document.body.appendChild(viewport);
+  machine(viewport);
+  const view = render(<VirtualList viewport={viewport} count={40} keyOf={(index) => `row-${index}`} estimate={() => 50}
+    render={(index) => <p>Row {index}</p>} label="Home conversation" />, { container: viewport });
+  try {
+    viewport.dispatchEvent(new Event('focusin'));
+    expect(viewport.style.overflowAnchor).toBe('');
+    act(() => { viewport.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true })); });
+    expect(viewport.style.overflowAnchor).toBe('none');
+    // The glide reports its scrolls and comes to rest: the browser anchors again.
+    viewport.scrollTop = 0; act(() => { viewport.dispatchEvent(new Event('scroll')); });
+    expect(viewport.style.overflowAnchor).toBe('none');
+    act(() => { viewport.dispatchEvent(new Event('scrollend')); });
+    expect(viewport.style.overflowAnchor).toBe('');
+    // Another movement of the reader's takes the place of a Home that is under way.
+    act(() => { viewport.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true })); });
+    expect(viewport.style.overflowAnchor).toBe('none');
+    act(() => { viewport.dispatchEvent(new WheelEvent('wheel', { deltaY: 120 })); });
+    expect(viewport.style.overflowAnchor).toBe('');
+  } finally { view.unmount(); viewport.remove(); }
+});
+
+it('goes on following its end when its own write is reported after the rows have grown, and lets go only for the reader', () => {
+  const viewport = document.createElement('div'); document.body.appendChild(viewport);
+  const slow = machine(viewport);
+  const ends: boolean[] = [];
+  const onAtEnd = (at: boolean) => { ends.push(at); };
+  const view = render(<VirtualList viewport={viewport} count={40} keyOf={(index) => `row-${index}`} estimate={() => 50}
+    render={(index) => <p>Row {index}</p>} label="Streaming conversation" onAtEnd={onAtEnd} />, { container: viewport });
+  try {
+    viewport.dispatchEvent(new Event('focusin'));
+    expect(slow.distanceFromEnd()).toBe(0);
+    // The view gets smaller and the list writes its end.
+    slow.resize(WINDOW_PX - 50); act(() => { slow.frame(16); });
+    expect(slow.distanceFromEnd()).toBe(0);
+    // Text streams in, two hundred pixels of it, before the browser reports that write: the report finds the reader far
+    // from the end, by the list's own doing. The list has not let go, says nothing to its owner, and is at the end at the next frame.
+    slow.grow(200);
+    act(() => { viewport.dispatchEvent(new Event('scroll')); });
+    expect(ends.at(-1)).not.toBe(false);
+    act(() => { slow.frame(16); });
+    expect(slow.distanceFromEnd()).toBe(0);
+    // The reader's own scroll away from the end is theirs: the owner hears it, and rows that grow leave them where they are.
+    act(() => { viewport.dispatchEvent(new WheelEvent('wheel', { deltaY: -400 })); });
+    viewport.scrollTop -= 400; act(() => { viewport.dispatchEvent(new Event('scroll')); });
+    expect(ends.at(-1)).toBe(false);
+    act(() => { viewport.dispatchEvent(new Event('scrollend')); });
+    slow.grow(100); slow.resize(WINDOW_PX - 60); act(() => { slow.frame(16); });
+    expect(slow.distanceFromEnd()).toBe(510);
+  } finally { view.unmount(); viewport.remove(); }
+});
+
 it('says it is at its end again when the rows under a view held still come to end in it, without a scroll event', () => {
   const viewport = document.createElement('div'); document.body.appendChild(viewport);
   machine(viewport, 50);
@@ -276,4 +386,22 @@ it('reads an earlier page on a touch scroll at the physical top even without a s
     act(() => { owner.dispatchEvent(Object.assign(new Event('touchmove'), { touches: [{ clientY: 30 }] })); });
     expect(earlier).toHaveBeenCalledOnce();
   } finally { view.unmount(); owner.remove(); }
+});
+
+it('tells the first and last row in view at every scroll, also while the rows drawn stay the same', () => {
+  const viewport = document.createElement('div'); document.body.appendChild(viewport);
+  machine(viewport, 50);
+  const said = vi.fn<(first: number, last: number) => void>();
+  const view = render(<VirtualList viewport={viewport} count={40} keyOf={(index) => `row-${index}`} estimate={() => 50} render={(index) => <p>Row {index}</p>}
+    label="Reported conversation" startAtEnd={false} onRange={said} />, { container: viewport });
+  try {
+    expect(said.mock.lastCall?.[0]).toBe(0);
+    // Three rows up the view: the rows drawn reach beyond the view, so none is drawn or dropped, and the first row in view is the fourth.
+    viewport.scrollTop = 150;
+    viewport.dispatchEvent(new Event('scroll'));
+    expect(said.mock.lastCall?.[0]).toBe(3);
+    viewport.scrollTop = 400;
+    viewport.dispatchEvent(new Event('scroll'));
+    expect(said.mock.lastCall?.[0]).toBe(8);
+  } finally { view.unmount(); viewport.remove(); }
 });

@@ -118,6 +118,17 @@ pub async fn report_opening(
         .map_err(|error| sqlx::Error::Decode(Box::new(error)))?;
     let parse = |value: &Json| value.as_str().and_then(|value| value.parse::<Id>().ok());
     let mut turn = body.get("turn_id").and_then(parse);
+    if turn.is_none() {
+        // A roster of background work belongs to the turns that started its tasks.
+        turn = body
+            .get("tasks")
+            .and_then(Json::as_array)
+            .and_then(|tasks| {
+                tasks
+                    .iter()
+                    .find_map(|task| task.get("origin_turn").and_then(parse))
+            });
+    }
     if turn.is_none()
         && let Some(reference) = body.get("native_ref").and_then(Json::as_str)
     {
@@ -145,6 +156,23 @@ pub async fn report_opening(
     }
     match turn {
         Some(turn) => first_turn_opening(pool, thread, segment, turn).await,
-        None => Ok(None),
+        // A report that belongs to no turn (a title, say) comes from the session as it stands: a real harness
+        // stamps it with the opening that serves, and the system takes in only what a serving opening reports.
+        None => current_opening(pool, segment).await,
     }
+}
+
+/// The opening that serves a segment's session now, as the system records it.
+async fn current_opening(pool: &PgPool, segment: Id) -> Result<Option<Id>, sqlx::Error> {
+    let value: Option<String> = sqlx::query_scalar(
+        "SELECT s.delivered_resources#>>'{tool_admission,opening_id}' FROM native_session_states s
+          JOIN threads t ON t.node_id=s.thread_id
+          WHERE s.id=$1 AND s.delivered_resources#>>'{tool_admission,live}'='true'
+            AND (s.delivered_resources#>>'{tool_admission,opening_epoch}')::bigint=t.native_opening_epoch",
+    )
+    .bind(segment)
+    .fetch_optional(pool)
+    .await?
+    .flatten();
+    Ok(value.and_then(|text| text.parse().ok()))
 }

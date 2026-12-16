@@ -142,6 +142,8 @@ test('the people of a group, and adding somebody from outside the org as a guest
   const group = await chats('/chat', { org: ACME.org, members: ['ada', 'dora'], name: 'Release crew' });
   await signIn(page);
   await page.goto(`${MESSAGES}?chat=${String(group.chat)}`);
+  // The conversation is read before its menu is opened: its header's controls are put in place when it has arrived.
+  await expect(page.getByText('Say something to the group.', { exact: true })).toBeVisible();
   await chatMenu(page).click();
   await page.getByRole('menuitem', { name: 'Members' }).click();
   await expect(page.getByRole('dialog', { name: 'Members' })).toBeVisible();
@@ -151,9 +153,12 @@ test('the people of a group, and adding somebody from outside the org as a guest
   await chatMenu(page).click();
   await page.getByRole('menuitem', { name: 'Add people…' }).click();
   const dialog = page.getByRole('dialog', { name: 'Add people', exact: true });
-  await dialog.getByRole('searchbox', { name: 'Search people' }).fill('gus');
-  await expect(dialog.getByRole('button', { name: /Gus Guest/ })).toBeVisible();
-  await dialog.getByRole('button', { name: /Gus Guest/ }).click();
+  // People are found in the shared picker (717a4c1d1b): its list opens below the field, and a chosen person is a pressed chip.
+  await dialog.getByRole('combobox', { name: 'Search people' }).fill('gus');
+  const found = page.getByRole('listbox', { name: 'Search people' });
+  await expect(found.getByRole('option', { name: /Gus Guest/ })).toBeVisible();
+  await found.getByRole('option', { name: /Gus Guest/ }).click();
+  await expect(dialog.getByRole('button', { name: 'Gus Guest', pressed: true })).toBeVisible();
   await expectAccessibleInBothThemes(page);
 });
 
@@ -166,10 +171,15 @@ test('New message: choosing people for a direct chat, and for a group with its n
   await page.getByRole('button', { name: 'New message' }).first().click();
   const dialog = page.getByRole('dialog', { name: 'New message' });
   await expect(dialog).toBeVisible();
-  await dialog.getByRole('button', { name: /Dora Developer/ }).click();
+  // People are chosen from the shared picker (717a4c1d1b), whose list opens on the field.
+  const search = dialog.getByRole('combobox', { name: 'Search people' });
+  const found = page.getByRole('listbox', { name: 'Search people' });
+  await search.click();
+  await found.getByRole('option', { name: /Dora Developer/ }).click();
   await expect(dialog.getByRole('button', { name: 'Message Dora Developer' })).toBeVisible();
   await expectAccessibleInBothThemes(page);
-  await dialog.getByRole('button', { name: /Linus Pauling/ }).click();
+  await search.click();
+  await found.getByRole('option', { name: /Linus Pauling/ }).click();
   await expect(dialog.getByRole('button', { name: 'Start a group of 3' })).toBeVisible();
   await expectAccessibleInBothThemes(page);
 });
@@ -205,9 +215,10 @@ test('messages picked in a selection, and the dialog that forwards them', async 
   const dialog = page.getByRole('dialog', { name: 'Forward' });
   await expect(dialog).toBeVisible();
   await expectAccessibleInBothThemes(page);
-  await dialog.getByRole('searchbox', { name: 'Search chats, people and threads' }).fill('li');
-  await dialog.getByRole('button', { name: /Linus Pauling/ }).click();
-  await expect(dialog.getByRole('button', { name: 'Forward to 1 place' })).toBeVisible();
+  // Destinations are found in the shared picker (e70cf54b13); the act says destinations (60018ea937).
+  await dialog.getByRole('combobox', { name: 'Search chats, people and threads' }).fill('li');
+  await page.getByRole('listbox', { name: 'Search chats, people and threads' }).getByRole('option', { name: /Linus Pauling/ }).click();
+  await expect(dialog.getByRole('button', { name: 'Forward to 1 destination' })).toBeVisible();
   await expectAccessibleInBothThemes(page);
 });
 

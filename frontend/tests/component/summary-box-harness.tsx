@@ -7,7 +7,7 @@ import chineseArticle from '../../../docs/user/zh-CN/getting-started.md?raw';
 import { SummaryBox } from '@/features/summaries/SummaryBox';
 import type { SummaryAskContext, SummarySnapshot, SummaryTarget } from '@/features/summaries/model';
 import { readArticle } from '@/help/guide';
-import { i18n } from '@/i18n';
+import { setLocale } from '@/i18n';
 import { Button } from '@/ui/Button';
 import { TooltipProvider } from '@/ui/Tooltip';
 
@@ -56,7 +56,8 @@ function Preview({ chinese }: { chinese: boolean }) {
 
 export async function mountSummaryBox(locale: 'en' | 'zh-CN', theme: 'light' | 'dark'): Promise<void> {
   flushSync(() => root?.unmount()); host?.remove();
-  await i18n.changeLanguage(locale);
+  // The words of a screen come in parts with the screen; the preview draws a screen's component by itself, so it brings the whole catalogue.
+  await setLocale(locale);
   document.documentElement.lang = locale; document.documentElement.dataset.theme = theme;
   host = document.createElement('div'); host.dataset.summaryPreview = 'true';
   Object.assign(host.style, { position: 'fixed', inset: '0', zIndex: '100', overflow: 'auto', background: 'var(--color-bg)' });

@@ -2,6 +2,9 @@
 
 use super::scope_of;
 
+#[path = "reach/applications.rs"]
+mod applications;
+
 use crate::middleware::authorization;
 
 use crate::middleware::requests::ApiError;
@@ -125,7 +128,8 @@ pub(crate) async fn read(
     let mut applies = SettingReachCounts::default();
     let mut overrides = Vec::new();
     for node in candidates
-        .into_iter()
+        .iter()
+        .copied()
         .filter(|node| visible.contains(&node.id))
     {
         let chain = chain(node, &by_id)?;
@@ -153,6 +157,21 @@ pub(crate) async fn read(
             });
         }
     }
+    // What waits for the work below, counted over everything there, with names only for what the reader may see.
+    let applications = applications::read(
+        &mut conn,
+        &applications::Below {
+            principal: &principal,
+            def,
+            rows: &rows,
+            place,
+            baseline: &baseline,
+            by_id: &by_id,
+            candidates: &candidates,
+            visible: &visible,
+        },
+    )
+    .await?;
     if let Some(after) = after {
         overrides.retain(|node| node.id > after);
     }
@@ -179,6 +198,7 @@ pub(crate) async fn read(
             items: overrides,
             next_cursor,
         },
+        applications,
     })
 }
 

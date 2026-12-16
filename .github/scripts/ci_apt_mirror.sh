@@ -8,6 +8,29 @@
 # left as it is and the caller's own repetition applies.
 set -euo pipefail
 
+# A third-party source that refuses its index fails every `apt-get update` (packages.microsoft.com answered
+# 403 for a whole run, and five installations of the browser's packages failed on it), and the browser needs
+# nothing from such a source: one whose index does not answer now is set aside for this job. The
+# distribution's own sources are kept as they are.
+shopt -s nullglob
+for source in /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources; do
+  if [[ $source == *.sources ]]; then
+    entry=$(awk '/^URIs:/ && !u {u=$2} /^Suites:/ && !s {s=$2} END {if (u && s) print u, s}' "$source")
+  else
+    entry=$(awk '($1 == "deb" || $1 == "deb-src") && !done {i = 2; if ($i ~ /^\[/) {while ($i !~ /\]$/) i++; i++} print $i, $(i + 1); done = 1}' "$source")
+  fi
+  read -r uri suite <<< "$entry" || true
+  [[ $uri == http* && -n $suite ]] || continue
+  case "$uri" in *.ubuntu.com/*) continue ;; esac
+  index="${uri%/}/dists/$suite/InRelease"
+  [[ $suite == */ ]] && index="${uri%/}/${suite}InRelease"
+  if ! curl --fail --silent --show-error --location --max-time 20 --output /dev/null "$index"; then
+    printf '%s\n' "set aside for this job, its index does not answer: $uri ($source)"
+    if [[ -w "$(dirname "$source")" ]]; then mv -- "$source" "$source.unanswered"; else sudo mv -- "$source" "$source.unanswered"; fi
+  fi
+done
+shopt -u nullglob
+
 list="${ORCH_CI_APT_MIRROR_LIST:-/etc/apt/apt-mirrors.txt}"
 if [[ ! -f "$list" ]]; then
   printf '%s\n' "No mirror list at $list; apt keeps its own sources."

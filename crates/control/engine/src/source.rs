@@ -685,15 +685,18 @@ impl Engine {
             }
             rows::set_before_state(&mut *unit.conn, turn.id, snapshot).await?;
             if row.state == "unavailable"
-                && matches!(
-                    row.unavailable_reason.as_deref(),
-                    Some("too_large" | "live_tree" | "indexing")
-                )
+                && row.unavailable_reason.as_deref().is_some_and(|reason| {
+                    matches!(reason, "too_large" | "live_tree" | "indexing")
+                        || reason.starts_with("recorded_over:")
+                        || reason.starts_with("recorded_slow:")
+                })
             {
+                // One notice per thread for a missing whole recording, whatever of the large-tree
+                // reasons it was; one more for the preparing of a first recording.
                 sqlx::query("UPDATE turns SET recording_notice = $2,
                     recording_indexing = (SELECT recording_indexing FROM snapshots WHERE id = $4) WHERE id = $1
                     AND NOT EXISTS (SELECT 1 FROM turns prior WHERE prior.thread_id = $3 AND
-                        (($2 IN ('too_large','live_tree') AND prior.recording_notice IN ('too_large','live_tree'))
+                        ((($2 <> 'indexing') AND prior.recording_notice IS NOT NULL AND prior.recording_notice <> 'indexing')
                          OR ($2 = 'indexing' AND prior.recording_notice = 'indexing')))")
                     .bind(turn.id).bind(&row.unavailable_reason).bind(thread.node_id).bind(snapshot)
                     .execute(&mut *unit.conn).await.map_err(orch_db::DbError::from)?;
@@ -1038,7 +1041,10 @@ impl Engine {
                 let count = changes
                     .as_ref()
                     .and_then(|changes| i32::try_from(changes.paths.len()).ok());
-                let complete = changes.as_ref().map(|changes| changes.complete);
+                // A turn that has no list of changes at all (the machine could not say, or was not there)
+                // is a turn nobody recorded, not one that changed nothing: it is stored as not complete,
+                // which the page reads as "not recorded" and not as "no files changed".
+                let complete = Some(changes.as_ref().is_some_and(|changes| changes.complete));
                 (changes, names, count, complete)
             })
             .await
@@ -1110,12 +1116,36 @@ impl Engine {
                 .await?;
             }
         }
+        // The turn's own line totals, as the Changes view sums the edits the tools reported in it.
+        let lines = match environment {
+            Some(environment) => {
+                let edits = orch_db::queries::environments::workspace::latest_changes(
+                    &mut *unit.conn,
+                    environment,
+                    None,
+                    Some(turn.id),
+                    None,
+                    true,
+                )
+                .await?;
+                let sum = |key: &str| {
+                    edits
+                        .iter()
+                        .filter_map(|row| row.change[key].as_i64())
+                        .sum::<i64>()
+                };
+                Some((sum("added"), sum("removed")))
+            }
+            None => None,
+        };
         rows::set_end_changes(
             &mut *unit.conn,
             turn.id,
             changed_count,
             changed_names.as_ref(),
             complete,
+            lines,
+            seq,
         )
         .await?;
         let finished = unit.finish().await?;
@@ -1260,8 +1290,16 @@ fn changed_paths(before: &Manifest, end: &Manifest) -> Changes {
         added: Some(0),
         removed: Some(0),
     };
+    let directory = |entry: Option<&&Entry>| {
+        entry.is_some_and(|entry| entry.kind == crate::manifest::EntryKind::Dir)
+    };
     for path in names {
-        match (before.get(path), end.get(path)) {
+        let (was, is) = (before.get(path), end.get(path));
+        // A directory is no changed file: a path that was and is a directory, or only ever one, is left out.
+        if (was.is_none() || directory(was)) && (is.is_none() || directory(is)) {
+            continue;
+        }
+        match (was, is) {
             (None, Some(_)) => changes.added = changes.added.map(|count| count + 1),
             (Some(_), None) => changes.removed = changes.removed.map(|count| count + 1),
             (Some(before), Some(end)) if same(before, end) => continue,
@@ -1302,6 +1340,66 @@ mod identity_tests {
             }],
         )?;
         Manifest::parse(&written.bytes)
+    }
+
+    fn entry(path: &str, kind: crate::manifest::EntryKind, hash: Option<&[u8]>) -> Entry {
+        Entry {
+            path: path.into(),
+            kind,
+            size: 1,
+            mtime_ns: 0,
+            mode: 0o600,
+            hash: hash.map(Hash::of),
+            link: None,
+        }
+    }
+
+    fn manifest_of(entries: Vec<Entry>) -> Result<Manifest, crate::manifest::ManifestError> {
+        let written = crate::manifest::build(
+            &Header {
+                v: crate::manifest::MANIFEST_VERSION,
+                root: "/work".to_owned(),
+                generated_at: orch_types::Time::new(chrono::Utc::now()),
+                generation: 1,
+                case_sensitive: true,
+            },
+            entries,
+        )?;
+        Manifest::parse(&written.bytes)
+    }
+
+    #[test]
+    fn the_observed_paths_hold_changed_files_and_no_directory()
+    -> Result<(), crate::manifest::ManifestError> {
+        use crate::manifest::EntryKind::{Dir, File};
+        let before = manifest_of(vec![
+            entry("kept", Dir, None),
+            entry("kept/same.txt", File, Some(b"1")),
+            entry("kept/edited.txt", File, Some(b"1")),
+            entry("gone", Dir, None),
+            entry("gone/old.txt", File, Some(b"1")),
+        ])?;
+        let end = manifest_of(vec![
+            entry("kept", Dir, None),
+            entry("kept/same.txt", File, Some(b"1")),
+            entry("kept/edited.txt", File, Some(b"2")),
+            entry("kept/new.txt", File, Some(b"3")),
+            entry("fresh", Dir, None),
+            entry("fresh/made.txt", File, Some(b"4")),
+        ])?;
+        let found = changed_paths(&before, &end);
+        assert_eq!(
+            found.paths,
+            vec![
+                "fresh/made.txt",
+                "gone/old.txt",
+                "kept/edited.txt",
+                "kept/new.txt"
+            ],
+            "a directory made, removed or kept is no changed file"
+        );
+        assert_eq!((found.added, found.removed), (Some(2), Some(1)));
+        Ok(())
     }
 
     #[test]

@@ -101,14 +101,18 @@ async fn settled(world: &World, approval: Id, by: Id, state: &str) {
             .unwrap();
     assert_eq!(row.state, state);
     assert_eq!(row.decided_by, Some(by));
-    let unread: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM notifications WHERE approval_id=$1 AND read_at IS NULL",
-    )
-    .bind(approval)
-    .fetch_one(world.pool.pool())
-    .await
-    .unwrap();
-    assert_eq!(unread, 0);
+    // The other deciders' copies are settled by the engine's sweep from the queued receipt of the decision.
+    common::eventually("the recipients of the approval are settled", || async {
+        let unread: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM notifications WHERE approval_id=$1 AND read_at IS NULL",
+        )
+        .bind(approval)
+        .fetch_one(world.pool.pool())
+        .await
+        .unwrap();
+        unread == 0
+    })
+    .await;
     let pending: i64 =
         sqlx::query_scalar("SELECT count(*) FROM approvals WHERE id=$1 AND state='pending'")
             .bind(approval)

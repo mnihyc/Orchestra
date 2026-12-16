@@ -1100,6 +1100,7 @@ fn new_thread(s: &Scene) -> InputScheduleTarget {
                 agent_id: s.on.agent,
                 provider_id: s.on.provider,
                 arrangement: None,
+                pool_id: None,
             }),
             model: Some(rig::MODEL.into()),
             environment: Some(EnvironmentChoice::Use(s.on.environment)),

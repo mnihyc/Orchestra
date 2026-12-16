@@ -401,7 +401,8 @@ for (const [count, turnCount] of [[639, 15], [5_000, 120]] as const) {
         const resources = (performance.getEntriesByType('resource') as PerformanceResourceTiming[]).filter((entry) => entry.responseEnd <= visible);
         const opening = resources.find((entry) => {
           const path = new URL(entry.name).pathname;
-          return path === `/api/v1/threads/${threadId}/opening` || path === `/api/v1/auth/session/thread/${threadId}`;
+          // A document's opening comes in the request that restores its session.
+          return path === `/api/v1/threads/${threadId}/opening` || path === '/api/v1/auth/session/open';
         });
         const words = resources.filter((entry) => new URL(entry.name).pathname.startsWith('/assets/words/'))
           .map((entry) => ({ url: entry.name, bytes: entry.transferSize }));

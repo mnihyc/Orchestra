@@ -652,12 +652,20 @@ impl World {
             }
         }
         let serving = match limits {
-            Some(limits) => Db::connect_with_limits(
+            // The pool as the API's own composition builds it, connections kept open and ready included.
+            Some(limits) => Db::connect_kept_warm(
                 &db.url,
                 db.pool.options().get_max_connections(),
                 std::time::Duration::from_millis(config.database.slow_statement_ms),
                 std::time::Duration::from_millis(config.database.slow_acquire_ms),
                 limits,
+                orch_db::pool::Warm::requests(
+                    config.api.db_pool_warm,
+                    (config.api.db_pool_lifetime_secs > 0).then_some(
+                        std::time::Duration::from_secs(config.api.db_pool_lifetime_secs),
+                    ),
+                    limits,
+                ),
             )
             .await
             .expect("the request-profile fixture pool"),

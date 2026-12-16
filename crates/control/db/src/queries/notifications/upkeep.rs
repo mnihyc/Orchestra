@@ -445,6 +445,7 @@ async fn delete_by_id(
             Ok(gone)
         }
         Err(error) => {
+            crate::pool::discard_attempt();
             batch.rollback().await?;
             if let DbError::Reference { constraint } = &error {
                 tracing::debug!(table, %constraint, "a reference deferred soft-deleted collection");
@@ -487,6 +488,7 @@ async fn delete_by_id(
                         gone.extend(removed);
                     }
                     Err(error) => {
+                        crate::pool::discard_attempt();
                         one.rollback().await?;
                         if let DbError::Reference { constraint } = &error {
                             tracing::debug!(table, %constraint, "a reference deferred one soft-deleted row");

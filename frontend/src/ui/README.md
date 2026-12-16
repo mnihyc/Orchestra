@@ -34,7 +34,8 @@ when its name tooltip opens; the tooltip does not repeat its accessible name as 
 A distinct `reason` still joins the value, so a blocked control explains the refusal. The native
 button applies this after tooltip composition; refs, events and focus retain their normal behavior.
 
-`Tabs` keeps one horizontally scrolling row and reveals the selected or focused tab inside it.
+`Tabs` wraps its names onto further rows where they are wider than their room; with `strip` (the Usage Breakdown's many
+names) they stay one row that scrolls sideways and reveals the chosen tab inside it.
 Native links/specialized navigation in `FoldingStrip` wrap onto further lines; arrows traverse the
 whole set, and Enter follows a focused native link.
 `ViewGroup` keeps one horizontally scrolling strip at the ordinary tab height, so long tab sets leave
@@ -118,7 +119,7 @@ immediate act. `adminSpec(object,permission)` binds that permission to an object
 
 **Settings use one compact row.** Use `SettingRow` for a resource or place value: `name`,
 `value` (its actual control or read-only value), optional `description`, `reason`, `actions`, `status`
-and `details`. A writable row shows its name and one description line at the left and its compact
+and `details`. A writable row shows its name and its description at the left (the description wraps and is cut at three lines, with a link under it to read the rest) and its compact
 control and source at the right. Setting descriptions explain the value beside its editor; individual
 options inside that control retain compact names. `help` is only supplementary information (bounds, merge behavior or a useful
 example); it must not repeat the visible description. A read-only row keeps the supplied description, effective value and short linked source, without a disabled editor. Its collection renders

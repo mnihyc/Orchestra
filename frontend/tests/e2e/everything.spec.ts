@@ -6,7 +6,7 @@ import { ACME, id } from '../doubles/fixtures.ts';
 import { asAdmin, signInForManagement } from './admin-mode-support.ts';
 import { PEOPLE, expectAccessible, scenario, signIn } from './support.ts';
 
-const DOUBLE = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '41871'}`;
+const DOUBLE = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '31871'}`;
 
 test.beforeEach(async () => { await scenario(); });
 
@@ -115,6 +115,35 @@ test('at 400 pixels filters fold away and complete rows use the page instead of 
   await page.getByRole('button', { name: 'Columns', exact: true }).click();
   await page.getByRole('menuitemcheckbox', { name: 'Created', exact: true }).click();
   await expect(card.getByText('Created', { exact: true })).toBeVisible();
+});
+
+test('a row that names its place is one line of cells in a wide pane, and the place takes one line under the name in a narrow one', async ({ page }) => {
+  const step = { id: ACME.org, kind: 'org' as const, name: 'Acme', redacted: false };
+  await inventory('vera', [inventoryRow({ id: ACME.org, kind: 'org', name: 'Acme', href: '/org/acme', has_children: true }),
+    ...Array.from({ length: 3 }, (_, number) => inventoryRow({ id: id(52, number + 1), kind: 'project', name: `Plan ${number + 1}`, parent_id: ACME.org,
+      place_label: 'Acme', path: [step, { id: id(52, number + 1), kind: 'project' as const, name: `Plan ${number + 1}`, redacted: false }], href: `/project/${id(52, number + 1)}` })),
+  ]);
+  await signIn(page, PEOPLE.vera);
+  for (const width of [1440, 400]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto('/everything');
+    await page.getByRole('button', { name: 'Expand all', exact: true }).click();
+    const tree = page.getByRole('treegrid', { name: 'Everything I can see' });
+    const row = tree.locator('[data-everything-row]').filter({ hasText: 'Plan 1' }).first();
+    await expect(row).toBeVisible();
+    const place = row.locator('[data-row-place]');
+    await expect(place).toHaveCount(1);
+    const room = await place.boundingBox();
+    if (room === null) throw new Error('the place of the row must be drawn');
+    // One line of small text: its basis is a width and never a height.
+    expect(room.height, `the place at ${width}`).toBeLessThanOrEqual(28);
+    if (width === 1440) {
+      const own = await row.boundingBox(), collapsed = await tree.locator('[data-everything-row]').filter({ hasText: 'Acme' }).first().boundingBox();
+      if (own === null || collapsed === null) throw new Error('the rows must be drawn');
+      // As tall as a row without a place: the name, the place and the other cells share one line.
+      expect(own.height, 'a placed row at 1440').toBeLessThanOrEqual(collapsed.height + 2);
+    }
+  }
 });
 
 test('administrator mode keeps the table columns chosen by the person', async ({ page }) => {
