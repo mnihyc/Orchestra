@@ -252,6 +252,10 @@ pub struct Recipe {
     pub source_segment: Option<Id>,
     /// The batch it belongs to.
     pub batch_id: Option<Id>,
+    /// A switch that serves an input (a recovery, a model pool's member on another provider) goes on with the model
+    /// pool the thread keeps; a person's switch names the pool the result keeps, or lets go of the one it had.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub keeps_pool: bool,
 }
 
 impl Recipe {
@@ -466,19 +470,28 @@ impl Engine {
 
     /// The configured recovery only replaces its existing binding. Its accepted input
     /// origins remain independent through every later job checkpoint.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the input's authority, the plan and the accepted pool member are separate facts of one switch"
+    )]
     pub(crate) async fn start_recovery_fork_job(
         &self,
-        tx: &mut orch_db::Tx,
+        tx: &mut orch_db::Conn,
         callers: &crate::inputs::InputCallers,
         input_id: Id,
         thread: &threads::ThreadRow,
         draft: Draft,
         preflight: Id,
+        pool: Option<&crate::calls::InputPool>,
     ) -> Result<JobRow, PlanError> {
         self.start_fork_job_with_authority(
             tx,
             ForkStart {
-                authority: source::Authority::Recovery { input_id, callers },
+                authority: source::Authority::Recovery {
+                    input_id,
+                    callers,
+                    pool,
+                },
                 thread,
                 draft,
                 batch: None,
@@ -491,7 +504,7 @@ impl Engine {
 
     async fn start_fork_job_with_authority(
         &self,
-        tx: &mut orch_db::Tx,
+        conn: &mut orch_db::Conn,
         start: ForkStart<'_>,
         before: impl FnOnce() -> Result<(), EngineError> + Send,
     ) -> Result<JobRow, PlanError> {
@@ -507,7 +520,6 @@ impl Engine {
         }
         let actor = authority.actor();
         let now = self.inner.clock.now();
-        let conn: &mut orch_db::Conn = &mut *tx;
         let replace = draft.request.result == ForkResult::Replace;
         let copy_worktree = draft.copy_worktree;
         let reach = draft.source_scope.reach;
@@ -553,6 +565,7 @@ impl Engine {
             to_environment,
             source_segment: thread.current_segment_id,
             batch_id: batch,
+            keeps_pool: matches!(authority, source::Authority::Recovery { .. }),
             forkplan: plan,
         };
         let phases = phases_of(&recipe.forkplan);
@@ -949,7 +962,9 @@ impl Forking {
                     worktree: None,
                     titled_by_automation: request.name.is_none(),
                     settings,
+                    own_settings: Vec::new(),
                     page,
+                    model_pool: None,
                 },
                 new_thread,
                 job.now(),
@@ -3228,12 +3243,6 @@ impl Engine {
             self.inner.config.interrupt_force,
         )
         .map_err(EngineError::unreadable)?;
-        if let Some(why) = self
-            .bypass_environment(conn, environment.id, approval)
-            .await?
-        {
-            return Err(EngineError::unreadable(why));
-        }
         let available_models = if approval == orch_agent_contract::descriptor::ApprovalMode::Auto {
             self.review_models(conn, &thread, provider.id, Some(recipe.by), &settings)
                 .await?
@@ -3291,6 +3300,7 @@ impl Engine {
         };
         let segment = threads::SegmentRow {
             session_skills: None,
+            program_commands: None,
             session_outcome: None,
             native_history: None,
             sandbox_resolution: None,
@@ -3333,6 +3343,8 @@ impl Engine {
             files_changed: None,
             files_changed_paths: None,
             files_changed_complete: None,
+            files_added: None,
+            files_removed: None,
             recording_notice: None,
             recording_indexing: None,
             end_manifest_blob: None,
@@ -3359,6 +3371,7 @@ impl Engine {
             created_at: now,
             seq_updated: 0,
             plan: false,
+            pool: None,
         };
         let input = threads::InputRow {
             delivery_resolution: None,
@@ -4529,6 +4542,20 @@ impl Forking {
             )
             .await
             .map_err(|error| failed(INTERNAL, error.to_string()))?;
+        }
+        // A request that names a model keeps the thread on the model pool it names, or lets go of the pool it had.
+        if !self.recipe.keeps_pool
+            && let Some(to) = &self.recipe.request.to
+            && (to.model.is_some() || to.pool_id.is_some())
+        {
+            match to.pool_id {
+                Some(pool) => orch_db::queries::model_pools::bind(&mut *unit.conn, thread, pool)
+                    .await
+                    .map_err(EngineError::from)?,
+                None => orch_db::queries::model_pools::unbind(&mut *unit.conn, thread)
+                    .await
+                    .map_err(EngineError::from)?,
+            }
         }
         Ok(())
     }

@@ -6,6 +6,9 @@ import type { NameHit, TreeNode, ThreadDisplayState } from '@/generated/api-type
 import { threadDisplayState } from '@/ui/ThreadState';
 import { pathTo, type OrgTree } from '@/realtime/stores/tree';
 
+/** What Work reads below the org: the hundred threads that changed last. One page: this screen reads no further. */
+export const WORK_BELOW = { kind: 'thread', sort: 'changed', limit: 100, pages: 1 } as const;
+
 export interface WorkThread {
   node: TreeNode;
   /** Names of the visible places between this org and the thread; never slugs or the thread again. */

@@ -38,7 +38,7 @@ The setup of an agent says where it runs, who runs its tools and where its sign-
 - **Forward model calls** runs the agent in the environment and sends its model requests through Orch.
 - **Copy sign-in access** lends a copy of a token that is allowed.
 - **Move sign-in** lends the whole sign-in to one place until it is returned.
-- **Use local sign-in** uses what is already in the environment.
+- **Use local sign-in** runs the agent in the workspace with its own tools and the sign-in that is already there. A thread that names nothing gets it where one machine is both its place and its provider's; with two machines it gets **Run with provider**.
 
 What is offered follows the consent of the owner of the provider, the policy, what the agent program declares it can do and the current facts of the machine or host.
 
@@ -111,5 +111,7 @@ A resource you can read keeps the actions to manage it visible. Without **Manage
 A pool is a configured group chosen as one model, provider, environment or host. Make it from the existing group and choose its policy. A disabled draft stays available to inspect and edit. Enable and Lend members are separate explicit choices.
 
 Pool Use alone grants no member Use. Lending also needs the member's Through pools consent and its giver's current sharing rights. Models, services, efforts, arrangements and places must fit one complete allowance. An inherited private cut or lock applies to lending too. A hidden member stays hidden unless its member-side entry permits names.
+
+A model pool given to a thread's place, or one above it, is offered in the thread's Model choice beside the providers' models, with its policy and how many of its members the thread's agent program can run; a pool with none is not offered. A thread made on a pool keeps the pool, not one member: each turn starts on the member the pool's policy chooses among the members that can serve, the thread's model follows it as after a change of model, and the thread's head, each turn and its usage line say "via" the pool and the model that served. A member on another provider than the thread runs on is reached by the switch of provider a person would make (the same rules for the agent program), the message waits behind it, and the turn begins on the other side; a member that the person may use only because the pool lends it serves too. When no member can serve, the turn does not start and says why, member by member. The pool is also offered in the switch dialog beside the models; choosing a model there lets go of the pool. The pool's page counts the threads bound to it.
 
 The chosen member, policy and skipped reasons appear where the choice happens. A pool does not move a thread's environment or create another retry engine. Call recovery owns what happens after a failure; an uncertain admitted request retains its original member and receipt.

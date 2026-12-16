@@ -16,7 +16,7 @@ it('opens the addressed node after its metadata arrives, without mounting a hidd
   expect(world.reveal).not.toHaveBeenCalled();
   world.node = 'thread'; world.current = 'thread';
   view.rerender(<Frame />);
-  await waitFor(() => expect(world.reveal).toHaveBeenCalledExactlyOnceWith('chat', { node: 'thread' }));
+  await waitFor(() => expect(world.reveal).toHaveBeenCalledExactlyOnceWith('chat', { node: 'thread' }, { focus: false }));
   // Opening a different target from a shortcut does not replay the unchanged address request.
   view.rerender(<Frame />);
   expect(world.reveal).toHaveBeenCalledTimes(1);

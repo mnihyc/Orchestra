@@ -104,7 +104,7 @@ test('a topic starter remembers its successful environment without changing the 
   expect(start?.body).toMatchObject({ environment: { new: {} } });
   const topic = /\/topics\/([^/]+)\/threads$/.exec(start?.path ?? '')?.[1];
   // The native atomic-action proof checks the admitted topic is the environment's actual home.
-  await expect(page.getByRole('contentinfo', { name: 'Status' }).getByRole('button', { name: 'Environment: Main', exact: true })).toBeVisible();
+  await expect(page.getByRole('contentinfo', { name: 'Status' }).getByRole('combobox', { name: 'Where it runs' })).toHaveValue('Main');
 
   // This person's last successful setup can reuse its environment; the topic default remains untouched.
   await page.goto(`/topic/${topic}`);
@@ -130,7 +130,7 @@ test('the project header makes a topic and its thread dialog keeps the first mes
   await dialog.getByRole('button', { name: 'Options', exact: true }).click();
   await expect(dialog.getByRole('textbox', { name: 'First message' })).toHaveValue('Look at the cookie handling');
   // Where the topic has no environment yet, a new one is what is ticked, as the place's own rule says.
-  await expect(dialog.getByRole('radio', { name: 'Create new', exact: true })).toBeChecked();
+  await expect(dialog.getByRole('combobox', { name: 'Where it runs' })).toHaveValue('New environment');
   await dialog.getByRole('button', { name: 'Create thread' }).click();
   await openedThread(page);
   const steps = (await requests())
@@ -151,7 +151,7 @@ test('a second topic started in a project is not refused for the name its enviro
     await starterBox(page).press('Enter');
     await openedThread(page);
     await expect(page.getByText(text, { exact: true })).toBeVisible();
-    await expect(page.getByRole('contentinfo', { name: 'Status' }).getByRole('button', { name: `Environment: ${text === 'One' ? 'Main' : 'New topic'}`, exact: true })).toBeVisible();
+    await expect(page.getByRole('contentinfo', { name: 'Status' }).getByRole('combobox', { name: 'Where it runs' })).toHaveValue(text === 'One' ? 'Main' : 'New topic');
   }
   // The server chooses an unused name inside admission, with no rejected standalone environment requests.
   expect(await requestsOf('POST', /\/environments$/)).toHaveLength(0);
@@ -258,7 +258,7 @@ test('where no harness has reported what it can do, the starter says so, offers 
   const dialog = startDialog(page, 'Idle-stop rework');
   await expect(dialog.getByRole('button', { name: 'Create thread' })).toBeDisabled();
   await dialog.getByRole('button', { name: /^Agent:/ }).click();
-  const unreported = page.getByRole('menuitemradio', { name: /^Codex/ });
+  const unreported = page.getByRole('menuitemradio', { name: 'Codex', exact: true });
   await expect(unreported).toBeDisabled();
   await expect(unreported.locator('xpath=ancestor::li')).toContainText('not reported yet');
   await page.keyboard.press('Escape');
@@ -281,10 +281,11 @@ test('a profile that has not reported is waited for, and one that has is offered
   await page.goto(`/topic/${ACME.idleStop}`);
   const panel = starter(page).getByRole('group', { name: 'What is missing' });
   await expect(panel).toContainText('Codex has not reported its capabilities');
-  // What can run is offered, and what cannot is not among it.
+  // What can run is offered, and what cannot is among it only greyed, with its reason, so that it cannot be chosen.
   await panel.getByRole('button', { name: /^Agent:/ }).click();
-  await expect(page.getByRole('menuitemradio', { name: 'Scripted agent', exact: true })).toBeVisible();
-  await expect(page.getByRole('menuitemradio', { name: /^Codex/ })).toHaveCount(0);
+  await expect(page.getByRole('menuitemradio', { name: 'Scripted agent', exact: true })).toBeEnabled();
+  await expect(page.getByRole('menuitemradio', { name: 'Codex', exact: true })).toBeDisabled();
+  await expect(page.getByRole('menuitemradio', { name: 'Codex', exact: true })).toContainText('not reported yet');
   await page.getByRole('menuitemradio', { name: 'Scripted agent', exact: true }).click();
   for (const [field, name] of Object.entries({ agent: 'Scripted agent', provider: 'OpenAI key', model: 'GPT-5.4' })) await expect(starter(page).locator(`[data-start-value="${field}"]`).getByText(name, { exact: true })).toBeVisible();
 });
@@ -386,7 +387,7 @@ test('a new environment is made from the dialog, chosen, and the thread is start
   await openedThread(page);
   const request = (await requestsOf('POST', new RegExp(`/topics/${ACME.fixLogin}/threads$`)))[0]?.body as { environment?: { use?: string } };
   expect(request.environment?.use).not.toBe(RUNS_ON.workspace);
-  await expect(page.getByRole('contentinfo', { name: 'Status' }).getByRole('button', { name: 'Environment: Scratch', exact: true })).toBeVisible();
+  await expect(page.getByRole('contentinfo', { name: 'Status' }).getByRole('combobox', { name: 'Where it runs' })).toHaveValue('Scratch');
 });
 
 test('a new environment that cannot be made says why and keeps the dialog as it was, and one that is cancelled changes nothing', async ({ page }) => {
@@ -414,9 +415,11 @@ test('where a person may not make an environment the dialog does not offer one, 
   await mayNotMake('dora');
   await openDialog(page, PEOPLE.dora);
   await expect(startDialog(page).getByRole('button', { name: 'New environment…' })).toHaveCount(0);
-  await expect(startDialog(page).getByRole('combobox', { name: 'Where it runs' })).toHaveCount(0);
-  await expect(page.getByRole('option', { name: 'New', exact: true })).toHaveCount(0);
-  await startDialog(page).locator('summary').filter({ hasText: /^You may not make an environment here$/ }).click();
+  // The field of the place stands for the existing environments only: it has no choice to make a new one.
+  await startDialog(page).getByRole('combobox', { name: 'Where it runs' }).click();
+  await expect(page.getByRole('option', { name: /^New/ })).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await startDialog(page).locator('summary').filter({ hasText: /^You may not make an environment here/ }).click();
   await expect(startDialog(page).getByRole('button', { name: /Send|Request/ })).toBeVisible();
 });
 

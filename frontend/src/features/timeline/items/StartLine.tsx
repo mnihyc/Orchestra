@@ -1,4 +1,4 @@
-/** How a thread began, as one line: "Started with <agent> on <provider>".
+/** How a thread began, as one line: "Started with <agent> on <provider>", and the name once where the two carry the same one (a machine's own sign-in is named after its agent).
  *
  * Who created the thread and when it began are under the pointer. The line opens, on a click, into the
  * lines it stands for: the thread was created, its source was prepared, its agent was started.
@@ -47,7 +47,7 @@ export function StartLine({ ids }: { ids: readonly string[] }) {
       <button type="button" aria-expanded={open} title={hover} onClick={() => setOpen((held) => !held)}
         className="inline-flex max-w-full items-center gap-2 rounded-md px-2 py-0.5 text-center hover:bg-bg-muted">
         <Sparkles className="size-4 shrink-0" aria-hidden />
-        <span className="wrap-anywhere">{t('timeline.start.line', { agent: agent.name, provider: provider.name })}</span>
+        <span className="wrap-anywhere">{agent.name === provider.name ? t('timeline.start.lineOne', { agent: agent.name }) : t('timeline.start.line', { agent: agent.name, provider: provider.name })}</span>
         <ChevronRight className={cx('size-4 shrink-0 transition-transform', open && 'rotate-90')} aria-hidden />
       </button>
       {open && (

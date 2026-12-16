@@ -250,7 +250,8 @@ async fn every_quick_duration_gives_one_person_one_thing_and_expires_at_the_serv
             .ok();
         assert_eq!(decision.state, ApprovalState::Approved);
         let at = decision.decided_at.unwrap();
-        let expected = days.map(|days| at.get() + Duration::days(days));
+        let expected =
+            days.map(|days| Time::new(at.get() + Duration::days(days)).to_minute().get());
         let entry:(String,Id,Option<chrono::DateTime<chrono::Utc>>)=sqlx::query_as("SELECT holder_kind,holder_id,expires_at FROM permission_entries WHERE object_kind='document' AND object_id=$1 AND permission='doc.view' AND source='request' AND removed_at IS NULL").bind(target).fetch_one(&mut *desk.world.conn().await).await.unwrap();
         assert_eq!(entry, ("user".into(), reader.id(), expected));
         let shown = desk

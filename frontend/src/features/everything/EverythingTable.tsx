@@ -1,4 +1,5 @@
 /** A lazily read tree grid: safe paths, aligned optional columns, a sticky header and the tree's keyboard. */
+import { AsAdminMark } from '@/ui/AsAdminMark';
 import { PathLink } from '@/shell/TrailLink';
 import { linkTo } from '@/lib/links';
 import { ContainedThreadStateIcon, ThreadStateIcon } from '@/ui/ThreadState';
@@ -209,11 +210,12 @@ const Row = memo(function Row({ row, parentKey, parentPosition, position, depth,
         <span className={`flex min-w-0 items-start gap-2 ${!flat && tree.selection !== undefined ? 'pl-8 group-data-[wide]/inventory:pl-0' : ''}`}>
           {!flat && (expandable ? <IconButton size="sm" label={t(open ? 'everything.collapse' : 'everything.expand', { name: label })} icon={open ? <ChevronDown aria-hidden /> : <ChevronRight aria-hidden />} aria-expanded={open} onClick={() => tree.toggle(key, !open)} /> : <span className="size-(--control-sm) shrink-0" aria-hidden />)}
           <span className="flex h-(--control-sm) shrink-0 items-center"><KindIcon row={row} activity={!flat || !tree.columns.includes('state')} /></span>
-          <span className={`flex min-w-0 flex-1 flex-col gap-1 ${flat ? '' : 'wrap-anywhere group-data-[wide]/inventory:min-w-[12ch] group-data-[wide]/inventory:wrap-normal'}`}>
+          <span className={`flex min-w-0 flex-1 flex-col gap-1 group-data-[wide]/inventory:flex-row group-data-[wide]/inventory:flex-wrap group-data-[wide]/inventory:items-center group-data-[wide]/inventory:gap-x-2 ${flat ? '' : 'wrap-anywhere group-data-[wide]/inventory:min-w-[12ch] group-data-[wide]/inventory:wrap-normal'}`}>
             <Tooltip content={name}>{row.href === null
               ? <span title={name} tabIndex={0} className={`${flat ? 'truncate ' : ''}font-medium leading-(--control-sm) text-text`}>{name}</span>
               : <PathLink data-open title={name} aria-label={label} href={row.href} className={`${flat ? 'truncate ' : ''}rounded-md font-medium leading-(--control-sm) text-text underline-offset-2 hover:underline`}>{name}</PathLink>}</Tooltip>
             {row.place_label !== null && !tree.columns.includes('where') && <RowPlace value={place} />}
+            <AsAdminMark of={row.admin_access?.place} responsive />
           </span>
           {!pathOnly && (row.kind === 'org' || row.kind === 'project' || row.kind === 'topic') && <ContainedThreadStateIcon id={row.id} />}
           {pathOnly && !tree.columns.includes('my_access') && <span className="flex shrink-0 items-center gap-1 text-xs text-text-subtle"><LockKeyhole className="size-4" aria-hidden />{t('everything.access.path_only')}</span>}

@@ -8,6 +8,7 @@ import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 
 import { useTimelineContext } from '@/features/timeline/context';
+import { viaPoolName } from '@/features/models/names';
 import { TurnCostDetails } from '@/features/usage/context/TurnCost';
 import type { Turn } from '@/generated/api-types';
 import { useFormatContext } from '@/lib/appearance';
@@ -29,7 +30,8 @@ export function figureLines(turn: Turn, locale: string, t: TFunction): string[] 
     t('timeline.figures.output', { tokens: formatTokens(tokens.output_tokens, locale) }),
   ].join(' · ');
   const models = (turn.usage_detail?.models ?? []).filter((model) => model.tokens_reported !== false);
-  return models.length === 0 ? [one(null, usage)] : models.map((model) => one(model.model, model.tokens));
+  // The member of a model pool that served the turn is named with the pool.
+  return models.length === 0 ? [one(turn.pool === undefined || turn.pool === null ? null : viaPoolName(turn, turn.model_display, t), usage)] : models.map((model) => one(viaPoolName(turn, model.model, t), model.tokens));
 }
 
 export function TurnFigures({ threadId, turn, at, disclosure }: { threadId: string; turn: Turn; at: string; disclosure?: { open: boolean; onOpenChange: (open: boolean) => void } }) {
