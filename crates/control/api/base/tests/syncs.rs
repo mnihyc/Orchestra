@@ -348,6 +348,7 @@ async fn private_thread(s: &Scene, by: &Who, name: &str) -> Id {
                 agent_id: s.on.agent,
                 provider_id: s.on.provider,
                 arrangement: None,
+                pool_id: None,
             }),
             model: Some(MODEL.to_owned()),
             environment: Some(EnvironmentChoice::Use(s.on.environment)),

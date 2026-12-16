@@ -217,6 +217,7 @@ async fn withdrawing_pool_use_stops_only_the_admitted_pool_turn_without_a_new_me
                 agent_id: s.on.agent,
                 provider_id: other.provider,
                 arrangement: None,
+                pool_id: None,
             }),
             model: Some(rig::MODEL.into()),
             environment: Some(EnvironmentChoice::Use(s.on.environment)),

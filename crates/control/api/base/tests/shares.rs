@@ -104,6 +104,7 @@ async fn thread_in(s: &Scene, by: &Who, topic: Id, name: &str) -> Thread {
                 agent_id: s.on.agent,
                 provider_id: s.on.provider,
                 arrangement: None,
+                pool_id: None,
             }),
             model: Some(rig::MODEL.to_owned()),
             environment: Some(EnvironmentChoice::Use(s.on.environment)),

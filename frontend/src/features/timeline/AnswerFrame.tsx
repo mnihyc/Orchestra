@@ -14,6 +14,7 @@ import { useTurnActs, useTurnScope } from '@/features/timeline/TurnActions';
 import { useTurnChanges } from '@/features/timeline/TurnFiles';
 import { TurnFigures } from '@/features/timeline/TurnFigures';
 import { CopyButton } from '@/ui/CopyButton';
+import { workspacePathsIn } from '@/features/timeline/workspacePaths';
 
 type AgentItem = Extract<Item, { kind: 'agent_message' }>;
 
@@ -29,7 +30,7 @@ export function AnswerFrame({ item, turn, children }: { item: AgentItem; turn: T
     label: t('statusItems.items.usage'), onSelect: () => setFiguresOpen(true) }];
   return (
     <ItemFrame item={item} label={t('timeline.agent.menu')} extra={extra} answerTurn={turn} restoreChanges={hasChanges} messageActions={<>
-      <CopyButton value={item.payload.text} label={t('timeline.actions.copy')} />
+      <CopyButton value={workspacePathsIn(item.payload.text)} label={t('timeline.actions.copy')} />
       {acts.interactive && <>
         {acts.retry}
         {acts.fork}

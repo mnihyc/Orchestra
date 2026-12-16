@@ -199,6 +199,7 @@ impl Services {
                 version: found.version.clone(),
                 sha256: None,
                 daemon: false,
+                sign_in: None,
             })
     }
 }
@@ -269,6 +270,9 @@ pub trait RoleHandler: Send + Sync {
 
     /// Looks again at local discoveries when a new authenticated link session stands.
     async fn connected(&self, _session: Id) {}
+
+    /// What the programs on this machine say of their sign-ins has changed while the machine is connected.
+    async fn sign_in_changed(&self) {}
 
     /// Closes any role-owned outward gate when the authenticated link is lost.
     async fn disconnected(&self) {}

@@ -1,0 +1,4 @@
+test -p orch-api-core --test thread_model_pools
+test -p orch-api-core --test binding_options
+test -p orch-api-core --test binding_set
+test -p orch-api-core --test threads_make

@@ -210,6 +210,8 @@ struct Plan {
     passed: Vec<caps::Passed>,
     /// The bypass of the input as it stands after the entries that no longer hold are dropped.
     bypass: Option<Json>,
+    /// The member of a model pool that serves the turn, when the thread is bound to a pool.
+    pool: Option<orch_db::queries::model_pools::TurnPool>,
 }
 
 fn parse_arrangement(word: Option<&str>) -> Option<ArrangementType> {
@@ -834,9 +836,21 @@ impl Engine {
                 return Ok(Outcome::Blocked(blocked));
             };
 
-            let actual_settings =
+            let mut actual_settings =
                 Self::preflight_phase(|| crate::inputs::settings_for(unit.conn, &input, &settings))
                     .await?;
+            // A thread bound to a model pool runs this turn on the member the pool's policy chooses now.
+            let pooled = match Self::preflight_phase(|| {
+                self.pooled_member(unit, &thread, &input, &settings, &mut actual_settings)
+            })
+            .await?
+            {
+                Err(blocked) => {
+                    Self::preflight_phase(|| self.block(unit, &thread, &blocked)).await?;
+                    return Ok(Outcome::Blocked(blocked));
+                }
+                Ok(pooled) => pooled,
+            };
             let settings = &actual_settings;
             if Self::preflight_phase(|| {
                 crate::native_actions::hold_invalid(
@@ -864,6 +878,7 @@ impl Engine {
                 }
                 Ok(plan) => plan,
             };
+            plan.pool = pooled;
             if Self::preflight_phase(|| {
                 crate::background_wake::running(unit.conn, Some(thread_id), None, None)
             })
@@ -1476,6 +1491,99 @@ impl Engine {
     /// Checks 2 to 11 for the input that would start the turn; without an input, what the thread itself stands on
     /// (a block whose cause is the thread's binding or its place is looked at again though nothing waits): no
     /// limit was let past, no recovery trial is reserved, and the thread's owner is the one whose entry counts.
+    /// The member of the model pool a thread is bound to that serves the turn of `input`, chosen by the pool's policy
+    /// now (once for the input: the same input asks again and gets the same member). The settings the turn is
+    /// checked against take its model, and the thread's own model setting follows it, as a change of model does. A
+    /// thread bound to a model, not a pool, is left as it is; when no member can serve, the turn does not start and
+    /// the pool's members say why.
+    async fn pooled_member(
+        &self,
+        unit: &mut Unit<'_>,
+        thread: &ThreadRow,
+        input: &InputRow,
+        base: &Resolved,
+        settings: &mut Resolved,
+    ) -> Result<Result<Option<orch_db::queries::model_pools::TurnPool>, Blocked>, EngineError> {
+        use crate::binding::model_pool::{Pick, Picked, no_member_sentence};
+        let Some(bound) =
+            orch_db::queries::model_pools::of_thread(&mut *unit.conn, thread.node_id).await?
+        else {
+            return Ok(Ok(None));
+        };
+        // An input that asks for a model of its own keeps it.
+        if settings.model != base.model {
+            return Ok(Ok(None));
+        }
+        let Some(provider) = thread.provider_id else {
+            return Ok(Ok(None));
+        };
+        let caller =
+            Caller::session(input.author_id.unwrap_or(thread.owner_id)).with_admin_mode(false);
+        let picked = self
+            .pick_pool_member(
+                &mut *unit.conn,
+                &Pick {
+                    node: thread.node_id,
+                    pool: bound.pool_id,
+                    caller,
+                    request: crate::ids::derived(
+                        "pool.turn",
+                        &[thread.node_id.as_bytes(), input.id.as_bytes()],
+                    ),
+                    provider: Some(provider),
+                    effort: settings.effort.as_deref(),
+                    models_allowed: settings.models_allowed.as_deref(),
+                    environment: thread.environment_id,
+                    source: serde_json::json!({
+                        "kind": "turn",
+                        "node": thread.node_id,
+                        "purpose": "agent",
+                        "input": input.id,
+                    }),
+                },
+            )
+            .await?;
+        match picked {
+            Picked::Member(served) => {
+                if settings.model.as_deref() != Some(served.model.as_str()) {
+                    let at = unit.now();
+                    let written = orch_settings::write::write(
+                        &mut *unit.conn,
+                        &orch_settings::write::Write {
+                            actor: orch_db::audit::Actor::System,
+                            target: orch_settings::Target::Node(thread.node_id),
+                            key: setting_keys::AGENT_MODEL,
+                            value: Json::String(served.model.clone()),
+                            locked: None,
+                            expected_revision: None,
+                            may_lock: false,
+                            origin: &orch_db::audit::Origin::default(),
+                        },
+                        at,
+                    )
+                    .await;
+                    if let Err(error) = written {
+                        tracing::warn!(thread = %thread.node_id, %error, "the pool's member could not be written as the thread's model");
+                    }
+                    settings.model = Some(served.model.clone());
+                }
+                Ok(Ok(Some(served)))
+            }
+            Picked::None { pool, members } => {
+                let mut names = std::collections::HashMap::new();
+                for (provider, _, _) in &members {
+                    if let Some(row) = resources::provider(&mut *unit.conn, *provider).await? {
+                        names.insert(*provider, row.name);
+                    }
+                }
+                Ok(Err(Blocked::new(
+                    "model_not_allowed",
+                    no_member_sentence(&pool, &members, &names),
+                )))
+            }
+        }
+    }
+
     async fn check_binding(
         &self,
         unit: &mut Unit<'_>,
@@ -1562,6 +1670,21 @@ impl Engine {
             _ => false,
         };
         if !crate::providers::request_status_available(&provider.status) && !trial {
+            if provider.status == "needs_setup"
+                && provider.kind == "subscription"
+                && provider.status_detail.is_some()
+            {
+                // Its sign-in lapsed or was found missing, and the program may have renewed it since it was last
+                // asked: ask once more now (a minute's read bound applies), and the thread goes on by itself when
+                // the answer is a sign-in.
+                let engine = self.clone();
+                let provider_id = provider.id;
+                tokio::spawn(async move {
+                    if let Err(error) = engine.refresh_provider(provider_id).await {
+                        tracing::debug!(%provider_id, %error, "the provider could not be asked again at a start");
+                    }
+                });
+            }
             return Ok(Err(Blocked::new(
                 "provider_unavailable",
                 crate::providers::unavailable_detail(&provider),
@@ -1710,12 +1833,6 @@ impl Engine {
             return Ok(Err(Blocked::new("binding_invalid", why)));
         }
         // 9
-        if let Some(why) = self
-            .bypass_environment(conn, environment.id, settings.approval_mode)
-            .await?
-        {
-            return Ok(Err(Blocked::new("binding_invalid", why)));
-        }
         if let Some(blocked) =
             environment_unavailable(&environment, machine_of_environment.as_ref())
         {
@@ -1920,6 +2037,7 @@ impl Engine {
             allowance: None,
             passed: Vec::new(),
             bypass: None,
+            pool: None,
         }))
     }
 
@@ -2075,6 +2193,9 @@ impl Engine {
             seq,
         )
         .await?;
+        if let Some(served) = &plan.pool {
+            orch_db::queries::model_pools::record_turn(&mut *unit.conn, turn.id, served).await?;
+        }
         crate::background_wake::record_overlap(unit, thread, input.answers(), turn.id).await?;
         crate::background_wake::bind_turn(unit, input, turn.id).await?;
         self.bind_before(unit, thread, input, &plan.environment, &turn)

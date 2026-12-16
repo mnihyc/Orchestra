@@ -9,7 +9,7 @@ import { ADA } from '../doubles/thread-scenes';
 import { begin, MAIN } from './inspector-support';
 import { emit, PEOPLE, signIn } from './support';
 
-const DOUBLE = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '41871'}`;
+const DOUBLE = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '31871'}`;
 const SCREEN_DIR = resolve(process.env.ORCH_INSTRUCTIONS_SCREEN_DIR ?? 'output/playwright/instructions');
 for (const width of [1440, 400]) for (const theme of ['light', 'dark'] as const) for (const locale of ['en', 'zh-CN'] as const) {
   test(`retained instructions stay informational after another turn and reload at ${width}px in ${theme}/${locale}`, async ({ page, request }) => {
@@ -37,7 +37,9 @@ for (const width of [1440, 400]) for (const theme of ['light', 'dark'] as const)
     const notice = page.getByText(sentence, { exact: true });
     await expect(notice).toBeVisible();
     await expect(notice.locator('..')).toHaveClass(/text-text-subtle/);
-    await expect(notice.locator('..').getByRole('button')).toHaveCount(0);
+    // Nothing here is an act: the one button is the line's exact time, which every line of the thread carries.
+    await expect(notice.locator('..').getByRole('button')).toHaveCount(1);
+    await expect(notice.locator('..').getByRole('button')).toHaveAccessibleName(/^(Exact time|准确时间)$/u);
     await expect(page.getByText('The checks passed', { exact: true })).toBeVisible();
     await mkdir(SCREEN_DIR, { recursive: true });
     await page.screenshot({ path: resolve(SCREEN_DIR, `${width}-${theme}-${locale}-resumed.png`) });

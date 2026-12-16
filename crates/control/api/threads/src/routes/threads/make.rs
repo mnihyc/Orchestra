@@ -177,6 +177,66 @@ pub(super) async fn binding_of(
     }
 }
 
+/// The model a new thread begins on and the pool it keeps, when its binding names a model pool: the member the
+/// pool's policy chooses among those of the provider the binding names, by what a model alone has to pass.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "everything a pick among a pool's members is judged by: the place, the caller, the binding and the environment"
+)]
+pub(super) async fn begin_on_pool(
+    app: &crate::state::AppState,
+    conn: &mut orch_db::Conn,
+    topic: Id,
+    caller: &orch_authz::Caller,
+    requested: Option<&orch_api_contract::nodes::CreateThreadBinding>,
+    chosen: &Chosen,
+    environment: Id,
+    effort: Option<&str>,
+) -> ApiResult<Option<(Id, String)>> {
+    use orch_engine::binding::model_pool::{Pick, Picked, no_member_sentence};
+    let Some(pool) = requested.and_then(|binding| binding.pool_id) else {
+        return Ok(None);
+    };
+    let settings = orch_engine::resolved::load(conn, topic)
+        .await
+        .map_err(ApiError::internal)?;
+    let picked = app
+        .engine
+        .pick_pool_member(
+            conn,
+            &Pick {
+                node: topic,
+                pool,
+                caller: caller.clone(),
+                request: orch_types::new_id(),
+                provider: Some(chosen.provider),
+                effort,
+                models_allowed: settings.models_allowed.as_deref(),
+                environment: Some(environment),
+                source: json!({"kind": "start", "node": topic, "purpose": "agent"}),
+            },
+        )
+        .await
+        .map_err(ApiError::engine)?;
+    match picked {
+        Picked::Member(served) => Ok(Some((pool, served.model))),
+        Picked::None { pool, members } => {
+            let mut names = std::collections::HashMap::new();
+            for (provider, _, _) in &members {
+                if let Some(row) =
+                    orch_db::queries::resources::thread_engine::provider(conn, *provider).await?
+                {
+                    names.insert(*provider, row.name);
+                }
+            }
+            Err(invalid(
+                "binding.pool_id",
+                &no_member_sentence(&pool, &members, &names),
+            ))
+        }
+    }
+}
+
 /// A stale or inaccessible shared default follows the ordinary fresh-environment fallback.
 async fn needs_new_default(
     app: &crate::state::AppState,
@@ -431,7 +491,9 @@ pub(crate) async fn scheduled_choices(
             worktree,
             titled_by_automation: false,
             settings,
+            own_settings: own_settings_of(body)?,
             page: page_of(body.access.as_ref())?,
+            model_pool: None,
         },
     ))
 }
@@ -508,30 +570,30 @@ pub(crate) async fn resolve_in(
                 let topic_name = orch_db::queries::threads::node_name(conn, topic)
                     .await?
                     .unwrap_or_else(|| crate::routes::nodes::NEW_TOPIC.to_owned());
-                // Preserve the previous bounded Main/topic/numbered naming choices without separate requests.
-                let candidates = std::iter::once("Main".to_owned())
-                    .chain(std::iter::once(topic_name.clone()))
-                    .chain((2..=4).map(|number| format!("{topic_name} {number}")));
-                for candidate in candidates {
+                // A thread's unnamed environment is `Main`, then its topic's name, then that name numbered from 2: the
+                // first one free, however many there are, so a name nobody typed is never refused.
+                let main = orch_engine::environments::DEFAULT_NAME;
+                new.name = Some(
                     if orch_db::queries::environments::routes::named(
                         conn,
                         principal.user(),
                         org,
-                        &candidate,
+                        main,
                     )
                     .await?
                     .is_none()
                     {
-                        new.name = Some(candidate);
-                        break;
-                    }
-                }
-                if new.name.is_none() {
-                    return Err(invalid(
-                        "environment.new.name",
-                        "choose an unused environment name",
-                    ));
-                }
+                        main.to_owned()
+                    } else {
+                        orch_db::queries::environments::routes::free_name(
+                            conn,
+                            principal.user(),
+                            org,
+                            &topic_name,
+                        )
+                        .await?
+                    },
+                );
             }
             let made = if creator_prefix {
                 super::creation_operation::environment_prefix(ctx, conn, principal, topic, new)
@@ -560,6 +622,17 @@ pub(crate) async fn resolve_in(
             .await?
         }
     };
+    let pooled = begin_on_pool(
+        &ctx.app,
+        conn,
+        topic,
+        principal.caller(),
+        body.binding.as_ref(),
+        &chosen,
+        environment,
+        body.effort.as_deref(),
+    )
+    .await?;
     let mut settings = Vec::new();
     if let Some(params) = &body.params {
         settings.push((keys::AGENT_PARAMS.to_owned(), json!(params)));
@@ -579,7 +652,10 @@ pub(crate) async fn resolve_in(
             .or_else(|| body.directory.clone())
             .unwrap_or_default(),
         arrangement: chosen.arrangement,
-        model: body.model.clone(),
+        model: pooled
+            .as_ref()
+            .map(|(_, model)| model.clone())
+            .or_else(|| body.model.clone()),
         effort: body.effort.clone(),
     };
     let birth = Birth {
@@ -591,7 +667,9 @@ pub(crate) async fn resolve_in(
         worktree,
         titled_by_automation: body.name.is_none(),
         settings,
+        own_settings: own_settings_of(body)?,
         page,
+        model_pool: pooled.map(|(pool, _)| pool),
     };
     Ok((new, birth, new_environment_home))
 }
@@ -623,6 +701,37 @@ pub(crate) async fn create_in(
     one(ctx, conn, made.thread).await
 }
 orch_api_base::__api_bind_db6ac243da!();
+
+/// The settings the creator chose for the thread itself, in the order of their keys. The members that have their own
+/// place in the body (the model, effort, parameters and starting directory), and the settings whose values the settings
+/// route checks beyond the registry (a summarizer's configuration, the providers a value names), are written by their
+/// own request and are not taken here.
+pub(super) fn own_settings_of(body: &CreateThread) -> ApiResult<Vec<(String, Json)>> {
+    const OTHER_WAYS: &[&str] = &[
+        keys::AGENT_MODEL,
+        keys::AGENT_EFFORT,
+        keys::AGENT_PARAMS,
+        keys::THREAD_CWD,
+        keys::AUTO_SUMMARIZER,
+        keys::CALLS_RULES,
+        keys::AGENT_DEFAULT_PROVIDER_ID,
+        keys::SEARCH_SEMANTIC_EMBEDDINGS,
+        keys::ASK_MODELS,
+        keys::AGENTS_WEB_SEARCH_BACKEND,
+        keys::AGENTS_IMAGE_GENERATION_BACKEND,
+    ];
+    let mut chosen = Vec::new();
+    for (key, value) in body.settings.iter().flatten() {
+        if OTHER_WAYS.contains(&key.as_str()) {
+            return Err(invalid(
+                &format!("settings.{key}"),
+                "is set by its own member or by the settings request, not here",
+            ));
+        }
+        chosen.push((key.clone(), value.clone()));
+    }
+    Ok(chosen)
+}
 
 pub(super) fn worktree_of(
     body: &CreateThread,
@@ -667,15 +776,20 @@ async fn thread_create(ctx: Ctx, (): (), body: CreateThread) -> ApiResult<Thread
     if body.program.is_some() {
         return crate::ask::birth::create(ctx, body).await;
     }
-    if authorization::caller_of(ctx.user()?)?
-        .grant()
-        .is_some_and(|grant| grant.operation_scope().is_some())
-    {
-        return create_scoped(ctx, body).await;
-    }
-    thread_create_ordinary(ctx, body)
-        .await
-        .map(ThreadCreateResponse::full)
+    // What the topic's authority is read from (its governed ancestors, the pages and the caller's account) is read once per attempt
+    // until something it is read from is written.
+    orch_api_base::request_memo::attempts_remembered(async move {
+        if authorization::caller_of(ctx.user()?)?
+            .grant()
+            .is_some_and(|grant| grant.operation_scope().is_some())
+        {
+            return create_scoped(ctx, body).await;
+        }
+        thread_create_ordinary(ctx, body)
+            .await
+            .map(ThreadCreateResponse::full)
+    })
+    .await
 }
 
 async fn create_scoped(ctx: Ctx, body: CreateThread) -> ApiResult<ThreadCreateResponse> {
@@ -807,6 +921,17 @@ async fn thread_create_ordinary(ctx: Ctx, body: CreateThread) -> ApiResult<Threa
         body.environment.as_ref(),
     )
     .await?;
+    let pooled = begin_on_pool(
+        &ctx.app,
+        &mut conn,
+        topic,
+        &caller,
+        body.binding.as_ref(),
+        &chosen,
+        environment,
+        body.effort.as_deref(),
+    )
+    .await?;
     drop(conn);
 
     let mut settings: Vec<(String, serde_json::Value)> = Vec::new();
@@ -828,7 +953,10 @@ async fn thread_create_ordinary(ctx: Ctx, body: CreateThread) -> ApiResult<Threa
             .or_else(|| body.directory.clone())
             .unwrap_or_default(),
         arrangement: chosen.arrangement,
-        model: body.model.clone(),
+        model: pooled
+            .as_ref()
+            .map(|(_, model)| model.clone())
+            .or_else(|| body.model.clone()),
         effort: body.effort.clone(),
     };
     let birth = Birth {
@@ -840,7 +968,9 @@ async fn thread_create_ordinary(ctx: Ctx, body: CreateThread) -> ApiResult<Threa
         worktree: worktree.clone(),
         titled_by_automation: name.is_none(),
         settings,
+        own_settings: own_settings_of(&body)?,
         page,
+        model_pool: pooled.map(|(pool, _)| pool),
     };
     let mut discovered = false;
     let created = loop {
