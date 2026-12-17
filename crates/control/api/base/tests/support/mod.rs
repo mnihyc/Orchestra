@@ -631,6 +631,11 @@ impl World {
         sources: std::sync::Arc<orch_provider_contract::builtins::BuiltinSources>,
         limits: Option<orch_db::pool::Limits>,
     ) -> Self {
+        // The counting subscriber is the default before the world spawns anything: a pool keeps tasks that carry the
+        // subscriber current when they were spawned, and one spawned with none keeps running without it, and
+        // registers each tracing callsite it is the first to reach as not wanted by anyone, until another subscriber
+        // is set in the process and the callsites are asked again (the statements a case counts meanwhile are lost).
+        let _ = Statements::now();
         let db = TestDb::fresh().await;
         codes::install_master_key(MasterKey::new([7; 32]));
         // The system's defaults page as it ships, so that the roles hold what they do.
@@ -652,12 +657,20 @@ impl World {
             }
         }
         let serving = match limits {
-            Some(limits) => Db::connect_with_limits(
+            // The pool as the API's own composition builds it, connections kept open and ready included.
+            Some(limits) => Db::connect_kept_warm(
                 &db.url,
                 db.pool.options().get_max_connections(),
                 std::time::Duration::from_millis(config.database.slow_statement_ms),
                 std::time::Duration::from_millis(config.database.slow_acquire_ms),
                 limits,
+                orch_db::pool::Warm::requests(
+                    config.api.db_pool_warm,
+                    (config.api.db_pool_lifetime_secs > 0).then_some(
+                        std::time::Duration::from_secs(config.api.db_pool_lifetime_secs),
+                    ),
+                    limits,
+                ),
             )
             .await
             .expect("the request-profile fixture pool"),

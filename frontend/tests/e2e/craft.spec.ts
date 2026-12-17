@@ -17,10 +17,12 @@ test.beforeEach(async () => { await scenario(); });
 
 test('the page tab names the thing once and the title bar holds only its ancestors', async ({ page }) => {
   await signIn(page);
-  const cases: [string, string, string?][] = [
+  const cases: [string, string, (string | RegExp)?][] = [
     ['/org/acme.research.ml', 'ML'],
     [`/project/${ACME.payments}`, 'Payments'],
-    [`/thread/${ACME.mainThread}`, 'Main thread', 'Running Main thread · Fix login'],
+    // A caption says where its thing is only while another place the reader's tree holds reads the same (087c510ed7),
+    // and the tree reads its branches as they are opened: the topic is named or not, the thing once either way.
+    [`/thread/${ACME.mainThread}`, 'Main thread', /^Running Main thread(?: · Fix login)?$/],
     [doc, 'Rollout plan'],
     [`/doc/${id(0x30, 7)}`, 'Fee rules'],
     [`/doc/${id(0x30, 8)}`, 'Fee table findings'],
@@ -35,7 +37,7 @@ test('the page tab names the thing once and the title bar holds only its ancesto
   ];
   for (const [route, leaf, tabName = leaf] of cases) {
     await page.goto(route);
-    await expect(page.getByRole('tablist', { name: 'Main area', exact: true }).getByRole('tab', { name: tabName, exact: true })).toHaveAttribute('aria-selected', 'true');
+    await expect(page.getByRole('tablist', { name: 'Main area', exact: true }).getByRole('tab', typeof tabName === 'string' ? { name: tabName, exact: true } : { name: tabName })).toHaveAttribute('aria-selected', 'true');
     await expect(path(page).getByRole('link', { name: leaf, exact: true })).toHaveCount(0);
     await expect(path(page).locator('[aria-current="page"]')).toHaveCount(0);
     await expect(path(page).getByRole('button', { name: 'Ancestor places', exact: true })).toHaveCount(0);
@@ -132,6 +134,8 @@ test('all resource rename entrances use the same sign and target-qualified Actio
   for (const [kind, tag, name] of [['providers', 0x22, 'OpenAI key'], ['agents', 0x23, 'Codex'], ['environments', 0x24, 'Workspace'], ['hosts', 0x25, 'host-1'], ['machines', 0x21, 'ada-laptop'], ['templates', 0x26, 'Default']] as const) {
     await page.goto(`/resources/${kind}/${id(tag, 1)}`);
     const main = mainArea(page);
+    // A resource's one-row header shows its primary act; its menu and Edit are under its Details (c6b932180c).
+    await main.locator('header').first().getByRole('button', { name: 'Details', exact: true }).click();
     await main.getByRole('button', { name: `Actions for ${name}`, exact: true }).click();
     const menu = page.getByRole('menu', { name: `Actions for ${name}`, exact: true });
     await expect(menu).toBeVisible();
@@ -205,7 +209,8 @@ test('a known environment gate explains and blocks New shell before an impossibl
   await signIn(page);
   await page.goto(`/thread/${ACME.mainThread}`);
   await showWorkbenchView(page, 'Terminal');
-  await expect(page.getByRole('button', { name: 'Open a new shell', exact: true }).first()).toBeDisabled();
+  // One name for one thing: the control is "Open a new terminal" since 3b9f9a775f.
+  await expect(page.getByRole('button', { name: 'Open a new terminal', exact: true }).first()).toBeDisabled();
   await expect(page.getByText('Terminals are turned off for this environment. Whoever manages it can turn them on in the Environment view.').first()).toBeVisible();
 });
 
@@ -245,7 +250,10 @@ for (const [kind, first, next, name] of [
     if (kind === 'org') await assertChoice();
     else if (kind === 'project') await expect(page.getByRole('radio', { name: 'List', exact: true })).toBeChecked();
     else await expect(page.getByRole('tab', { name: 'Overview', exact: true }).first()).toHaveAttribute('aria-selected', 'true');
-    await mainTabs.locator(`[id="${chosenTab}"]`).click();
+    // A place's page keeps a tab of its own. The pages of Resources share one (31734eb67d: a routed landing owns its
+    // sections and details), so another resource took this tab, and the way back to the first is the browser's Back.
+    if (first.startsWith('/resources/')) await page.goBack();
+    else await mainTabs.locator(`[id="${chosenTab}"]`).click();
     await expect(page).toHaveURL(chosenAddress);
     await assertChoice();
     await page.reload();
@@ -412,7 +420,8 @@ test('two main groups name their Maximize and Restore acts and use the correspon
   await bar(page).getByRole('button', { name: 'Conversation actions', exact: true }).press('Enter');
   await page.getByRole('menuitem', { name: 'Move to', exact: true }).press('ArrowRight');
   await page.getByRole('menuitem', { name: 'Split right', exact: true }).click();
-  const outline = page.getByRole('region', { name: /^Main area/ }).getByRole('tab', { name: 'Outline · Main thread · Fix login', exact: true });
+  // The view's caption names its thread, and the thread's topic only where the name needs it (as the page tab's does).
+  const outline = page.getByRole('region', { name: /^Main area/ }).getByRole('tab', { name: /^Outline · Main thread(?: · Fix login)?$/ });
   await outline.focus(); await page.keyboard.press('Shift+F10');
   await expect(page.getByRole('menuitem', { name: 'Maximize', exact: true }).locator('[data-action-icon="maximize"]')).toBeVisible();
   await page.getByRole('menuitem', { name: 'Maximize', exact: true }).click();
@@ -550,7 +559,8 @@ for (const locale of ['en', 'zh-CN'] as const) test(`known secondary navigation 
   await signIn(page);
     const english = locale === 'en';
     await page.goto(`/thread/${ACME.mainThread}`); await language(page, locale);
-    await expect(page.locator('[data-thread-header]').getByRole('button', { name: english ? 'Find in the conversation' : '在会话中查找', exact: true }).locator('[data-action-icon="search"]')).toBeVisible();
+    // A conversation is 对话 on every Chinese screen since dbee531813.
+    await expect(page.locator('[data-thread-header]').getByRole('button', { name: english ? 'Find in the conversation' : '在对话中查找', exact: true }).locator('[data-action-icon="search"]')).toBeVisible();
     await page.goto('/resources/providers'); await language(page, locale);
     await page.getByRole('button', { name: english ? 'Add provider' : '添加提供方', exact: true }).click();
     await expect(page.getByRole('button', { name: english ? 'Next' : '下一步', exact: true }).locator('[data-action-icon="next"]')).toBeVisible();
@@ -608,14 +618,15 @@ test('an edited document title remains fully visible when the desktop inspector 
   await expect.poll(() => page.getByRole('textbox', { name: '标题', exact: true }).evaluate((field) => field.scrollHeight - field.clientHeight)).toBeLessThanOrEqual(1);
 });
 
-test('the waiting notice names showing the approval and gives that act the common Show sign', async ({ page }) => {
+test('waiting approvals stand as one compact card above the composer, one at a time, and leave no row of their own in the conversation', async ({ page }) => {
   await playScene(ACME.mainThread, 'everything'); await signIn(page); await page.goto(`/thread/${ACME.mainThread}`);
   for (const locale of ['en', 'zh-CN'] as const) {
     await language(page, locale);
-    const shows = page.getByRole('button', { name: locale === 'en' ? 'Show waiting approval' : '查看待处理的审批', exact: true });
-    // The complete scene now has several independent waiting notices; audit every offered action.
-    await expect(shows.first()).toBeVisible();
-    for (const show of await shows.all()) await expect(show.locator('[data-action-icon="show"]')).toBeVisible();
+    const dock = page.locator('[data-pinned-approvals]');
+    await expect(dock).toHaveCount(1);
+    await expect(dock.locator('[data-approval]')).toHaveCount(1);
+    await expect(dock.getByText(locale === 'en' ? '1 of 6' : '第 1 项，共 6 项')).toBeVisible();
+    await expect(page.getByRole('button', { name: locale === 'en' ? 'Show waiting approval' : '查看待处理的审批', exact: true })).toHaveCount(0);
   }
 });
 
@@ -667,7 +678,7 @@ for (const locale of ['en', 'zh-CN'] as const) test(`All articles opens Articles
 
 for (const locale of ['en', 'zh-CN'] as const) test(`opening another shell after exit keeps the creation sign in ${locale}`, async ({ page }) => {
   await signIn(page);
-    const name = locale === 'en' ? 'Open a new shell' : '打开新的终端';
+    const name = locale === 'en' ? 'Open a new terminal' : '打开新的终端';
     await workspace('/reset'); await emit(ACME.mainThread, { thread: { state: 'idle', directory: 'web' } });
     await page.goto(`/thread/${ACME.mainThread}`); await language(page, locale);
     await showWorkbenchView(page, 'Terminal');

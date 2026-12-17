@@ -31,10 +31,16 @@ function subscribe(listener: () => void): () => void {
   return () => listeners.delete(listener);
 }
 
-/** Retain the covered page's target for this Finder opening; a later opening observes the current page again. */
-export function useRowOpener(retainWhileOpen = false): RowOpener | null {
+/** The target of the page in view at this moment: the finder takes it as it is asked for, before the page is covered. */
+export function currentRowOpener(): RowOpener | null { return opener; }
+
+/**
+ * Retain the covered page's target for this Finder opening; a later opening observes the current page again. The finder's
+ * session is drawn after the page was covered and has let go of its target, so the opening hands in the one it took when it was asked for.
+ */
+export function useRowOpener(retainWhileOpen = false, atOpening: RowOpener | null = null): RowOpener | null {
   const current = useSyncExternalStore(subscribe, () => opener);
-  const [held, setHeld] = useState(() => current);
+  const [held, setHeld] = useState(() => current ?? (retainWhileOpen ? atOpening : null));
   // Activity cleans the covered page's effects. Its saved target still belongs to this opening.
   if (!retainWhileOpen && held !== current) setHeld(() => current);
   return retainWhileOpen ? held : current;

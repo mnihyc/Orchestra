@@ -21,6 +21,7 @@ for (const locale of ['en', 'zh-CN'] as const) for (const theme of ['light', 'da
     const words = locale === 'en' ? english : chinese;
     const text = locale === 'en' ? 'A description written by the team' : '团队写下的描述';
     await page.goto(`/thread/${ACME.mainThread}`);
+    // The line that tells of the thread stands at the top of its scrolling part, under the head row (the head row is one line that never wraps).
     const header = page.locator('[data-thread-header]');
     const actions = header.getByRole('button', { name: words.actions.actions.named.replace('{{name}}', 'Main thread'), exact: true });
     await actions.click();
@@ -28,9 +29,9 @@ for (const locale of ['en', 'zh-CN'] as const) for (const theme of ['light', 'da
     const dialog = page.getByRole('dialog', { name: words.thread.description.field, exact: true });
     await dialog.getByRole('textbox').fill(text);
     await dialog.getByRole('button', { name: words.thread.description.save, exact: true }).click();
-    await expect(header).toContainText(text);
+    await expect(page.locator('[data-screen="thread"]').getByText(text, { exact: true })).toBeVisible();
     await page.reload();
-    await expect(header).toContainText(text);
+    await expect(page.locator('[data-screen="thread"]').getByText(text, { exact: true })).toBeVisible();
     await actions.click();
     await page.getByRole('menuitem', { name: words.thread.header.view, exact: true }).click();
     await expect(page.getByRole('menuitem', { name: words.thread.header.resumeAuto, exact: true })).toBeVisible();

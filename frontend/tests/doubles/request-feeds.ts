@@ -1,7 +1,8 @@
 /** Native view/job events of the fake API, projected by the same authorized readers as its HTTP answers. */
 import { Refusal, type Answer, type Part, type Person, type Subscriber, type World } from './world.ts';
 import type { Listening } from './user-feed.ts';
-import type { EverythingResource, InputSchedule, McpServer, Mount, ResourceAccess, Skill } from '../../src/generated/api-types.ts';
+import type { EverythingResource, InputSchedule, Job, McpServer, Mount, ResourceAccess, Skill } from '../../src/generated/api-types.ts';
+import { randomUUID } from 'node:crypto';
 import { ACME, userRef } from './fixtures.ts';
 import { extraResourceFixtures } from './extra-resources.ts';
 import { IncomingMessage } from 'node:http';
@@ -24,6 +25,8 @@ export class RequestFeeds implements Part {
   private extraFixtures = false;
   private extraRows: ExtraResourceRows = {};
   private scheduledRows = new Map<string, { seq: number; rows: InputSchedule[] }>();
+  /** The fixture rows that were deleted: they leave every list and read, and the live connection says so. */
+  private removed = new Set<string>();
   private readonly world: World;
   constructor(world: World) { this.world = world; }
 
@@ -63,7 +66,7 @@ export class RequestFeeds implements Part {
       }
       return { status: reply.status, body: { environment: row, library, seq: record(row) && typeof row.revision === 'number' ? row.revision : 1, complete: true, since: null, jobs: [] } };
     }
-    if (this.extraFixtures && /^\/(?:mcp-servers|mounts|skills)(?:\/|$)/.test(url.pathname)) {
+    if (this.extraFixtures && /^\/(?:mcp-servers|mounts|skills|pools)(?:\/|$)/.test(url.pathname)) {
       const own = await this.handle(person, 'GET', url.pathname);
       if (own !== null) return own;
     }
@@ -196,35 +199,66 @@ export class RequestFeeds implements Part {
   inventory(person: Person): EverythingResource[] {
     if (!this.extraFixtures || !this.world.places.access(person, ACME.org).permissions.includes('org.view')) return [];
     const rows = this.fixtures(person);
-    return rows === null ? [] : [{ kind: 'mcp_server', value: rows.mcp }, { kind: 'mount', value: rows.mount }, { kind: 'skill', value: rows.skill }];
+    if (rows === null) return [];
+    const standing: EverythingResource[] = [{ kind: 'mcp_server', value: rows.mcp }, { kind: 'mount', value: rows.mount }, { kind: 'skill', value: rows.skill }, { kind: 'pool', value: rows.pool }];
+    return standing.filter((entry) => !this.removed.has(entry.value.id));
   }
 
   /** Baselines and HTTP use the same list envelope, including content visibility metadata. */
   private fixtureList(person: Person, path: string): Answer | null {
-    if (!this.extraFixtures || !['/mcp-servers', '/mounts', '/skills'].includes(path)) return null;
+    if (!this.extraFixtures || !['/mcp-servers', '/mounts', '/skills', '/pools'].includes(path)) return null;
     const rows = this.fixtures(person);
     if (rows === null) return null;
-    if (path === '/mcp-servers') return { status: 200, body: [rows.mcp] };
-    if (path === '/mounts') return { status: 200, body: [rows.mount] };
-    return { status: 200, body: [{ ...rows.skill, content_hidden: false }] };
+    const standing = <Row extends { id: string }>(row: Row): Row[] => this.removed.has(row.id) ? [] : [row];
+    if (path === '/mcp-servers') return { status: 200, body: standing(rows.mcp) };
+    if (path === '/mounts') return { status: 200, body: standing(rows.mount) };
+    if (path === '/pools') return { status: 200, body: standing(rows.pool) };
+    return { status: 200, body: standing({ ...rows.skill, content_hidden: false }) };
   }
 
   handle(person: Person, method: string, path: string): Answer | Promise<Answer> | null {
     if (method === 'GET' && /^\/environments\/[^/]+\/sync$/.test(path)) return this.read(person, path);
-    if (!this.extraFixtures || method !== 'GET' || !/^\/(?:mcp-servers|mounts|skills)(?:\/|$)/.test(path)) return null;
+    if (!this.extraFixtures || !/^\/(?:mcp-servers|mounts|skills|pools)(?:\/|$)/.test(path)) return null;
+    if (method !== 'GET') return this.removal(person, method, path);
     const list = this.fixtureList(person, path);
     if (list !== null) return list;
     const rows = this.fixtures(person);
     if (rows === null) return null;
-    const { mcp, mount, skill, files, versions } = rows;
+    const { mcp, mount, skill, files, versions, pool, poolMembers } = rows;
+    const id = path.split('/')[2] ?? '';
+    if (this.removed.has(id)) throw new Refusal(404, 'not_found', 'this was deleted');
     if (path === `/mcp-servers/${mcp.id}`) return { status: 200, body: mcp };
     if (path === `/mounts/${mount.id}`) return { status: 200, body: mount };
     if (path === `/mounts/${mount.id}/uses`) return { status: 200, body: { scopes: [], environments: [], hidden: 0 } };
+    if (path === `/pools/${pool.id}`) return { status: 200, body: pool };
+    if (path === `/pools/${pool.id}/members`) return { status: 200, body: poolMembers };
     if (path === `/skills/${skill.id}`) return { status: 200, body: skill };
     if (path === `/skills/${skill.id}/versions`) return { status: 200, body: versions };
     if (path.startsWith(`/skills/${skill.id}/versions/`)) {
       if (path.endsWith('/file')) return { status: 200, headers: { 'Content-Type': 'text/plain; charset=utf-8' }, text: '---\nname: pdf-tools\ndescription: Reads and fills PDF forms.\n---\n\n# PDF tools\n' };
       return { status: 200, body: files };
+    }
+    return null;
+  }
+
+  /** Deleting a fixture row: the row is gone from every read at once, and the connection tells every list that held it. */
+  private removal(person: Person, method: string, path: string): Answer | null {
+    const rows = this.fixtures(person);
+    if (rows === null) return null;
+    const gone = (id: string): void => { this.removed.add(id); void this.changed(); };
+    if (method === 'DELETE' && path === `/skills/${rows.skill.id}`) { gone(rows.skill.id); return { status: 204 }; }
+    if (method === 'DELETE' && path === `/mcp-servers/${rows.mcp.id}`) { gone(rows.mcp.id); return { status: 204 }; }
+    if (method === 'DELETE' && path === `/pools/${rows.pool.id}`) { gone(rows.pool.id); return { status: 202, body: { id: rows.pool.id, revision: rows.pool.revision + 1, projection: 'receipt' } }; }
+    if (method === 'POST' && path === `/mounts/${rows.mount.id}/delete-plan`) {
+      return { status: 200, body: { id: randomUUID(), confirmation_name: rows.mount.name, expires_at: new Date(Date.now() + 600_000).toISOString(), items: [], notify: false, other_people: 0, people: [] } };
+    }
+    if (method === 'DELETE' && path === `/mounts/${rows.mount.id}`) {
+      const now = new Date().toISOString();
+      const job: Job = { id: randomUUID(), kind: 'mount_delete', node_id: null, environment_id: null, provider_id: null, batch_id: null, state: 'succeeded', result: { cleanup: [] }, error: null, log: null, created_by: userRef(person.me), created_at: now, started_at: now, finished_at: now,
+        progress: { bytes_done: 0, bytes_total: null, files_done: 0, files_total: null, rate_bps: null, eta_seconds: null, percent: 100, phase: 'done', phases: [], message: null } };
+      this.world.resources.jobs.set(job.id, job);
+      gone(rows.mount.id);
+      return { status: 202, body: job };
     }
     return null;
   }
@@ -250,7 +284,7 @@ export class RequestFeeds implements Part {
 
   reset(): void {
     for (const watch of this.watches) clearTimeout(watch.timer);
-    this.watches = []; this.rows = new WeakMap(); this.extraFixtures = false; this.extraRows = {}; this.scheduledRows.clear();
+    this.watches = []; this.rows = new WeakMap(); this.extraFixtures = false; this.extraRows = {}; this.scheduledRows.clear(); this.removed.clear();
   }
 
   /** Subscription is a baseline, not a mutation of every resource on the next unrelated write. */

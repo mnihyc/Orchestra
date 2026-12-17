@@ -315,7 +315,9 @@ pub async fn name_roots(
         .fetch_all(conn)
         .await?);
     }
-    Ok(sqlx::query_scalar(include_str!("search/name_roots.sql"))
+    // Planned for the identities this person holds: the plan made without them reads every kind of place first.
+    let was = super::access::participation::values_plan(&mut *conn).await?;
+    let roots = sqlx::query_scalar(include_str!("search/name_roots.sql"))
         .bind(user)
         .bind(at)
         .bind(held.map(|held| held.kinds.as_slice()).unwrap_or_default())
@@ -323,8 +325,10 @@ pub async fn name_roots(
         .bind(held.map(|held| held.roles.as_slice()).unwrap_or_default())
         .bind(held.is_some())
         .bind(direct_holder_ids(held))
-        .fetch_all(conn)
-        .await?)
+        .fetch_all(&mut *conn)
+        .await?;
+    super::access::participation::plan_back(conn, was).await?;
+    Ok(roots)
 }
 
 /// Executes the actual ordinary candidate-root statement with its plan and buffer statistics.
@@ -540,7 +544,9 @@ pub async fn names(conn: &mut Conn, ask: &Names<'_>) -> Result<Vec<NameRow>, DbE
             "__VISIT_SCORE__",
             &super::hierarchy::visit_score_sql("r.visit_count", "r.visited_at", "$14"),
         );
-    Ok(sqlx::query_as(sqlx::AssertSqlSafe(sql))
+    // Planned for the words typed and the roots reached: a plan made without them is two to four times slower.
+    let was = super::access::participation::values_plan(&mut *conn).await?;
+    let found = sqlx::query_as(sqlx::AssertSqlSafe(sql))
         .bind(ask.user)
         .bind(ask.trees)
         .bind(ask.system_admin)
@@ -557,8 +563,10 @@ pub async fn names(conn: &mut Conn, ask: &Names<'_>) -> Result<Vec<NameRow>, DbE
         .bind(ask.at)
         .bind(query.terms())
         .bind(ask.picker_count)
-        .fetch_all(conn)
-        .await?)
+        .fetch_all(&mut *conn)
+        .await?;
+    super::access::participation::plan_back(conn, was).await?;
+    Ok(found)
 }
 
 /// An ordinary tag list that supplies a definition.
@@ -1204,14 +1212,18 @@ async fn content_rows(
             1,
         );
     }
-    Ok(bind_content(
+    // Sent unnamed, planned for its own words, scope and selection.
+    let was = super::access::participation::values_plan(&mut *conn).await?;
+    let found = bind_content(
         sqlx::query_as(sqlx::AssertSqlSafe(sql)).persistent(false),
         ask,
         &query,
     )
     .bind(ask.items)
-    .fetch_all(conn)
-    .await?)
+    .fetch_all(&mut *conn)
+    .await?;
+    super::access::participation::plan_back(conn, was).await?;
+    Ok(found)
 }
 
 /// One file chosen for a document already authorized by the search caller.

@@ -24,6 +24,13 @@ describe('the request that a choice makes', () => {
     expect(requestOf({ ...choices, name: 'Ignored', page: 'private' })).toEqual(requestOf(choices));
   });
 
+  it('names the model pool the result keeps with the member it begins on, and a pool alone is a change', () => {
+    const choices = { ...initialChoices('replace'), providerId: 'prov-2', agentId: 'agent-2', model: 'gpt-5.4', poolId: 'pool-1' };
+    expect(requestOf(choices)).toEqual({ result: 'replace', to: { provider_id: 'prov-2', agent_id: 'agent-2', model: 'gpt-5.4', pool_id: 'pool-1' } });
+    expect(changesSomething({ ...initialChoices('replace'), poolId: 'pool-1' })).toBe(true);
+    expect(requestOf(initialChoices('replace'))).toEqual({ result: 'replace' });
+  });
+
   it('keeps automatic-choice explanations out of both native request forms', () => {
     for (const result of ['new', 'replace'] as const) {
       const choices = { ...initialChoices(result), providerId: 'target', agentId: 'keeper', model: 'model', effort: 'high' };

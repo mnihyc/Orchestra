@@ -93,6 +93,7 @@ async fn a_thread_goes_from_its_making_to_the_agents_answer_through_the_whole_sy
                 agent_id: on.agent,
                 provider_id: on.provider,
                 arrangement: None,
+                pool_id: None,
             }),
             model: Some(MODEL.to_owned()),
             environment: Some(EnvironmentChoice::Use(on.environment)),
@@ -130,6 +131,7 @@ async fn a_thread_goes_from_its_making_to_the_agents_answer_through_the_whole_sy
         .call(ThreadInputCreate, &[&id])
         .token(&ada.token)
         .body(&ThreadInputCreateBody {
+            draft_sent: false,
             plan: false,
             content: text("Why does the login redirect loop?"),
             delivery: Delivery::Queue,
@@ -223,6 +225,7 @@ async fn a_thread_goes_from_its_making_to_the_agents_answer_through_the_whole_sy
         .call(ThreadInputCreate, &[&id])
         .token(&bea.token)
         .body(&ThreadInputCreateBody {
+            draft_sent: false,
             plan: false,
             content: text("Let me in"),
             delivery: Delivery::Queue,
@@ -257,6 +260,7 @@ async fn a_thread_goes_from_its_making_to_the_agents_answer_through_the_whole_sy
         .call(ThreadInputCreate, &[&id])
         .token(&cai.token)
         .body(&ThreadInputCreateBody {
+            draft_sent: false,
             plan: false,
             content: text("Me too"),
             delivery: Delivery::Queue,

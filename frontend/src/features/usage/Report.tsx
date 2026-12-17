@@ -73,7 +73,7 @@ import {
 } from '@/features/usage/search';
 import { holds } from '@/lib/permissions';
 import { boxClasses, Section } from '@/shell/Page';
-import { useScreenHeading } from '@/shell/screen';
+import { type ScreenHeading, useScreenHeading } from '@/shell/screen';
 import { useNow } from '@/lib/time';
 import { Button } from '@/ui/Button';
 import { ErrorState } from '@/ui/ErrorState';
@@ -99,9 +99,10 @@ export interface ReportProps {
 }
 
 /** Says what the screen is, for the title of the window and the path above it; a screen that stands inside another says nothing. */
-function Heading({ title, nodeId }: { title: string; nodeId: string | undefined }) {
+function Heading({ title, nodeId, path }: { title: string; nodeId: string | undefined; path: ScreenHeading['path'] }) {
   const { t } = useTranslation();
-  useScreenHeading({ title, tabTitle: t('usage.screenTitle'), icon: ChartColumn, nodeId });
+  // The place is named once its path is read: the navigation tree shows the way to it only where the path lies in the tree's own org.
+  useScreenHeading({ title, tabTitle: t('usage.screenTitle'), icon: ChartColumn, nodeId: path === undefined ? undefined : nodeId, path });
   return null;
 }
 
@@ -357,7 +358,7 @@ export function Report({ scope: givenScope, search: given, onSearch, embedded = 
   if (embedded) return mayReadScope ? body : unavailable;
   return (
     <ReportFrame
-      heading={<Heading title={title} nodeId={scope.kind === 'node' ? scope.id : undefined} />}
+      heading={<Heading title={title} nodeId={scope.kind === 'node' ? scope.id : undefined} path={scope.kind === 'node' ? place.data?.path : undefined} />}
       title={t('usage.screenTitle')} icon={<ChartColumn aria-hidden />}
       actions={mayReadScope ? <>{accessAndHelp}{exportAction}</> : undefined}
       filters={<><ScopePicker scope={scope} name={placeName} rootOrgId={place.data?.org_id} onChange={chooseScope} allowSystem={me.data?.is_system_admin === true} />{period}</>}

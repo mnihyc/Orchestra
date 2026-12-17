@@ -41,7 +41,8 @@ export const skillDraftFileQuery = (id: string, path: string, revision: number) 
   queryFn: async ({ signal }): Promise<SkillFileContent> => contentOf(await ok(api.GET('/skills/{id}/draft/file', { params: { path: { id }, query: { path } }, parseAs: 'blob', signal }))),
 });
 
-export const createSkill = (body: SkillCreateBody, key: string): Promise<Skill> => ok(api.POST('/skills', { body, ...repeatable(key) }));
+/** `answerFirst`: Add skill closes on the server's answer; the lists the new skill changed are read after it. */
+export const createSkill = (body: SkillCreateBody, key: string): Promise<Skill> => ok(api.POST('/skills', { body, ...repeatable(key, { answerFirst: true }) }));
 export const updateSkill = (id: string, body: SkillUpdateBody): Promise<Skill> => ok(api.PATCH('/skills/{id}', { params: { path: { id } }, body }));
 export const deleteSkill = (id: string): Promise<void> => done(api.DELETE('/skills/{id}', { params: { path: { id } } }));
 export const createSkillVersion = (id: string, from: SkillSource): Promise<SkillVersion> => ok(api.POST('/skills/{id}/versions', { params: { path: { id } }, body: { from } }));
