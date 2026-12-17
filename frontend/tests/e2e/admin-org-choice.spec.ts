@@ -5,7 +5,7 @@ import words from '../../src/i18n/en.json' with { type: 'json' };
 import { asAdmin } from './admin-mode-support.ts';
 import { arrived, PEOPLE, scenario, signIn } from './support.ts';
 
-const api = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '41871'}/api/v1`;
+const api = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '31871'}/api/v1`;
 const PAGE_SIZE = 50; // Existing api/admin.ts ADMIN_PAGE_SIZE; one extra real org tests continuation.
 const OBSERVE_MS = 500; // Two existing debounce periods, not a latency requirement.
 interface Call { method: string; path: string; query: Record<string, string> }
@@ -29,7 +29,7 @@ async function fixture(request: APIRequestContext, many = false) {
   let late = home;
   if (many) for (let n = 1; n <= PAGE_SIZE + 1; n += 1) late = await make(`Locator ${String(n).padStart(2, '0')}`, `locator-${n}`);
   const providers = await request.get(`${api}/admin/identity-providers`, { headers }); expect(providers.status()).toBe(200);
-  const provider = (await providers.json() as IdentityProvider[])[0];
+  const provider = (await providers.json() as { items: IdentityProvider[] }).items[0];
   if (provider === undefined) throw new Error('The normal native fixture has no IDP to edit');
   const current = many ? home : department;
   const chosen = await request.patch(`${api}/admin/identity-providers/${provider.id}`, { headers,

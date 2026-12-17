@@ -15,6 +15,8 @@ WITH units AS (
     FROM threads t JOIN nodes n ON n.id=t.node_id WHERE t.agent_id=ANY($1)
   UNION ALL SELECT 'environment',t.environment_id,'thread',t.node_id,n.name,'binding',NULL
     FROM threads t JOIN nodes n ON n.id=t.node_id WHERE t.environment_id=ANY($1)
+  UNION ALL SELECT 'pool',m.pool_id,'thread',m.thread_id,n.name,'binding',NULL
+    FROM thread_model_pools m JOIN nodes n ON n.id=m.thread_id WHERE m.pool_id=ANY($1) AND n.deleted_at IS NULL
   UNION ALL SELECT 'template',e.template_id,'environment',e.id,e.name,'attachment',e.volumes_purge_at
     FROM environments e WHERE e.template_id=ANY($1) AND (e.deleted_at IS NULL OR e.purged_at IS NULL)
   UNION ALL SELECT 'host',h.id,'environment',e.id,e.name,'attachment',NULL

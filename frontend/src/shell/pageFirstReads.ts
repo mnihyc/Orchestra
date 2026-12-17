@@ -18,8 +18,9 @@ import type { UsageParams } from '@/api/usage';
 import type { Node } from '@/generated/api-types';
 import { isOrgIdAddress } from '@/features/navigation/orgAddress';
 import { topicSchedulesQuery } from '@/api/inputSchedules';
+import { topicThreadsQuery } from '@/features/topic/threadsRead';
 import { environmentQuery } from '@/api/environments';
-import { agentQuery, hostQuery, machineQuery, providerQuery, templateQuery } from '@/api/resources';
+import { agentQuery, harnessKindsQuery, hostQuery, machineQuery, providerQuery, templateQuery } from '@/api/resources';
 import { inventoryQuery } from '@/features/resources/inventoryRead';
 import { INVENTORY_KINDS } from '@/features/resources/inventory';
 import { AGENT_STATES, ENVIRONMENT_KINDS, ENVIRONMENT_STATUSES, HOST_STATES, PROVIDER_STATUSES, PROVIDER_VIEWS, TEMPLATE_KINDS, oneOf, readText } from '@/features/resources/search';
@@ -42,12 +43,17 @@ function addressChoices(target: PageTarget): Record<string, unknown> {
   return { ...target.search, ...kept };
 }
 
-function boardChoice(target: PageTarget, search: Record<string, unknown>, key: string, fallback: string): unknown {
-  const list = record(search.list) ? search.list : {};
-  const name = `usage-board.${key}`;
-  if (Object.hasOwn(list, name)) return list[name];
+/** A list's own choice as the list restores it on its page (`useListChoice`): the one its address names, else the kept one. */
+function listChoice(target: PageTarget, search: Record<string, unknown>, list: string, key: string, fallback: unknown): unknown {
+  const named = record(search.list) ? search.list : {};
+  const name = `${list}.${key}`;
+  if (Object.hasOwn(named, name)) return named[name];
   if (search._list === true) return fallback;
-  return storedListState(`{"value":${readViewChoice(client.session.getState().userId, `page.${target.pathname}.usage-board`, key, JSON.stringify(fallback))}}`).value;
+  return storedListState(`{"value":${readViewChoice(client.session.getState().userId, `page.${target.pathname}.${list}`, key, JSON.stringify(fallback))}}`).value;
+}
+
+function boardChoice(target: PageTarget, search: Record<string, unknown>, key: string, fallback: string): unknown {
+  return listChoice(target, search, 'usage-board', key, fallback);
 }
 
 export function startAddressedPageReads(target: PageTarget, tab: string, initiallyShown = true): PageReadLease {
@@ -152,6 +158,10 @@ export function startAddressedPageReads(target: PageTarget, tab: string, initial
       done = true; stop();
       // History needs the opening's admitted selector; it never borrows an active execution selector.
       if (displayed('outline', id)) startOutline(ref);
+      // The state of the thread's environment (for its files, its status line and its feed) is asked as the opening
+      // names the environment. The page asked for it only once it had been drawn with the opening's answer.
+      const environment = view.thread?.environment?.id;
+      if (environment !== undefined) start(environmentQuery(environment));
     };
     const stop = useThreadStore.subscribe(admit);
     readers.push({ shown: (shown) => { if (shown) admit(); }, release: stop });
@@ -179,6 +189,9 @@ export function startAddressedPageReads(target: PageTarget, tab: string, initial
       startInventory(inventoryQuery(client.session.getState().userId ?? '', kind, { scope: 'mine', q: kind === 'mcp' || kind === 'mounts' || kind === 'skills' ? '' : (readText(search.q) ?? '').trim(), sort, direction: choice('direction', 'asc') === 'desc' ? 'desc' : 'asc', participating: choice('participating', false) === true },
         { view, state, kind: kind === 'environments' ? oneOf(ENVIRONMENT_KINDS, search.kind) : kind === 'templates' ? oneOf(TEMPLATE_KINDS, search.kind) : undefined, harness: kind === 'agents' ? readText(search.harness) : undefined }));
     }
+    // The rows of these two lists name their agent program, which the list reads beside its rows (`useHarnessTitle`): asked with
+    // them, not after the scripts that draw them.
+    if (kind === 'providers' || kind === 'agents') start(harnessKindsQuery);
   } else if (target.route === '/doc/$documentId/') {
     const id = pageParam(target, 'documentId');
     const model = retainDocument(id);
@@ -203,6 +216,12 @@ export function startAddressedPageReads(target: PageTarget, tab: string, initial
       start(topicQuery(id, overviewUsage(id)));
       start(topicSchedulesQuery(id));
     } else start(topicQuery(id));
+    // The threads that its Overview and its Threads tab list are asked beside the topic. The list asked for them only
+    // once the topic had answered and the page was drawn: a second round trip before the rows stood.
+    if (search.tab === undefined || search.tab === 'overview' || search.tab === 'threads') {
+      startInventory(topicThreadsQuery(`${String(reader.userId)}:${String(reader.readerVersion)}`, id, (readText(search.q) ?? '').trim(),
+        listChoice(target, search, 'threads', 'participating', false) === true));
+    }
     chat(id);
   } else if (target.route === '/project/$projectId/') {
     const id = pageParam(target, 'projectId');
@@ -230,5 +249,5 @@ export function startAddressedPageReads(target: PageTarget, tab: string, initial
     released = true;
     for (const reader of readers) reader.release();
     scheduledReads.release(owner);
-  }, { took: () => { handed = true; scheduledReads.release(owner); return !released; }, shown: (shown: boolean) => { pageShown = shown; if (!released) for (const reader of readers) reader.shown(shown); } });
+  }, { took: () => { handed = true; scheduledReads.hand(owner); return !released; }, shown: (shown: boolean) => { pageShown = shown; if (!released) for (const reader of readers) reader.shown(shown); } });
 }

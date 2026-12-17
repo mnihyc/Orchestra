@@ -18,7 +18,7 @@ for (const locale of ['en', 'zh-CN'] as const) for (const theme of ['light', 'da
     await page.setViewportSize({ width, height: 900 });
     await page.emulateMedia({ colorScheme: theme });
     // Change the double's native projection: reads, inventories and live refreshes all agree.
-    const installed = await fetch(`http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '41871'}/__double/resources/host-driver-facts`, {
+    const installed = await fetch(`http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '31871'}/__double/resources/host-driver-facts`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: fixtureId(KIND.host, 1),
         capacity: { cpu_millis: 0, memory_mb: 0, disk_gb: 0 },
         drivers: [{ name: 'cluster-test', title: 'Cluster test pool', creates: ['environment', 'provider'], runtime_classes: [],
@@ -41,10 +41,12 @@ for (const locale of ['en', 'zh-CN'] as const) for (const theme of ['light', 'da
     await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
     await page.locator('summary').filter({ hasText: words.common.details }).click();
     await expect(page.getByRole('region', { name: words.hosts.capacity.title, exact: true }).getByText(words.hosts.capacity.unknown, { exact: true })).toHaveCount(3);
-    for (const label of [words.hosts.capacity.cpu, words.hosts.capacity.memory, words.hosts.capacity.disk]) {
+    for (const label of [words.hosts.capacity.cpu, words.hosts.capacity.memory]) {
       const fact = page.locator('dt').filter({ hasText: label }).locator('..').locator('dd');
       await expect(fact).toContainText('–');
     }
+    // The host's disk is read from the storage its volumes go to, where that storage is measured (fc1dc4965b); the unmeasured one adds no figure.
+    await expect(page.locator('dt').filter({ hasText: words.hosts.capacity.disk }).locator('..').locator('dd')).toContainText('durable');
     const button = page.getByRole('table', { name: words.hosts.drivers.title, exact: true }).getByRole('button', { name: words.hosts.driverFeatures.title, exact: true });
     await expect(button).toBeVisible();
     await button.scrollIntoViewIfNeeded();
@@ -80,7 +82,13 @@ for (const locale of ['en', 'zh-CN'] as const) for (const theme of ['light', 'da
     await button.click();
     await expect(card).toBeVisible();
     await page.keyboard.press('Escape');
+    // The card has left, and the focus is back on its button, before the next control is pressed: a press that comes while it is
+    // closing meets its layer, and the help it opens is closed again by the focus the card gives back.
+    await expect(card).toHaveCount(0);
+    await expect(button).toBeFocused();
     if (width === 1440) {
+      // The size and free columns come where the page has room for them: the chat bar at the right is put away first.
+      await page.locator('[data-workbench-bar="right"]').getByRole('button', { name: locale === 'en' ? 'Hide the right bar' : '隐藏右栏', exact: true }).click();
       await page.getByRole('tab', { name: words.resourceDetails.layout.storage, exact: true }).click();
       const row = page.getByRole('row').filter({ hasText: 'unmeasured' });
       await expect(row.getByRole('cell').nth(2)).toHaveText('–');

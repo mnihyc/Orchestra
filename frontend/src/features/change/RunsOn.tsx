@@ -14,7 +14,7 @@ import { useTranslation } from 'react-i18next';
 import { agentsQuery, providerModelsQuery, providersQuery } from '@/api/resources';
 import { hostChoiceTarget } from '@/features/resources/pools/hostTarget';
 import { startOptionsQuery, threadBindingOptionsQuery } from '@/api/start';
-import type { Agent, ModelOption, Provider, ProviderModel, Thread } from '@/generated/api-types';
+import type { Agent, BindingPool, ModelOption, Provider, ProviderModel, Thread } from '@/generated/api-types';
 import { agentChoicesOf, type AgentChoice, AgentChip } from '@/features/composer/BindingLists';
 import { effortGroups } from '@/features/composer/modelRows';
 import { ChoiceChip } from '@/features/composer/PickList';
@@ -227,6 +227,10 @@ function CurrentRuns({ thread, choices, onChange, focus = false, compact = false
   // The models of every provider the person may choose, grouped under the providers' names: the choice of a model is the choice of its provider.
   const wide = useQuery(threadBindingOptionsQuery(thread.id));
 
+  // The pool the thread is to keep: the one chosen here, else the one it is bound to while no model is chosen.
+  const keptId = choices.poolId ?? (!moved && choices.model === null ? thread.binding?.model_pool?.id ?? null : null);
+  const keptPool = keptId === null ? null : (wide.data?.pools ?? []).find((entry) => entry.pool.id === keptId) ?? null;
+
   const usableIds = new Set((usable.data ?? []).map((provider) => provider.id));
   const known = [...new Map([...(everything.data ?? []), ...(usable.data ?? [])].map((provider) => [provider.id, provider])).values()];
   const names = providerLabels([...new Map([
@@ -255,6 +259,8 @@ function CurrentRuns({ thread, choices, onChange, focus = false, compact = false
     setAgentNotice(null);
     onChange({ agentId: agentId === thread.binding?.agent.id ? null : agentId, automaticRuns });
   };
+  // A model chosen lets go of the pool chosen here; where none was, the request carries no pool and the server lets go of the one the thread had.
+  const letGoOfPool = choices.poolId === null ? {} : { poolId: null };
   const chooseModel = (chosen: { id: string }, option: ModelOption, close: () => void) => {
     const compatible = offered.some((agent) => agent.id === runs.agentId && profileWhy(provider, agent, t) === null);
     const agentSettled = choices.agentId !== null || runs.providerId === thread.binding?.provider.id || compatible;
@@ -262,8 +268,9 @@ function CurrentRuns({ thread, choices, onChange, focus = false, compact = false
       // A deliberate profile stays selected; an automatic draft first needs a compatible profile.
       const { effort, origin } = effortFor(option, runs.effort, chosen.id);
       const { model: _model, effort: _effort, ...kept } = choices.automaticRuns ?? {};
-      const unchanged = !moved && option.model_name === thread.model;
-      onChange({ model: unchanged ? null : option.model_name, effort: unchanged ? undefined : effort, automaticRuns: unchanged ? kept : { ...kept, effort: origin } });
+      // The model that serves a pool-bound thread is not its choice: choosing it lets go of the pool.
+      const unchanged = !moved && option.model_name === thread.model && (thread.binding?.model_pool ?? null) === null;
+      onChange({ model: unchanged ? null : option.model_name, effort: unchanged ? undefined : effort, ...letGoOfPool, automaticRuns: unchanged ? kept : { ...kept, effort: origin } });
       close();
       return;
     }
@@ -273,7 +280,7 @@ function CurrentRuns({ thread, choices, onChange, focus = false, compact = false
     const same = next.id === thread.binding?.provider.id;
     if (same && agentId === null) {
       setAgentNotice(null);
-      onChange({ providerId: null, agentId: null, model: null, effort: undefined, arrangement: null, automaticRuns: {} });
+      onChange({ providerId: null, agentId: null, model: null, effort: undefined, arrangement: null, ...letGoOfPool, automaticRuns: {} });
       close();
       return;
     }
@@ -282,7 +289,19 @@ function CurrentRuns({ thread, choices, onChange, focus = false, compact = false
     const { effort, origin } = effortFor(option, runs.effort, next.id);
     const { model: _model, effort: _effort, ...kept } = choices.automaticRuns ?? {};
     const automaticRuns = next.id === runs.providerId && selected === runs.agentId ? kept : automaticProfileFor(next, agents.data ?? [], thread, runs.agentId);
-    onChange({ providerId: next.id === thread.binding?.provider.id ? null : next.id, agentId, model: option.model_name, effort, arrangement: next.id === runs.providerId ? choices.arrangement : null, automaticRuns: { ...automaticRuns, effort: origin } });
+    onChange({ providerId: next.id === thread.binding?.provider.id ? null : next.id, agentId, model: option.model_name, effort, arrangement: next.id === runs.providerId ? choices.arrangement : null, ...letGoOfPool, automaticRuns: { ...automaticRuns, effort: origin } });
+    close();
+  };
+  // A pool begins on one of its members: the first the chosen agent can run, which the policy replaces at each turn's start.
+  const choosePool = (pool: BindingPool, close: () => void) => {
+    const member = pool.fits.find((entry) => entry.agent_ids.includes(runs.agentId)) ?? pool.fits[0];
+    const entry = member === undefined ? undefined : wide.data?.providers.find((row) => row.provider.id === member.provider_id);
+    const option = entry?.models.find((candidate) => candidate.model_name === member?.model_name);
+    if (member === undefined || entry === undefined || option === undefined) return;
+    const agentId = member.agent_ids.includes(runs.agentId) ? runs.agentId : member.agent_ids[0] ?? runs.agentId;
+    const { effort, origin } = effortFor(option, runs.effort, member.provider_id);
+    setAgentNotice(null);
+    onChange({ providerId: member.provider_id === thread.binding?.provider.id ? null : member.provider_id, agentId: agentId === thread.binding?.agent.id ? null : agentId, model: option.model_name, effort, arrangement: null, poolId: pool.pool.id, automaticRuns: { effort: origin } });
     close();
   };
 
@@ -299,8 +318,8 @@ function CurrentRuns({ thread, choices, onChange, focus = false, compact = false
         <div className="flex min-w-0 flex-col gap-1">
           <div className="flex flex-wrap items-center gap-2">
             <ProviderModelChip what={t('composer.model.chip')} searchLabel={t('composer.model.find')} providers={wide.data === undefined ? [] : providerModelsOf(wide.data)} pending={wide.isPending} failed={wide.isError}
-              current={{ provider: runs.providerId, model: runs.model }} name={modelLabel(runs.model, listed, runs.providerId === thread.binding?.provider.id ? thread.model_display : null, t)}
-              onModel={chooseModel} />
+              current={{ provider: runs.providerId, model: runs.model }} name={keptPool === null ? modelLabel(runs.model, listed, runs.providerId === thread.binding?.provider.id ? thread.model_display : null, t) : keptPool.pool.name}
+              onModel={chooseModel} pools={wide.data?.pools ?? []} agent={runs.agentId} currentPool={keptPool?.pool.id ?? null} onPool={choosePool} />
             {(moved || choices.model !== null) && efforts.length > 0 && <ChoiceChip what={t('change.runs.effort')} value={effortLabel(runs.effort, t) ?? ''} control="effort"
               groups={effortGroups(model, runs.effort, t)} onChoose={(row, close) => {
                 const { effort: _effort, ...automaticRuns } = choices.automaticRuns ?? {};

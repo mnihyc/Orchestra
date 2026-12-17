@@ -233,7 +233,8 @@ struct Session {
     record: bool,
     pid: Option<u32>,
     opened_at: DateTime<Utc>,
-    master: Mutex<Box<dyn MasterPty + Send>>,
+    /// The screen's pseudo-terminal; released when the shell has ended (see [`Session::release_after_exit`]).
+    master: Mutex<Option<Box<dyn MasterPty + Send>>>,
     input: Mutex<Option<std::sync::mpsc::Sender<Vec<u8>>>>,
     shared: Mutex<Shared>,
     changed: Condvar,
@@ -254,6 +255,20 @@ impl Session {
         self.shared.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// A shell that has ended needs no screen. Its pseudo-terminal (a descriptor and the kernel's side
+    /// of it) is let go, and the room its output once took is given back; what a late attachment or
+    /// the close still asks for stays: how it ended, how much it printed, what was kept and the
+    /// last of its output, which is bounded by what the host keeps. Its reading, writing and waiting
+    /// threads have ended by now. Where the pseudo-console is the system's own (Windows), it is
+    /// let go with the session, as before.
+    fn release_after_exit(&self) {
+        #[cfg(unix)]
+        {
+            *self.master.lock().unwrap_or_else(PoisonError::into_inner) = None;
+        }
+        self.shared().ring.shrink_to_fit();
+    }
+
     fn busy(&self) -> bool {
         let Some(pid) = self.pid else { return false };
         if self.shared().exit.is_some() {
@@ -267,7 +282,8 @@ impl Session {
     fn command_is_running(&self, pid: u32) -> bool {
         let master = self.master.lock().unwrap_or_else(PoisonError::into_inner);
         master
-            .process_group_leader()
+            .as_ref()
+            .and_then(|master| master.process_group_leader())
             .is_some_and(|leader| u32::try_from(leader).ok() != Some(pid))
     }
 
@@ -365,19 +381,24 @@ impl Attachment {
                 "a screen is between 1 and {TERMINAL_SIZE_MAX} characters each way"
             )));
         }
-        self.session
+        if let Some(master) = self
+            .session
             .master
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .resize(PtySize {
-                rows,
-                cols,
-                pixel_width: 0,
-                pixel_height: 0,
-            })
-            .map_err(|error| {
-                HostError::Internal(format!("the screen could not be resized: {error}"))
-            })?;
+            .as_ref()
+        {
+            master
+                .resize(PtySize {
+                    rows,
+                    cols,
+                    pixel_width: 0,
+                    pixel_height: 0,
+                })
+                .map_err(|error| {
+                    HostError::Internal(format!("the screen could not be resized: {error}"))
+                })?;
+        }
         self.session.shared().size = (cols, rows);
         Ok(())
     }
@@ -582,7 +603,7 @@ impl Terminals {
             record: spec.record,
             pid,
             opened_at: now,
-            master: Mutex::new(pair.master),
+            master: Mutex::new(Some(pair.master)),
             input: Mutex::new(Some(input_tx)),
             shared: Mutex::new(Shared {
                 ring: VecDeque::new(),
@@ -715,6 +736,21 @@ impl Terminals {
             .collect();
         out.sort_by_key(|info| info.opened_at);
         out
+    }
+
+    /// How many shells still hold a pseudo-terminal: those that have not ended.
+    #[must_use]
+    pub fn screens_held(&self) -> usize {
+        self.sessions()
+            .values()
+            .filter(|session| {
+                session
+                    .master
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .is_some()
+            })
+            .count()
     }
 
     /// What the shells add up to.
@@ -937,6 +973,7 @@ fn wait_loop(
     session.changed.notify_all();
     // Closing the input ends the writing thread, if the program did not already.
     *session.input.lock().unwrap_or_else(PoisonError::into_inner) = None;
+    session.release_after_exit();
     if attached || session.closing.load(Ordering::SeqCst) {
         return;
     }

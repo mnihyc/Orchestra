@@ -87,7 +87,7 @@ it('activates the real destination of a pressed section name, retaining its scop
   expect(screen.queryByRole('button', { name: /More|更多/ })).not.toBeInTheDocument();
 });
 
-it('is never a dropdown at 400 px: the names are one row that scrolls sideways, and a list from 600 px of room', () => {
+it('is never a dropdown at 400 px: the names take as many rows as they need and never scroll sideways, and are a list from 600 px of room', () => {
   const width = window.innerWidth;
   Object.defineProperty(window, 'innerWidth', { configurable: true, value: 400 });
   window.dispatchEvent(new Event('resize'));
@@ -99,7 +99,8 @@ it('is never a dropdown at 400 px: the names are one row that scrolls sideways, 
     expect(within(nav).getAllByRole('link')).toHaveLength(sections.length);
     expect(within(nav).getByRole('link', { name: 'defaults' })).toHaveAttribute('aria-current', 'page');
     const row = nav.querySelector('ul');
-    expect(row).toHaveClass('flex-row', 'overflow-x-auto');
+    expect(row).toHaveClass('flex-row', 'flex-wrap');
+    expect(row).not.toHaveClass('overflow-x-auto');
     expect(row?.className).toContain('@min-[600px]:flex-col');
     expect(nav.className).toContain('@min-[600px]:sticky');
     // A list drawn inside the content of another is the row at every width, so that two lists never share a narrow column.

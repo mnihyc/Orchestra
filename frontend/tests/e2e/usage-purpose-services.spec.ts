@@ -37,7 +37,7 @@ for(const locale of ['en','zh-CN'] as const) for(const theme of ['light','dark']
     const purposes=page.getByRole('table',{name:words.usage.tables.by.purpose,exact:true});
     await purposes.getByRole('button',{name:words.usage.purposes.image_generation,exact:true}).click();
     await expect.poll(()=>new URL(page.url()).searchParams.get('purpose')).toBe('image_generation');
-    await expect(figures.getByRole('listitem').filter({hasText:words.usage.serviceUnits.title})).toContainText(locale==='en'?'2 images · 1 unreported':'2 张图像 · 1 次未报告');
+    await expect(figures.getByRole('listitem').filter({hasText:words.usage.serviceUnits.title})).toContainText(locale==='en'?'2 images · 1 unreported':'2 张图片 · 1 次未报告');
     await expect(figures).toContainText(locale==='en'?'1 unpriced request':'1 次请求未计价');
     await page.getByRole('tab',{name:words.usage.tables.by.offering,exact:true}).click();
     const offerings=page.getByRole('table',{name:words.usage.tables.by.offering,exact:true});
@@ -64,21 +64,21 @@ for(const locale of ['en','zh-CN'] as const) for(const theme of ['light','dark']
     }
     const records=page.getByRole('table',{name:words.usage.records.title,exact:true});
     await expect(records.getByRole('row')).toHaveCount(3);
-    const known=records.getByRole('row').filter({hasText:locale==='en'?'2 images':'2 张图像'});
-    const unknown=records.getByRole('row').filter({hasText:locale==='en'?'– images':'– 张图像'});
+    const known=records.getByRole('row').filter({hasText:locale==='en'?'2 images':'2 张图片'});
+    const unknown=records.getByRole('row').filter({hasText:locale==='en'?'– images':'– 张图片'});
     await expect(known).toHaveCount(1);await expect(unknown).toHaveCount(1);
     await expect(records.getByRole('columnheader',{name:words.usagePerf.choices.splits.offering.name,exact:true})).toBeVisible();
     await known.getByRole('button',{name:words.usage.records.aboutRecord,exact:true}).click();
     const detail=page.getByRole('dialog',{name:words.usage.records.aboutRecord,exact:true});
     await expect(detail).toContainText(words.usage.purposes.image_generation);
-    await expect(detail).toContainText(locale==='en'?'0.01 credits / image':'0.01 点数 / 张图像');
+    await expect(detail).toContainText(locale==='en'?'0.01 credits / image':'0.01 点数 / 张图片');
     await expect(detail).toContainText(words.usage.serviceUnits.applied);
     await expect(detail).not.toContainText(words.usageRequest.uncached);
     await page.keyboard.press('Escape');await expect(detail).not.toBeVisible();
     await info.attach('usage-services-desktop',{body:await page.screenshot(),contentType:'image/png'});
     await page.setViewportSize({width:400,height:900});
     await expect(known).toContainText('studio-images');
-    await expect(unknown).toContainText(locale==='en'?'– images':'– 张图像');
+    await expect(unknown).toContainText(locale==='en'?'– images':'– 张图片');
     const narrowed=page.getByRole('group',{name:words.usage.chip.list,exact:true});
     await expect(narrowed).toContainText('studio-images');await expect(narrowed).toContainText(words.usage.purposes.image_generation);
     await info.attach('usage-services-narrow',{body:await page.screenshot(),contentType:'image/png'});
@@ -89,8 +89,8 @@ for(const locale of ['en','zh-CN'] as const) for(const theme of ['light','dark']
     const requests=page.getByRole('table',{name:words.usagePerf.requestsView,exact:true});
     await expect(requests.getByRole('row')).toHaveCount(3);
     await expect(requests).toContainText('studio-images');
-    await expect(requests).toContainText(locale==='en'?'2 images':'2 张图像');
-    await expect(requests).toContainText(locale==='en'?'– images':'– 张图像');
+    await expect(requests).toContainText(locale==='en'?'2 images':'2 张图片');
+    await expect(requests).toContainText(locale==='en'?'– images':'– 张图片');
     await expect(requests).toContainText(words.usage.purposes.image_generation);
     await expect(requests).not.toContainText(words.usageRequest.uncached);
     expect(new URL(page.url()).searchParams.get('service')).toBe('studio-images');

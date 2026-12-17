@@ -1,0 +1,1 @@
+web-e2e tests/e2e/resource-row-acts.spec.ts tests/e2e/resource-name-chip.spec.ts tests/e2e/topic-thread-count.spec.ts tests/e2e/settings-pages.spec.ts tests/e2e/walk-thread-layout.spec.ts tests/e2e/fnotify-away.spec.ts --retries=0 --reporter=line

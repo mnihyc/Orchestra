@@ -250,9 +250,8 @@ export function PlacePicker({label,hint,value,onChange,disabled=false,rootOrgId,
     const description = typeof refusalReason === 'string' ? refusalReason : optionDescription?.(row.item);
     return <span className="flex min-w-0 flex-1 items-center gap-2" title={row.item.path}>
     <NodeIcon kind={row.item.folder?'folder':row.item.kind} color={row.item.color} own={row.item.custom_color}/>
-    <Choice presentation="picker" name={row.item.path} help={candidateIds.has(row.item.id)?optionHelp?.(row.item):undefined}/>
+    <Choice presentation="picker" inline className="flex-1" name={row.item.path} description={candidateIds.has(row.item.id) && description ? description : undefined} help={candidateIds.has(row.item.id)?optionHelp?.(row.item):undefined}/>
     <AsAdminMark of={row.item.adminAccess?.place} iconOnly/>
-    {candidateIds.has(row.item.id) && description && <span className="ml-auto text-xs text-text-muted">{description}</span>}
   </span>;},[candidateIds,optionHelp,refusal,optionDescription,t]);
   const loading=waiting || (hierarchySource ? live.pending || liveBranchesOnly && orgs.isPending : source.isPending) || recent.loading;
   if (value !== null) {

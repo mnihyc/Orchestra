@@ -34,6 +34,11 @@ async function detach(page: Page, id: string) {
 async function close(page: Page, id: string) {
   await page.locator(`#tab-${id}`).click({ button: 'right' }); await page.getByRole('menuitem', { name: 'Close', exact: true }).click();
 }
+/** A reloaded page opens the tab its address names (the document); the detached Comments tab comes back beside it and is brought to the front. */
+async function frontAfterReload(page: Page) {
+  await page.reload();
+  await page.getByRole('tab', { name: /^Comments/ }).click();
+}
 async function reopen(page: Page) {
   await page.getByRole('button', { name: 'Layout', exact: true }).first().click();
   await page.getByRole('menuitem', { name: 'Reopen closed tab', exact: true }).click();
@@ -51,7 +56,7 @@ for (const theme of ['light', 'dark'] as const) test(`unsent comments survive de
   await close(page, id); await expect(page.getByRole('dialog')).toHaveCount(0);
   await expect(comments(page)).toHaveCount(0); await reopen(page);
   await expect(field).toHaveValue('Unsent words stay with this document');
-  await page.reload(); await expect(field).toHaveValue('Unsent words stay with this document');
+  await frontAfterReload(page); await expect(field).toHaveValue('Unsent words stay with this document');
   expect(await field.evaluate((element: HTMLTextAreaElement) => [element.selectionStart, element.selectionEnd, element.selectionDirection])).toEqual(selection);
   // Document History keeps its list choices in the address.
   await expect(page).toHaveURL(screenAddress(`/doc/${DOCS.plan}`));
@@ -88,6 +93,6 @@ test('a failed local write keeps the actual pane and draft reachable until Save 
   await page.screenshot({ path: info.outputPath('comments-local-save-failed.png'), animations: 'disabled' });
   await page.evaluate(() => window.dispatchEvent(new Event('restore-comment-storage')));
   await decision.getByRole('button', { name: 'Save all', exact: true }).click(); await expect(decision).toHaveCount(0);
-  await expect(comments(page)).toHaveCount(0); await reopen(page); await page.reload();
+  await expect(comments(page)).toHaveCount(0); await reopen(page); await frontAfterReload(page);
   await expect(field).toHaveValue('Keep the only current copy');
 });

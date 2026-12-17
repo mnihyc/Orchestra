@@ -7,7 +7,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { client } from '@/api/client';
 import { HelpContent } from '@/features/help/HelpView';
 import { useHelpState } from '@/features/help/state';
-import { TutorialHost, TutorialList } from '@/features/help/Tutorial';
+import { TutorialList } from '@/features/help/Tutorial';
+import { TutorialHost } from '@/features/help/TutorialHost';
 import { TutorialPlaces, tutorialPlaces, type TutorialEnvironment } from '@/features/help/TutorialPlaces';
 import { createTutorialDock, leaveTutorial, useTutorialRun } from '@/features/help/tutorialState';
 import { EnvironmentNetwork } from '@/features/resources/environments/Network';
@@ -75,7 +76,8 @@ describe('QS-004 and QS-005: lessons for a new reader', () => {
     const row = screen.getByRole('heading', { name: title, level: 3 }).closest('li');
     if (row === null) throw new Error('the lesson is not listed');
     await userEvent.click(within(row).getByRole('button', { name: 'Start tutorial' }));
-    const player = screen.getByTestId('tutorial-player');
+    // The player's code is fetched when a walk begins.
+    const player = await screen.findByTestId('tutorial-player');
     expect(screen.getByTestId('flow-dock')).toContainElement(player);
     expect(player).not.toHaveClass('fixed');
     for (let step = 1; step < count; step += 1) {

@@ -11,6 +11,7 @@ use orch_api_contract::forks::{ForkCreateBody, ForkRequest};
 use orch_authz::Caller;
 use orch_db::queries::jobs::{self, forks};
 use orch_engine::jobs::runner::{Phase, initial_progress};
+use orch_link_contract::commands::CommandKind;
 use orch_types::{Id, Json, new_id};
 use realtime_support::{Client, Heard, Mirror, PATIENCE, Rig};
 use serde_json::json;
@@ -154,10 +155,8 @@ async fn a_switch_job_publishes_its_hold_progress_and_completion_on_the_threads_
     rig.server.stop().await;
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_provider_switch_and_the_first_turn_after_it_reach_the_existing_thread_subscriber() {
-    let rig = Rig::new().await;
-    let thread = rig.thread("Watch the new provider").await;
+/// A second provider the rig's owner may use, with the models of the first.
+async fn another_provider(rig: &Rig) -> Id {
     let other = new_id();
     let mut conn = rig.pool.acquire().await.unwrap();
     sqlx::query("INSERT INTO providers (id,name,owner_id,org_id,home_id,kind,harness_kind,agent_id,machine_id,arrangements,status)
@@ -179,8 +178,11 @@ async fn a_provider_switch_and_the_first_turn_after_it_reach_the_existing_thread
     )
     .await
     .unwrap();
-    drop(conn);
-    let (mut client, mut page) = opened(&rig, thread).await;
+    other
+}
+
+/// Asks for the thread to be switched to `other`, with no history carried, and confirms it.
+async fn switch_to(rig: &Rig, thread: Id, other: Id) {
     let caller = Caller::session(rig.ada);
     let request: ForkRequest = serde_json::from_value(
         json!({"result":"replace","history":{"mode":"none"},"to":{"provider_id":other}}),
@@ -212,6 +214,15 @@ async fn a_provider_switch_and_the_first_turn_after_it_reach_the_existing_thread
         )
         .await
         .unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_provider_switch_and_the_first_turn_after_it_reach_the_existing_thread_subscriber() {
+    let rig = Rig::new().await;
+    let thread = rig.thread("Watch the new provider").await;
+    let other = another_provider(&rig).await;
+    let (mut client, mut page) = opened(&rig, thread).await;
+    switch_to(&rig, thread, other).await;
     page.follow(&mut client, |page| {
         page.thread["binding"]["provider"]["id"] == other.to_string()
             && page.thread["state"] == "idle"
@@ -232,5 +243,68 @@ async fn a_provider_switch_and_the_first_turn_after_it_reach_the_existing_thread
     })
     .await;
     assert_eq!(page.thread["binding"]["provider"]["id"], other.to_string());
+    rig.server.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_switched_thread_with_nothing_waiting_is_idle_while_its_old_session_is_still_closing() {
+    let rig = Rig::new().await;
+    let thread = rig.thread("Watch the old session close").await;
+    let other = another_provider(&rig).await;
+    // The machine takes its time to close the session the thread left, as a busy one does.
+    rig.machine.handler.hold(CommandKind::SessionClose);
+    rig.machine.handler.hold(CommandKind::SessionCloseFenced);
+    let (mut client, mut page) = opened(&rig, thread).await;
+    switch_to(&rig, thread, other).await;
+    page.follow(&mut client, |page| {
+        page.thread["binding"]["provider"]["id"] == other.to_string()
+            && page.thread["state"] == "idle"
+            && page.thread["lock"].is_null()
+    })
+    .await;
+    rig.machine.handler.release();
+    let turn = rig.send(thread, "Use the new provider").await;
+    rig.begin_message(thread, &turn, "after-close").await;
+    rig.finish_turn(
+        thread,
+        &turn,
+        "after-close",
+        "Answered once the old session was closed",
+    )
+    .await;
+    page.follow(&mut client, |page| page.completed.contains(&turn.turn_id))
+        .await;
+    rig.server.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_message_sent_while_the_old_session_is_closing_starts_its_turn_when_the_close_is_over() {
+    let rig = Rig::new().await;
+    let thread = rig.thread("Send while the old session closes").await;
+    let other = another_provider(&rig).await;
+    rig.machine.handler.hold(CommandKind::SessionClose);
+    rig.machine.handler.hold(CommandKind::SessionCloseFenced);
+    let (mut client, mut page) = opened(&rig, thread).await;
+    switch_to(&rig, thread, other).await;
+    page.follow(&mut client, |page| {
+        page.thread["binding"]["provider"]["id"] == other.to_string()
+            && page.thread["state"] == "idle"
+            && page.thread["lock"].is_null()
+    })
+    .await;
+    // The message waits, and the thread says why; when the machine has closed the old session the turn starts
+    // without anybody sending it again.
+    let (turn, ()) = tokio::join!(rig.send(thread, "Use the new provider"), async {
+        page.follow(&mut client, |page| page.thread["state"] == "blocked")
+            .await;
+        rig.machine.handler.release();
+    });
+    rig.begin_message(thread, &turn, "after-wait").await;
+    rig.finish_turn(thread, &turn, "after-wait", "Answered after the wait")
+        .await;
+    page.follow(&mut client, |page| {
+        page.completed.contains(&turn.turn_id) && page.thread["state"] == "idle"
+    })
+    .await;
     rig.server.stop().await;
 }

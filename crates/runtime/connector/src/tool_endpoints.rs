@@ -92,6 +92,7 @@ fn scope_of(session: &SessionBinding, reach: &crate::loopback::Reach) -> Option<
         tool_set: reach.tool_set.clone()?,
         directory: reach.directory.clone(),
         cwd: Some(reach.cwd.clone()),
+        program_directory: reach.program_directory.clone(),
         sandbox_mode: reach.sandbox_mode,
         mounts: reach
             .mounts
