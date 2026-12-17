@@ -122,6 +122,7 @@ pub(super) async fn optional<T>(
             Ok(Some(value))
         }
         Err(error) => {
+            orch_db::pool::discard_attempt();
             savepoint.rollback().await.map_err(orch_db::DbError::from)?;
             tracing::warn!(code = ?error.code(), "Skipped an optional operation notice");
             Ok(None)

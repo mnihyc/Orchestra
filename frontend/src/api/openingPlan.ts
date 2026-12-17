@@ -14,8 +14,9 @@
 import { pageHtmlReads } from '@/api/htmlReads';
 
 const KEY = 'orch.openings';
-/** The shell's read is always part of the opening request, so it is never kept. */
-const ALWAYS = new Set(['/me/bootstrap']);
+/** The shell's read is always part of the opening request, so it is never kept: the landing is the shell's read at the
+ * application's own address, chosen there by what the device remembers (`shell/startup.inline.js`). */
+const ALWAYS = new Set(['/me/bootstrap', '/me/landing']);
 /**
  * Addresses kept: a person opens a handful of pages first, and an address not opened for a while goes first. The figure only
  * bounds the device storage this takes (a few kilobytes); it changes no page's behaviour.
@@ -98,6 +99,12 @@ export function askedRead(read: string): void {
   if (opening === null) return;
   opening.asked.push(read);
   if (opening.shown !== undefined) settleLater(opening);
+}
+
+/** A read that was told as asked answered with something an opening cannot carry: it is not part of the plan. */
+export function forgotRead(read: string): void {
+  const at = opening?.asked.lastIndexOf(read) ?? -1;
+  if (at >= 0) opening?.asked.splice(at, 1);
 }
 
 /** A tab can be closed as soon as its heading appears, before its content or its quiet timer. */

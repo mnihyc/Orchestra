@@ -584,6 +584,8 @@ pub fn descriptor_of(
         }]
     });
     let mut arrangements = Vec::new();
+    // One machine that is both places runs the program in the workspace: before the way apart.
+    arrangements.push(plain(ArrangementType::Together));
     if profile.separable {
         for entry in &separated {
             arrangements.push(ArrangementEntry {
@@ -597,7 +599,6 @@ pub fn descriptor_of(
     }
     arrangements.push(plain(ArrangementType::CredentialShared));
     arrangements.push(plain(ArrangementType::HandedOver));
-    arrangements.push(plain(ArrangementType::Together));
 
     let credentials = profile
         .credentials

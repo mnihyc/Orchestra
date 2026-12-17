@@ -375,8 +375,7 @@ async fn run(case: &Case) -> Result<(), matrix_kit::Failure> {
     let (world, _host) = a_world(case).await;
     let thread = world.thread("Boundary").await;
     // An agent asks from its running turn: a call names the turn it comes from, and one from no running turn is
-    // refused. The thread takes the case's mode once that turn runs, since bypass starts no turn where no driver
-    // declares isolation (this rig's environment is on no host); no mode decides what a request comes to.
+    // refused. The thread takes the case's mode once that turn runs; no mode decides what a request comes to.
     world.running_turn(thread, "Work at the boundary").await;
     world
         .set(thread, keys::APPROVAL_MODE, json!(case.get("mode")))

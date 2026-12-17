@@ -262,6 +262,91 @@ pub async fn auth_status(
     Ok(AuthStatus::from_json(&value))
 }
 
+/// What the program says of its own sign-in where a person runs it, read for a machine's facts. Nothing in it
+/// names an account or holds a credential.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SignInReading {
+    /// Whether the program says it is signed in; `None` where it could not be asked or did not say.
+    pub signed_in: Option<bool>,
+    /// When the sign-in lapses, where the program's own file says so: a login that carries no way to renew itself.
+    pub lapses_at: Option<Time>,
+}
+
+/// The directory in which the program keeps its own state for the person who runs it with `inherited`.
+fn person_home(inherited: &std::collections::BTreeMap<String, String>) -> Option<PathBuf> {
+    inherited
+        .get("CLAUDE_CONFIG_DIR")
+        .filter(|dir| !dir.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| {
+            inherited
+                .get("HOME")
+                .filter(|dir| !dir.is_empty())
+                .map(|home| Path::new(home).join(".claude"))
+        })
+}
+
+/// The files whose change (of time or size) may change what the program says of its sign-in: the login it
+/// keeps and its settings.
+#[must_use]
+pub fn sign_in_files(inherited: &std::collections::BTreeMap<String, String>) -> Vec<PathBuf> {
+    person_home(inherited)
+        .map(|home| vec![home.join(LOGIN_FILE), home.join("settings.json")])
+        .unwrap_or_default()
+}
+
+/// Asks the program `auth status` as the person runs it, and reads when its own login file says the sign-in
+/// lapses. Only reads: it starts no sign-in, renews no token and re-links nothing.
+pub async fn read_sign_in(
+    launcher: &dyn Launcher,
+    program: &Path,
+    inherited: &std::collections::BTreeMap<String, String>,
+    now: Time,
+) -> SignInReading {
+    let mut env = base_environment(inherited.clone());
+    crate::sessions::clear_provider_environment(&mut env);
+    let spec = LaunchSpec {
+        program: program.display().to_string(),
+        args: ["auth", "status", "--json"]
+            .into_iter()
+            .map(str::to_owned)
+            .collect(),
+        env,
+        cwd: std::env::temp_dir(),
+        label: "auth".to_owned(),
+    };
+    let said = async {
+        let finished = run_to_end(launcher, &spec, PROBE_TIMEOUT).await.ok()?;
+        let value: Json = serde_json::from_str(&finished.lines.join("\n")).ok()?;
+        value.get("loggedIn").and_then(Json::as_bool)?;
+        Some(AuthStatus::from_json(&value).logged_in)
+    }
+    .await;
+    let lapses_at = person_home(inherited).and_then(|home| {
+        let login: Json =
+            serde_json::from_str(&std::fs::read_to_string(home.join(LOGIN_FILE)).ok()?).ok()?;
+        let oauth = login.get("claudeAiOauth")?;
+        let renews = oauth
+            .get("refreshToken")
+            .and_then(Json::as_str)
+            .is_some_and(|value| !value.is_empty());
+        if renews {
+            return None;
+        }
+        let (_, expires) = access_token_of(&login)?;
+        chrono::DateTime::from_timestamp_millis(expires).map(Time::new)
+    });
+    // A login that cannot renew itself and has lapsed is not a sign-in, whatever the program printed first.
+    let signed_in = match (said, lapses_at) {
+        (Some(true), Some(at)) if at.get() <= now.get() => Some(false),
+        (said, _) => said,
+    };
+    SignInReading {
+        signed_in,
+        lapses_at,
+    }
+}
+
 /// Asks the native harness to use its sign-in, then reads its identity and vendor facts again.
 /// Imported tokens stay under the existing read-only token path; an unchanged lapse is reported by the caller.
 pub async fn renew(
