@@ -24,6 +24,7 @@ pub const SUBJECT_KINDS: &[KeyTargetKind] = &[
     KeyTargetKind::Object(ObjectKind::McpServer),
     KeyTargetKind::Object(ObjectKind::Mount),
     KeyTargetKind::Object(ObjectKind::Skill),
+    KeyTargetKind::Object(ObjectKind::Pool),
 ];
 
 /// Native sources of a notification operation.

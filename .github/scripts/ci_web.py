@@ -28,6 +28,10 @@ LAYOUT = "e2e/layout-rules.spec.ts"
 # This file resets its world in beforeEach and has no cross-case assertions.
 # Isolating the three long scale cases avoids aggregating their quiet waits.
 INDEPENDENT_SCALE = {"tests/performance/thread-scale.spec.ts"}
+# Seconds each browser file took in a whole CI run, failing cases and their retries included
+# (`ci_web_times.py` over that run's log archive). A file expected to take longer than its case count
+# says is planned by its measured time, so a group of slow files cannot outrun the job's limit.
+MEASURED = Path(__file__).with_name("ci_web_seconds.json")
 CRITICAL_ANNOTATIONS = {"skip", "serial", "fixme", "fail"}
 
 
@@ -108,8 +112,14 @@ def unit(rows, kind, whole_file=True, weight=FUNCTIONAL, calibrated=False):
             "calibration_required": not calibrated}
 
 
-def partition(rows):
-    """Keep files/serial groups intact; only reviewed independent seams may split."""
+def partition(rows, measured=None):
+    """Keep files/serial groups intact; only reviewed independent seams may split.
+
+    `measured` maps a file to the seconds it took in a whole CI run. A file without serial
+    annotations whose measured time exceeds the payload is planned as consecutive runs of its
+    cases (each test resets the fake world it uses), so no one group is expected to outrun it.
+    """
+    measured = measured or {}
     if not rows or len({identity(r) for r in rows}) != len(rows):
         raise ValueError("Empty discovery or duplicate case identities")
     files = defaultdict(list)
@@ -149,7 +159,19 @@ def partition(rows):
             else:
                 groups.append(group("performance", [unit(members, "performance-file", weight=None)]))
         else:
-            functional.append(unit(members, "functional-file"))
+            whole = unit(members, "functional-file")
+            seconds = measured.get(file)
+            if seconds is None or seconds <= whole["seconds"]:
+                functional.append(whole)
+            elif serial or seconds <= PAYLOAD:
+                functional.append(dict(whole, seconds=seconds, measured=True))
+            else:
+                count = math.ceil(seconds / PAYLOAD)
+                each = seconds / max(1, sum(r["expected"] != "skipped" for r in members))
+                for index in range(count):
+                    selected = members[index*len(members)//count:(index+1)*len(members)//count]
+                    if selected:
+                        functional.append(dict(unit(selected, "functional-rows", False, each), measured=True))
     for title, members in presentations.items():
         weight = DESKTOP if "1440px" in title else PHONE if "400px" in title else None
         if weight is None:
@@ -161,19 +183,23 @@ def partition(rows):
     if any(u["seconds"] > PAYLOAD for u in functional):
         raise ValueError("A whole functional file exceeds the forecast payload; review its lifecycle")
     # Passing cases fill at most half of the hour, so that a group whose failing cases are retried still
-    # finishes and reports them within the deadline instead of being cancelled; a whole file larger than
-    # that half keeps a group of its own.
-    limit = max([PAYLOAD // 2] + [u["seconds"] for u in functional])
-    count = max(1, math.ceil(sum(u["seconds"] for u in functional) / limit))
+    # finishes and reports them within the deadline instead of being cancelled; a measured time already
+    # holds its failures and retries and may fill the hour. A file larger than its share keeps a group of
+    # its own, without raising the share of every other group.
+    def weight(item):
+        return item["seconds"] if item.get("measured") else 2 * item["seconds"]
+    alone = [u for u in functional if weight(u) > PAYLOAD]
+    shared = [u for u in functional if weight(u) <= PAYLOAD]
+    count = max(1, math.ceil(sum(weight(u) for u in shared) / PAYLOAD))
     while True:
         bins = [[] for _ in range(count)]
-        for item in sorted(functional, key=lambda u: (-u["seconds"], u["selectors"])):
-            target = min(bins, key=lambda b: sum(u["seconds"] for u in b))
+        for item in sorted(shared, key=lambda u: (-weight(u), u["selectors"])):
+            target = min(bins, key=lambda b: sum(weight(u) for u in b))
             target.append(item)
-        if all(sum(u["seconds"] for u in b) <= limit for b in bins):
+        if all(sum(weight(u) for u in b) <= PAYLOAD for b in bins):
             break
         count += 1  # At most one bin per whole file; no case is discarded.
-    for selected in bins:
+    for selected in [[u] for u in alone] + bins:
         if selected:
             groups.append(group("functional", selected))
     if development:
@@ -204,7 +230,7 @@ def plan(root, inventory, directory):
     if config["workers"] != 1 or config["fullyParallel"]:
         raise ValueError("The single mutable fake world requires one worker")
     rows = cases(report)
-    groups = partition(rows)
+    groups = partition(rows, read(MEASURED) if MEASURED.is_file() else {})
     result = {"source": source(root), "cases": [declared(r) for r in rows], "groups": groups,
               "deadline_seconds": DEADLINE, "setup_reserve_seconds": RESERVE,
               "annotation_counts": dict(Counter(a["type"] for r in rows for a in r["annotations"])),

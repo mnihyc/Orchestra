@@ -6,7 +6,9 @@
  * list of providers, profiles, models and environments, said for the person who asks and judged for one environment
  * (`Resources.bindingOptions`); this part only reads the settings that decide how. A control under `/__double/start`
  * writes or clears a default, and the lists the dialog and the inline starter choose among are asked at
- * `GET /nodes/{id}/binding/options`.
+ * `GET /nodes/{id}/binding/options`; what an existing thread could be bound to instead (the Switch dialog, the composer's
+ * model and agent lists) at `GET /threads/{id}/binding/options`, from the defaults of the place it is in and judged for
+ * the environment it runs in.
  */
 import type { ArrangementType } from '../../src/generated/api-types.ts';
 import type { BindingGround } from './resources.ts';
@@ -71,7 +73,30 @@ export class Starts implements Part {
       places.need(person, id, row.kind === 'project' ? 'project.create_topics' : 'topic.start_threads');
       const fresh = query.get('environment_new') === 'true';
       if (fresh && query.has('environment_id')) throw new Refusal(400, 'request.invalid', 'choose one environment target');
-      return { status: 200, body: this.world.resources.bindingOptions(person, this.ground(id, row.kind), query.get('environment_id'), fresh) };
+      const ground = this.ground(id, row.kind);
+      const answer = this.world.resources.bindingOptions(person, ground, query.get('environment_id'), fresh);
+      // `provider_id` answers one provider; with `detail` of `choice` (or `access`) the arrangements of every agent but the one the defaults name are left out, as the server does.
+      const only = query.get('provider_id');
+      const detail = query.get('detail');
+      if (detail !== null && detail !== 'full' && detail !== 'choice' && detail !== 'access') throw new Refusal(400, 'request.invalid', 'detail is full, choice or access');
+      const providers = answer.providers.filter((entry) => only === null || entry.provider.id === only).map((entry) => detail === null || detail === 'full' ? entry
+        : { ...entry, agents: entry.agents.map((agent) => entry.provider.id === ground.defaults.provider && agent.agent.id === ground.defaults.agent ? agent : { ...agent, arrangements: [] }) });
+      return { status: 200, body: { ...answer, providers } };
+    }
+
+    if ((found = /^GET \/threads\/([^/]+)\/binding\/options$/.exec(route))) {
+      // What an existing thread could be bound to instead: for whoever manages the thread, the lists of the place that
+      // holds it, judged for the environment the thread runs in.
+      const id = found[1] ?? '';
+      const row = places.rowOf(id);
+      if (!this.served) throw new Refusal(404, 'not_found', 'there is no such thing, or it was deleted');
+      if (row === undefined || row.deleted || row.kind !== 'thread') throw new Refusal(404, 'not_found', 'there is no such thread, or it was deleted');
+      places.need(person, id, 'thread.manage');
+      let place = row.parent_id === null ? undefined : places.rowOf(row.parent_id);
+      while (place !== undefined && place.kind !== 'topic' && place.kind !== 'project') place = place.parent_id === null ? undefined : places.rowOf(place.parent_id);
+      if (place === undefined) throw new Refusal(404, 'not_found', 'there is no such place, or it was deleted');
+      const environment = this.world.resources.bindingOf(id).environment;
+      return { status: 200, body: this.world.resources.bindingOptions(person, this.ground(place.id, place.kind === 'project' ? 'project' : 'topic'), environment === '' ? null : environment, false) };
     }
 
     if ((found = /^PUT \/topics\/([^/]+)\/default-environment$/.exec(route))) {
