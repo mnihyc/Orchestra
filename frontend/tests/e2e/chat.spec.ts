@@ -190,7 +190,9 @@ test('a direct chat is made from New message, opens empty, and shows up for the 
 
   await page.getByRole('button', { name: 'New message' }).first().click();
   const dialog = page.getByRole('dialog', { name: 'New message' });
-  await dialog.getByRole('button', { name: /Dora Developer/ }).click();
+  // People are chosen in the shared picker: its list opens from its field, and the one chosen stands in the dialog.
+  await dialog.getByRole('combobox', { name: 'Search people' }).click();
+  await page.getByRole('option', { name: /Dora Developer/ }).click();
   await dialog.getByRole('button', { name: 'Message Dora Developer' }).click();
   await expect(page).toHaveURL(/chat=/);
   await expect(page.getByText('Say hello to Dora Developer.', { exact: true })).toBeVisible();
@@ -203,7 +205,8 @@ test('a direct chat is made from New message, opens empty, and shows up for the 
 
   // Making it again leads to the same chat: a pair of people has one direct chat in an org.
   await page.getByRole('button', { name: 'New message' }).first().click();
-  await page.getByRole('dialog', { name: 'New message' }).getByRole('button', { name: /Dora Developer/ }).click();
+  await page.getByRole('dialog', { name: 'New message' }).getByRole('combobox', { name: 'Search people' }).click();
+  await page.getByRole('option', { name: /Dora Developer/ }).click();
   await page.getByRole('dialog', { name: 'New message' }).getByRole('button', { name: 'Message Dora Developer' }).click();
   await expect(messageSaying(page, 'Have you got a minute?')).toBeVisible();
   await expect(chatRows(page)).toHaveCount(1);
@@ -215,8 +218,12 @@ test('several people make a group with a name; an admin who leaves reads on, rea
   await page.goto(MESSAGES);
   await page.getByRole('button', { name: 'New message' }).first().click();
   const dialog = page.getByRole('dialog', { name: 'New message' });
-  await dialog.getByRole('button', { name: /Dora Developer/ }).click();
-  await dialog.getByRole('button', { name: /Linus Pauling/ }).click();
+  // Each person is chosen in the shared picker, whose list opens from its field; the chosen stand in the dialog.
+  const chooser = dialog.getByRole('combobox', { name: 'Search people' });
+  await chooser.click();
+  await page.getByRole('option', { name: /Dora Developer/ }).click();
+  await chooser.click();
+  await page.getByRole('option', { name: /Linus Pauling/ }).click();
   await dialog.getByRole('textbox', { name: /^Name/ }).fill('Release crew');
   await dialog.getByRole('button', { name: 'Start a group of 3' }).click();
 
@@ -301,14 +308,16 @@ test('messages are picked, with a range by Shift, and forwarded to a group chat 
 
   await page.getByRole('button', { name: 'Forward…' }).click();
   const dialog = page.getByRole('dialog', { name: 'Forward' });
-  await dialog.getByRole('searchbox', { name: 'Search chats, people and threads' }).fill('Launch');
-  await dialog.getByRole('button', { name: /Launch crew/ }).click();
-  await dialog.getByRole('searchbox', { name: 'Search chats, people and threads' }).fill('linus');
-  await dialog.getByRole('button', { name: /Linus Pauling/ }).click();
+  // Destinations are found in the shared picker: what is typed narrows its list, and each one chosen stands under To.
+  const destinations = dialog.getByRole('combobox', { name: 'Search chats, people and threads' });
+  await destinations.fill('Launch');
+  await page.getByRole('option', { name: /Launch crew/ }).click();
+  await destinations.fill('linus');
+  await page.getByRole('option', { name: /Linus Pauling/ }).click();
   await expect(dialog.getByText(/1 chat and Linus Pauling will get a copy of/)).toBeVisible();
   await dialog.getByRole('textbox', { name: /^Add a comment/ }).fill('For the record');
-  await dialog.getByRole('button', { name: 'Forward to 2 places' }).click();
-  await expect(page.getByRole('region', { name: /^Notifications/ }).getByText('Forwarded to 2 places')).toBeVisible();
+  await dialog.getByRole('button', { name: 'Forward to 2 destinations' }).click();
+  await expect(page.getByRole('region', { name: /^Notifications/ }).getByText('Forwarded to 2 destinations')).toBeVisible();
   await expect(page.getByRole('toolbar', { name: 'Selected messages' })).toHaveCount(0);
 
   // The group's other member finds one message with the comment and a block for what was forwarded.
@@ -324,17 +333,19 @@ test('one destination that refuses stops the whole forward, and the dialog says 
   await signIn(page);
   await chats('/seed');
   const made = await chats('/chat', { org: ACME.org, members: ['ada', 'dora'], name: 'Launch crew' });
-  await chats('/switch', { node: 'Upgrade deps', off: true });
   await page.goto(TOPIC);
 
   await openMessageMenu(page, 'Please take a look at');
   await page.getByRole('menuitem', { name: 'Forward…' }).click();
   const dialog = page.getByRole('dialog', { name: 'Forward' });
-  await dialog.getByRole('searchbox', { name: 'Search chats, people and threads' }).fill('Launch');
-  await dialog.getByRole('button', { name: /Launch crew/ }).click();
-  await dialog.getByRole('searchbox', { name: 'Search chats, people and threads' }).fill('Upgrade');
-  await dialog.getByRole('button', { name: /Upgrade deps/ }).click();
-  await dialog.getByRole('button', { name: 'Forward to 2 places' }).click();
+  const destinations = dialog.getByRole('combobox', { name: 'Search chats, people and threads' });
+  await destinations.fill('Launch');
+  await page.getByRole('option', { name: /Launch crew/ }).click();
+  await destinations.fill('Upgrade');
+  await page.getByRole('option', { name: /Upgrade deps/ }).click();
+  // The picker offers only chats that take messages (e70cf54b13), so the topic's chat is switched off after it was chosen.
+  await chats('/switch', { node: 'Upgrade deps', off: true });
+  await dialog.getByRole('button', { name: 'Forward to 2 destinations' }).click();
   await expect(dialog.getByRole('alert')).toContainText('Nothing was sent');
   await expect(dialog.getByRole('alert')).toContainText('Upgrade deps');
 
@@ -423,11 +434,15 @@ test('items picked in the conversation are forwarded to the thread’s chat in o
   const bar = page.getByRole('toolbar', { name: 'Selected items' });
   await bar.getByRole('button', { name: 'Forward…' }).click();
   const dialog = page.getByRole('dialog', { name: 'Forward' });
-  await expect(dialog.getByRole('button', { name: /Main thread · thread chat/ })).toBeVisible();
-  await dialog.getByRole('button', { name: /Main thread · thread chat/ }).click();
+  // The destinations are in the shared picker's list, which opens from its field; the thread's own chat leads it.
+  await dialog.getByRole('combobox', { name: 'Search chats, people and threads' }).click();
+  const ownChat = page.getByRole('option', { name: /Main thread · thread chat/ });
+  await expect(ownChat).toBeVisible();
+  await expect(page.getByRole('option').first()).toHaveAccessibleName(/Main thread · thread chat/);
+  await ownChat.click();
   await dialog.getByRole('textbox', { name: /^Add a comment/ }).fill('For the others to read');
-  await dialog.getByRole('button', { name: 'Forward to 1 place' }).click();
-  await expect(page.getByRole('region', { name: /^Notifications/ }).getByText('Forwarded to 1 place')).toBeVisible();
+  await dialog.getByRole('button', { name: 'Forward to 1 destination' }).click();
+  await expect(page.getByRole('region', { name: /^Notifications/ }).getByText('Forwarded to 1 destination')).toBeVisible();
   await expect(bar).toHaveCount(0);
 
   // In the chat the copies stand in one message, under the words of whoever forwarded them.

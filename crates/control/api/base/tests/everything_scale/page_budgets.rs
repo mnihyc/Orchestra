@@ -155,6 +155,13 @@ pub(super) async fn fixture(scale: i32, bound: bool) -> (World, Who, [Id; 5]) {
         )
     );
     drop(conn);
+    // The people are in place: the server's connections are readied, as the API's are once its schema is.
+    world
+        .app
+        .app
+        .db
+        .warm(orch_api_core::first_screens::STATEMENTS)
+        .await;
     (world, reader, ids.try_into().unwrap())
 }
 

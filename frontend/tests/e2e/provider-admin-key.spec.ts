@@ -9,7 +9,7 @@ interface Write{expected_revision:number;facts?:{by:string;secrets?:Record<strin
 const source={name:'openai',title:'OpenAI',summary:'',contract:1,facts:{reports:['spend'],field_reports:{},spends_resets:false,credential:'none',min_interval_secs:null,plans:{},admin_credential:{labels:{en:'Admin key','zh-CN':'管理密钥'},reports:['spend']}},models:null,presents:null,fields:[{name:'admin_key',label:'Admin key',type:'secret',required:false,help:null,choices:null,default:null,max_bytes:null}],docs_url:null};
 for(const locale of ['en','zh-CN'] as const)for(const theme of ['light','dark'] as const)test(`provider admin credential is separate and write-only ${locale}/${theme}`,async({page,request},info)=>{
   await scenario();await page.emulateMedia({colorScheme:theme});
-  const double=`http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '41871'}`;
+  const double=`http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '31871'}`;
   expect((await request.post(`${double}/__double/first-steps/appearance`,{data:{locale,theme:'system'}})).ok()).toBe(true);
   await signIn(page);
   const id=RUNS_ON.openAiKey,path=`/api/v1/providers/${id}`;

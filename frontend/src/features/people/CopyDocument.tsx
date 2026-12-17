@@ -14,7 +14,7 @@ import { NamePicker } from '@/features/search/NamePicker';
 import type { Document, TreeNode } from '@/generated/api-types';
 import { useActKey } from '@/lib/forms';
 import { holds } from '@/lib/permissions';
-import { useOrgTreeFeed } from '@/realtime/live';
+import { useOrgTreeFeed, useTreeBelow } from '@/realtime/live';
 import { pathTo, useOrgTree } from '@/realtime/stores/tree';
 import { useSelectedOrg } from '@/shell/org';
 import { Button } from '@/ui/Button';
@@ -43,6 +43,8 @@ export function CopyDocumentDialog({ source, destination, onClose }: { source?: 
   const root = rootChoice ?? place.data?.path[0]?.id ?? source?.path[0]?.id ?? selected;
   useOrgTreeFeed(root);
   const tree = useOrgTree(root);
+  // Every place of the org is a place to choose, whether or not the left bar has its branch open.
+  const below = useTreeBelow(root, root);
   const disabled = settings.data?.find((setting) => setting.key === 'docs.enabled')?.value === false;
   const rows = useMemo<TreeRow<TreeNode>[]>(() => {
     const nodes = [...tree.nodes.values()].filter((node) => !node.deleted);
@@ -74,6 +76,7 @@ export function CopyDocumentDialog({ source, destination, onClose }: { source?: 
       <p className="text-sm font-medium">{t('people.destination')}: {place.isSuccess ? place.data.name : t('common.loading')}</p>
       {orgs.isSuccess && root !== null && <ResourcePicker<string> groupHomes={false} pickerKey="document-copy-org" label={t('people.destinationOrg')} value={root} options={orgs.data.map((org) => ({ value: org.id, resource:{kind:'org',id:org.id},...choiceOption(t, 'dynamic.place', { name: org.name }) }))} onValueChange={(next) => { setRootChoice(next); setTarget(next); }} />}
       <div className="max-h-60 overflow-y-auto rounded-lg border border-border"><Tree label={t('people.destination')} rows={rows} currentId={target} onExpandedChange={(id, expanded) => setClosed((before) => new Set(expanded ? [...before].filter((one) => one !== id) : [...before, id]))} onTick={(row, on) => on && setTarget(row.id)} nameOf={(node) => node.name} renderRow={(row) => <span className="flex min-w-0 flex-1 items-center gap-2 py-1"><span className="truncate">{row.item.name}</span>{row.item.archived && <span className="text-xs text-text-muted">{t('documents.list.archived')}</span>}</span>} /></div>
+      {below.error !== null && !below.loaded && <ErrorAlert error={below.error} />}
       {place.isError && <ErrorAlert error={place.error} />}
       {settings.isError && <ErrorAlert error={settings.error} />}
       {place.isSuccess && !canCreate && <p className="text-sm text-text-muted">{disabled ? t('people.documentsDisabled') : t('people.destinationNeedsCreate')}</p>}

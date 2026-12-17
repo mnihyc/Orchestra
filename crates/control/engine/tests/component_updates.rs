@@ -7,6 +7,7 @@ use orch_authz::Caller;
 use orch_db::queries::{component_updates as updates, resources::access_fixtures as fixtures};
 use orch_link_contract::events::TurnOutcome;
 use orch_types::Id;
+use std::time::Duration;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_node_with_no_local_harness_drains_its_last_hosted_turn_and_holds_new_work() {
@@ -110,9 +111,15 @@ async fn a_node_with_no_local_harness_drains_its_last_hosted_turn_and_holds_new_
             .unwrap(),
         "idle alone does not release admission before reconnect"
     );
-    updates::finish(&mut tx, node, "current", None, world.clock.now())
-        .await
-        .unwrap();
+    // The drain's fence is only tried: while the last turns' own follow-ups still hold the machine shared, the
+    // finish says Retry, as it does to the requests that make it, and is asked again.
+    loop {
+        match updates::finish(&mut tx, node, "current", None, world.clock.now()).await {
+            Ok(_) => break,
+            Err(orch_db::DbError::Retry) => tokio::time::sleep(Duration::from_millis(20)).await,
+            Err(other) => panic!("the update's end was refused: {other}"),
+        }
+    }
     tx.commit().await.unwrap();
     world
         .engine()

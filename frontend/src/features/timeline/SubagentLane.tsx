@@ -6,7 +6,7 @@
  */
 import { TurnNotice } from '@/features/notifications/NoticeDecision';
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
-import { Bot } from 'lucide-react';
+import { Bot, Braces } from 'lucide-react';
 import { useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type Ref } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -29,18 +29,20 @@ import type { Item, Turn } from '@/generated/api-types';
 import { forgetThreadRead, useSocketStatus, useThreadFeed } from '@/realtime/live';
 import { allTabs } from '@/features/workbench/layout';
 import { useWorkbench } from '@/features/workbench/store';
-import { timelineUi } from '@/features/timeline/state';
+import { RawCall } from '@/features/timeline/RawCall';
+import { timelineUi, useThreadUi } from '@/features/timeline/state';
 import { threadReadOnly, threadWriter, useThreadPart, useThreadView } from '@/realtime/stores/thread';
 import { useThreadReadScope } from '@/realtime/useThreadRead';
 import { ThreadReadProvider, useThreadReadRef } from '@/realtime/threadReadContext';
 import { resultThreadRead } from '@/realtime/threadScope';
 import { Button } from '@/ui/Button';
+import { IconButton } from '@/ui/IconButton';
 import { ErrorState } from '@/ui/ErrorState';
 import { useFormatContext } from '@/lib/appearance';
 import { formatNumber } from '@/lib/format';
 import { formatSpan, useRunningClock } from '@/lib/time';
 import { PERSON_BLOCK } from '@/features/timeline/items/UserMessage';
-import { subagentApprovals, subagentTask, subagentToolCount } from '@/features/timeline/subagents';
+import { subagentApprovals, subagentStanding, subagentTask, subagentToolCount, subagentWaits } from '@/features/timeline/subagents';
 import { useShallow } from 'zustand/react/shallow';
 import { Markdown } from '@/ui/Markdown';
 import { Preview, PREVIEW_LINES } from '@/ui/Preview';
@@ -79,13 +81,15 @@ function ChildStream({ item, tool, panel, ref: reference }: { item: ToolItem; to
   const observed = ((background.closed ? null : background.roster?.wake) ?? view.thread?.background)?.tasks.find((task) => task.kind === 'subagent' && task.item_id === item.id && task.turn_id === item.turn_id);
   const parent = item.turn_id === null ? undefined : view.turns.get(item.turn_id);
   const archived = recorded || parent !== undefined && isOver(parent);
-  const state = observed === undefined ? tool.state === 'running' && archived ? 'recorded' : tool.state : observed.state === 'stopped' ? 'interrupted' : observed.state;
+  const state = subagentStanding(tool, item.status, archived, observed);
   const running = state === 'running';
   const now = useRunningClock(running);
   const tookMs = running ? Math.max(0, now - Date.parse(item.payload.started_at)) : item.payload.duration_ms;
   const threadId = context.threadId;
   const requestThread = context.inspection?.threadId ?? threadId;
   const read = useThreadReadRef(threadId);
+  // The call that started it, as its program made it: asked for in its own conversation's head, as on the row of the main conversation.
+  const raw = useThreadUi(threadId).raw.has(item.id);
   const tailIds = useThreadPart(threadId, (view) => view.streams.get(tool.child_stream) ?? NO_ITEMS);
   const scope = view.read?.controller ?? null;
   const [window, setWindow] = useState<ChildWindow | null>(null);
@@ -109,6 +113,7 @@ function ChildStream({ item, tool, panel, ref: reference }: { item: ToolItem; to
   useEffect(() => () => { if (request.current?.scope === scope) request.current.controller.abort(); }, [read, scope]);
   const sequence = useThreadPart(threadId, (view) => view.thread?.seq ?? null);
   const tools = useThreadPart(threadId, (view) => subagentToolCount(view, tool.child_stream));
+  const waiting = useThreadPart(threadId, (view) => running && subagentWaits(view, tool.child_stream));
   const closed = useThreadPart(threadId, (view) => view.closed);
   useThreadReadScope(context.inspection === undefined ? read : null);
   const reading = threadQueryRead(read, ['subagent-items', requestThread, tool.child_stream]);
@@ -195,16 +200,17 @@ function ChildStream({ item, tool, panel, ref: reference }: { item: ToolItem; to
     context={childContext} itemsRef={root} target={revealed} ids={ids} loading={history.isPending && context.inspection === undefined} empty={t('timeline.subagent.empty')}
     header={<>
       {panel && <Bot className="shrink-0 text-text-muted" aria-hidden />}
-      {role !== null && <span data-subagent-role className="font-medium">{role}</span>}
       {panel && task !== null && <span className="wrap-anywhere font-medium">{task}</span>}
+      {role !== null && <span data-subagent-role className={panel ? 'text-xs text-text-muted' : 'font-medium'}>{role}</span>}
       {!panel && switchTo !== null && <Button size="sm" variant="ghost" onClick={() => switchTo(item.id)}>{t('thread.agents.open')}</Button>}
-      {panel && <span className="text-text-muted">{t(state === 'recorded' ? 'timeline.step.recordedRunning' : state === 'lost' ? 'backgroundWake.states.lost' : `timeline.step.subagentState.${state}`)}</span>}
+      {panel && <span className="text-text-muted">{t(waiting ? 'thread.agents.waitingApproval' : state === 'recorded' ? 'timeline.step.recordedRunning' : state === 'lost' ? 'backgroundWake.states.lost' : `timeline.step.subagentState.${state}`)}</span>}
       {panel && tools !== null && tools > 0 && <span data-subagent-tools className="text-xs text-text-muted tabular-nums">{t('timeline.subagent.tools', { count: tools, number: formatNumber(tools, format.locale) })}</span>}
       {panel && tookMs !== null && tookMs >= 1000 && <span data-subagent-time className="text-xs text-text-muted tabular-nums">{formatSpan(tookMs, format)}</span>}
       {tool.model !== undefined && tool.model !== null && tool.model !== '' && <span data-subagent-model className="wrap-anywhere text-xs text-text-muted">{tool.model}</span>}
       {!running && <TurnNotice decision={item.notice_decision} diagnostics={context.detail === 'diagnostics'} />}
+      {panel && <IconButton size="sm" icon={<Braces aria-hidden />} label={raw ? t('timeline.step.showDisplay') : t('timeline.step.showRaw')} pressed={raw} onClick={() => timelineUi.toggleRaw(read, item.id)} />}
     </>}
-    intro={tool.prompt !== null && tool.prompt.trim() !== '' ? <SubagentTaskBlock text={tool.prompt} /> : undefined}
+    intro={raw ? <RawCall item={item} /> : tool.prompt !== null && tool.prompt.trim() !== '' ? <SubagentTaskBlock text={tool.prompt} /> : undefined}
     history={<>{history.isError && <ErrorState compact error={history.error} onRetry={() => void history.refetch()} />}
       {(focused?.hasOlder ?? history.hasNextPage) && <Button size="sm" variant="ghost" pending={history.isFetchingNextPage || loadingEarlier} onClick={() => void earlier()}>{t('timeline.subagent.older')}</Button>}
       {focused?.hasNewer === true && <Button size="sm" variant="ghost" onClick={jump}>{t('timeline.jump')}</Button>}

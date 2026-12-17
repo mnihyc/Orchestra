@@ -2,7 +2,7 @@
 import type { Page } from '@playwright/test';
 import type { ContentPart, Item, SearchHit, ThreadContinuationProjection, ThreadOpening, ThreadPromptSummary, ThreadPromptVersion, ThreadInput } from '../../src/generated/api-types';
 import { agentMessage, command, threadInput, userMessage } from '../doubles/thread-rows';
-import { ACME } from './support';
+import { ACME, readsApartFromOpening } from './support';
 import { MAIN } from './inspector-support';
 
 export const A = '01950000-0000-7000-8000-000000000001', B = '01950000-0000-7000-8000-000000000002';
@@ -10,6 +10,9 @@ export const INPUT_A = '01950000-0000-7000-8001-000000000001', INPUT_B = '019500
 export const ITEM_A = '01950000-0000-7000-8002-000000000001', ITEM_B = '01950000-0000-7000-8002-000000000002';
 export const SHARED_ITEM = '01950000-0000-7000-8002-000000000003', COMMAND_ITEM = '01950000-0000-7000-8002-000000000004';
 export const ROOT_ITEM = '01950000-0000-7000-8002-000000000005';
+
+/** The whole output of the command in the history of a continuation: ASCII, so that its length is its byte count. */
+const wholeOutput = (continuation: string) => continuation === A ? 'Complete original output' : 'Complete frozen output';
 
 export async function versions(page: Page, existing = true, options: { windowed?: boolean; searchView?: string; shared?: boolean; failed?: boolean } = {}) {
   let active = existing && options.failed !== true ? B : A, total = existing ? 2 : 1, execution = total, sequence = 1000;
@@ -43,13 +46,17 @@ export async function versions(page: Page, existing = true, options: { windowed?
       base.push(agentMessage(SHARED_ITEM, id === A ? 'Original source keeps its own text' : 'Frozen source keeps its own text'));
       const tool = command(COMMAND_ITEM, { command: 'cat report.txt', output: id === A ? 'Original output preview' : 'Frozen output preview', exit: 0 });
       if (tool.kind !== 'tool_call' || tool.payload.tool.kind !== 'command') throw new Error('Expected command fixture');
-      tool.payload.tool.output = { ...tool.payload.tool.output, total_len: 1000, truncated: true };
+      // A native output names the blob that holds its bytes and the interval of the original they cover (382f88a0fa): the whole of it here,
+      // which is what the output route below answers.
+      const whole = wholeOutput(id);
+      tool.payload.tool.output = { ...tool.payload.tool.output, total_len: whole.length, truncated: true, blob: `output-${id}`, retained: { offset: 0, len: whole.length } };
       base.push(tool, agentMessage(ROOT_ITEM, 'The main view stays at this anchor'));
     }
     if (options.windowed === true) base.push(...Array.from({ length: 220 }, (_, n) => agentMessage(`later-${id}-${n}`, `Later history item ${n}`)));
     return base.map((item, n) => ({ ...item, thread_id: MAIN, continuation_id: item.id === ITEM_A || item.id === ITEM_B ? id : A,
       seq_created: n + 1, seq_updated: n + 1 }));
   };
+  await readsApartFromOpening(page);
   await page.routeWebSocket(/\/api\/v1\/ws(?:\?|$)/, (ws) => {
     connections += 1;
     const server = ws.connectToServer(), subscriptions = new Map<number, { selection: string | null; seq: number }>();
@@ -76,7 +83,7 @@ export async function versions(page: Page, existing = true, options: { windowed?
     });
     ws.onClose((code, reason) => { publishers.delete(publish); void server.close({ ...(code === undefined ? {} : { code }), ...(reason === undefined ? {} : { reason }) }); });
   });
-  await page.route(new RegExp(`/api/v1/threads/${MAIN}/(?:opening|read|items(?:/[^/?]+(?:/output)?)?|inputs(?:/[^/]+(?:/versions)?)?|continuations/[^/]+/activate)(?:\\?|$)`), async (route) => {
+  await page.route(new RegExp(`/api/v1/threads/${MAIN}/(?:opening|sync|read|outline|items(?:/[^/?]+(?:/output)?)?|inputs(?:/[^/]+(?:/versions)?)?|continuations/[^/]+/activate)(?:\\?|$)`), async (route) => {
     const request = route.request(), url = new URL(request.url());
     const body: unknown = request.method() === 'POST' || request.method() === 'PATCH' ? request.postDataJSON() : null;
     calls.push({ method: request.method(), path: url.pathname, query: url.search, body });
@@ -96,6 +103,17 @@ export async function versions(page: Page, existing = true, options: { windowed?
       latestThread = data.sync.thread;
       await route.fulfill({ json: data }); return;
     }
+    if (url.pathname.endsWith('/sync')) {
+      // A reload catches the thread up from its last sequence; the answer is the double's, said to be of the continuation asked for.
+      const response = await route.fetch();
+      const data = await response.json() as Record<string, unknown>;
+      await route.fulfill({ json: { ...data, projection: scoped } }); return;
+    }
+    if (url.pathname.endsWith('/outline')) {
+      // The thread screen reads its outline beside the rows, and the page takes a page of a viewed continuation only when it says which one it is of:
+      // this history has no conversation points to list, and answers with the projection asked for.
+      await route.fulfill({ json: { entries: [], next_before: null, seq: sequence, projection: scoped, ...(url.searchParams.get('selection') === 'agents' ? { total: 0 } : {}) } }); return;
+    }
     if (url.pathname.endsWith(`/inputs/${INPUT_B}`)) {
       if (request.method() === 'PATCH') revised = (body as { content: ContentPart[] }).content;
       else if (request.method() === 'DELETE') pendingState = 'cancelled';
@@ -112,7 +130,7 @@ export async function versions(page: Page, existing = true, options: { windowed?
       await route.fulfill({ json: { last_read_seq: ack.seq, projection: projection(ack.continuation_id ?? null) } }); return;
     }
     if (url.pathname.endsWith('/output')) {
-      await route.fulfill({ contentType: 'text/plain', body: scoped.viewed_continuation_id === A ? 'Complete original output' : 'Complete frozen output' }); return;
+      await route.fulfill({ contentType: 'text/plain', body: wholeOutput(scoped.viewed_continuation_id) }); return;
     }
     if (url.pathname.endsWith('/items')) {
       const all = contents(scoped.viewed_continuation_id);

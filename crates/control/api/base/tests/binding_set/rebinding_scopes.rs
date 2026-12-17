@@ -14,6 +14,7 @@ fn request(agent: Id, provider: Id) -> ThreadBindingSetBody {
         arrangement: None,
         model: Some(MODEL.into()),
         effort: None,
+        pool_id: None,
     }
 }
 fn reads(

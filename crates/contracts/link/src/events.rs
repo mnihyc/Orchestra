@@ -121,6 +121,8 @@ event_kinds! {
     SessionSandbox = "session.sandbox", Durable, [Session];
     /// Instruction source metadata refreshed by the harness, without a model request.
     InstructionSources = "session.instructions", Durable, [Session];
+    /// The commands the program lists for its messages, refreshed whenever a session opens.
+    ProgramCommands = "session.program_commands", Durable, [Session];
     /// The harness gave the conversation a title.
     SessionTitle = "session.title", Durable, [Session];
     /// The harness no longer holds the session.
@@ -289,6 +291,8 @@ payloads! {
         SessionSandbox(SessionSandbox) = "session.sandbox";
         /// Instruction files reported by the harness after opening.
         InstructionSources(orch_agent_contract::events::InstructionSources) = "session.instructions";
+        /// The commands the program lists for its messages.
+        ProgramCommands(orch_agent_contract::events::ProgramCommands) = "session.program_commands";
         /// The harness gave the conversation a title.
         SessionTitle(SessionTitle) = "session.title";
         /// The harness no longer holds the session.
@@ -768,7 +772,8 @@ pub struct TurnError {
     pub message: String,
     /// Whether the same input may succeed if it is sent again.
     pub retryable: bool,
-    /// A refusal's cyber, safety or other cause, or missing model access.
+    /// A refusal's cyber, safety or other cause, missing model access, or `signed_out` where the program says
+    /// nothing is signed in.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
     /// The HTTP status actually received, where the harness supplied it.

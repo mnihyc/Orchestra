@@ -43,6 +43,7 @@ import { DirectoryPager } from '../files/DirectoryPager';
 import { FileTree, focusableFileRow, type FileRow } from '../files/FileTree';
 import { openFile, parentOf } from '../files/FileTabs';
 import { useFileActions, whyNoWrite } from '../files/FileMenu';
+import { noFilesParts, noFilesReason, ShutWords } from '../files/machineDoors';
 import { NO_SEARCH, SearchBox, SearchResults, type SearchState } from '../files/SearchInFiles';
 
 import { liveIndexReason } from '../files/indexWords';
@@ -225,6 +226,7 @@ function FilesPanelContents({ access, environment, failed, binding, paused }: {
   );
 
   const why = whyNoWrite(access, environment, t, directory?.facts?.policy);
+  const noFiles = noFilesParts(t, environment);
   const others = environment === undefined ? 0 : environment.threads.filter((one) => one.thread.id !== door.threadId).length + environment.threads_hidden;
   const liveOnly = environment?.index === 'live';
   const cached = directory?.source === 'cached';
@@ -305,7 +307,7 @@ function FilesPanelContents({ access, environment, failed, binding, paused }: {
       {searchOpen && <div className="shrink-0 border-b border-border pt-1" onKeyDown={(event) => { if (event.key === 'Escape') { event.stopPropagation(); setSearchOpen(false); } }}>
         <div className="flex items-start"><div className="min-w-0 flex-1"><SearchBox state={search} onChange={setSearch} {...(liveOnly ? { reason: liveIndexReason(t, environment.index_reason, environment.facts) } : {})} directory={root} autoFocus /></div><IconButton size="sm" label={t('files.search.close')} icon={<X aria-hidden />} onClick={() => setSearchOpen(false)} /></div>
       </div>}
-      {why !== false && <p className="px-2 py-1 text-xs text-text-muted" data-testid="why-read-only">{why}</p>}
+      {why !== false && <div className="px-2 py-1 text-xs text-text-muted" data-testid="why-read-only">{noFiles !== null && why === noFilesReason(t, environment) ? <ShutWords parts={noFiles} /> : why}</div>}
       {(capacity !== null || directory?.capacity !== null && directory?.capacity !== undefined) && <div className="shrink-0 border-b border-border px-2 py-1 text-xs text-text-muted" role="status">
         <p>{t('files.pages.capacity')}</p>
         {capacity !== null && capacity.path !== root
@@ -355,7 +357,7 @@ function FilesPanelContents({ access, environment, failed, binding, paused }: {
       {!paused && <div className="max-h-[30dvh] shrink-0 overflow-auto px-2">{fileDrops.progress}{actions.progress}</div>}
       <div className="flex shrink-0 flex-wrap items-center gap-x-2 border-t border-border px-2 py-1 text-xs text-text-muted">
         <StatusDot tone={allLive ? 'success' : 'idle'} label={allLive ? t(liveOnly ? 'files.panel.liveFolders' : 'files.panel.live') : t(liveOnly ? 'files.panel.snapshotFolders' : 'files.panel.snapshot')} showLabel />
-        {!paused && directory?.status === 'ready' && <FileSourceDisclosure facts={directory.facts} asOf={directory.asOf} door={door} />}
+        {!paused && directory?.status === 'ready' && <FileSourceDisclosure label={t('fileFacts.sourceDetails')} facts={directory.facts} asOf={directory.asOf} door={door} />}
         {!allLive && !cached && asOf !== null && <span>{t('files.panel.observed')} <RelativeTime at={asOf} /></span>}
         {directory !== undefined && <DirectoryPager window={directory} path={root} navigate={(path, action) => { if (current.current) tree.navigate(path, action); }} />}
         {others > 0 && <span className="min-w-0 flex-1 truncate" title={t('files.panel.shared', { name: access.environment.name, count: others })}>{t('files.panel.sharedCount', { count: others })}</span>}
