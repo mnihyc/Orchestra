@@ -1,0 +1,4 @@
+test -p orch-api-core --test thread_model_pools
+test -p orch-api-core --test skills
+test -p orch-api-core --test threads_settings
+test -p orch-api-core --test forks

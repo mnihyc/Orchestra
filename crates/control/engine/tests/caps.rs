@@ -610,6 +610,15 @@ async fn a_persons_own_cap_holds_their_input_while_a_teammates_goes_ahead_and_it
         ("pending", Some("cap_reached"))
     );
     // The initial hold can change admission dependencies; an actual recheck publishes their settled verdict.
+    // The provider's first facts arrive from the harness at their own time and, being a dependency of
+    // admission, retire a verdict published before them: the recheck is made once they are in.
+    common::eventually("the provider's first facts", || async {
+        sqlx::query_scalar::<_, bool>("SELECT bool_and(facts_at IS NOT NULL) FROM providers")
+            .fetch_one(world.pool.pool())
+            .await
+            .unwrap()
+    })
+    .await;
     world.engine().preflight(thread).await.unwrap();
     let none = serde_json::to_value(world.sync(thread).await.thread.queue).unwrap();
     assert_eq!(
@@ -948,8 +957,12 @@ async fn a_report_applied_again_after_a_rolled_back_try_still_stops_the_turn_its
     .await;
     clock.advance(Duration::from_std(check_every).unwrap());
     let event = reported(start.turn_id, 1_500);
+    // As a connector stamps it: the opening the engine admitted for the session.
+    let opening = world
+        .opening_of_report(world.segment_of(thread).await, &event)
+        .await;
     let delivered = orch_link::streams::DeliveredEvent {
-        native_opening_id: None,
+        native_opening_id: opening,
         seq: 1_000,
         at: orch_types::Time::new(world.clock.now()),
         kind: event.kind().as_str().to_owned(),

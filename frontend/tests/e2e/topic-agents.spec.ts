@@ -1,9 +1,9 @@
 /** Usable topic profiles and qualified settings sections in both languages, widths and themes. */
 import { expect, test } from '@playwright/test';
 import { RUNS_ON } from '../doubles/fixtures.ts';
-import { ACME, expectAccessible, scenario, signIn } from './support.ts';
+import { ACME, expectAccessible, openTopicTab, scenario, signIn } from './support.ts';
 
-const DOUBLE = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '41871'}`;
+const DOUBLE = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '31871'}`;
 const CONTROL_TIMEOUT_MS = 10_000;
 test.beforeEach(async () => { await scenario(); });
 
@@ -24,7 +24,7 @@ for (const locale of ['en', 'zh-CN'] as const) {
     await expect(main.getByRole('heading', { name: 'Fix login', level: 1, exact: true })).toBeVisible();
     expect(reads.filter((path) => path.endsWith('/binding/options'))).toEqual([]);
     const optionsReply = page.waitForResponse((response) => response.request().method() === 'GET' && new URL(response.url()).pathname.endsWith(`/nodes/${ACME.fixLogin}/binding/options`));
-    await main.getByRole('tab', { name: locale === 'en' ? 'Agents' : '智能体', exact: true }).click();
+    await openTopicTab(page, locale === 'en' ? 'Agents' : '智能体');
     expect((await optionsReply).ok()).toBe(true);
     const panel = main.locator('[data-topic-agents]');
     await expect(panel).toBeVisible();
@@ -67,10 +67,11 @@ for (const locale of ['en', 'zh-CN'] as const) {
     await expect(tabs.getByRole('tab', { name: `${defaultsName} · Fix login`, exact: true })).toHaveCount(1);
     await expect(main.getByRole('heading', { level: 1, name: defaultsName, exact: true })).toBeVisible();
     const navigation = main.getByRole('navigation', { name: locale === 'en' ? 'Sections of the settings of Fix login' : 'Fix login设置的各个部分', exact: true });
-    const picker = navigation.getByRole('combobox');
-    await expect(picker).toBeVisible();
-    await picker.click();
-    await page.getByRole('option', { name: generalName, exact: true }).click();
+    // At this width (400 px, where the loop above left the page) the sections are one strip of links, each in view (88884c2edd).
+    const general = navigation.getByRole('link', { name: generalName, exact: true });
+    await expect(general).toBeVisible();
+    await expect(navigation.getByRole('combobox')).toHaveCount(0);
+    await general.click();
     const heading = main.getByRole('heading', { level: 1, name: generalName, exact: true });
     await expect(heading).toBeVisible();
     await expect(page).toHaveURL((url) => url.pathname === `/topic/${ACME.fixLogin}` && url.searchParams.get('tab') === 'settings' && !url.searchParams.has('section'));

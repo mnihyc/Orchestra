@@ -2077,6 +2077,10 @@ name = "thread_instructions"
 path = "base/tests/thread_instructions.rs"
 
 [[test]]
+name = "thread_model_pools"
+path = "base/tests/thread_model_pools.rs"
+
+[[test]]
 name = "thread_move"
 path = "base/tests/thread_move.rs"
 
@@ -2123,6 +2127,10 @@ path = "base/tests/threads_raw.rs"
 [[test]]
 name = "threads_read"
 path = "base/tests/threads_read.rs"
+
+[[test]]
+name = "request_cost"
+path = "base/tests/request_cost.rs"
 
 [[test]]
 name = "threads_settings"

@@ -837,7 +837,23 @@ pub(crate) async fn show_inventory_prepared(
             if !row.facts.is_object() {
                 row.facts = json!({});
             }
-            row.facts["machine_policy"] = json!({"environment.after_up":policy.get("environment.after_up").and_then(Json::as_bool)});
+            use orch_link_contract::policy::PolicyKey;
+            // What the machine's own policy says of the two doors an environment's switches open, and whether it handed
+            // each over to Orch: the page shows a switch the machine shuts as shut, with the command to run there.
+            let handed: Vec<&str> = [
+                PolicyKey::EnvironmentRemoteWrite,
+                PolicyKey::EnvironmentTerminal,
+            ]
+            .into_iter()
+            .filter(|key| orch_db::queries::environment_facts::hands_over(policy, *key))
+            .map(PolicyKey::as_str)
+            .collect();
+            row.facts["machine_policy"] = json!({
+                "environment.after_up":policy.get("environment.after_up").and_then(Json::as_bool),
+                "environment.remote_write":policy.get("environment.remote_write").and_then(Json::as_bool).unwrap_or(false),
+                "environment.terminal":policy.get("environment.terminal").and_then(Json::as_bool).unwrap_or(false),
+                "handed_over":handed,
+            });
         }
         let manages = standing.get(&row.id).is_some_and(Standing::manages);
         let owner = people
@@ -1496,6 +1512,15 @@ fn stale_current(current: Option<Environment>) -> ApiError {
 async fn update(
     ctx: Ctx,
     (): (),
+    body: api::EnvironmentUpdateBody,
+) -> ApiResult<api::EnvironmentUpdateResponse> {
+    // What the change's authority is read from (the governed ancestors, the pages and the caller's account) is read once per attempt
+    // until something it is read from is written. Its trials of a home move end through `end_trial`, which forgets what was read.
+    orch_api_base::request_memo::attempts_remembered(update_remembering(ctx, body)).await
+}
+
+async fn update_remembering(
+    ctx: Ctx,
     _body: api::EnvironmentUpdateBody,
 ) -> ApiResult<api::EnvironmentUpdateResponse> {
     let (mut tx, _) = crate::middleware::transaction_guard::begin(&ctx).await?;

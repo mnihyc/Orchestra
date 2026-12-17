@@ -373,8 +373,6 @@ function useAppearanceSaver(): (change: Partial<Pick<Me, 'theme' | 'density' | '
 
 /** What the entries of the menu of the place in view say, as commands: the place's own acts, with why not where it is not for the reader. */
 export function PlaceCommands({ place, settingsPlace }: { place: PlaceRef; settingsPlace?: SettingsPlace | null }) {
-  const router = useRouter();
-  const { t } = useTranslation();
   const label = usePlaceLabel();
   const name = label(place) ?? place.name;
   const finderOpen = useFinder((state) => state.open);
@@ -382,6 +380,14 @@ export function PlaceCommands({ place, settingsPlace }: { place: PlaceRef; setti
   useMenuCommands(entries, { prefix: 'place', name, icons: PLACE_ICONS, skip: SKIPPED });
   const org = useQuery({ ...orgsQuery, enabled: false }).data?.find((entry) => entry.id === place.id);
   const at: SettingsPlace | null = settingsPlace ?? (place.kind === 'thread' ? null : { ...place, kind: place.kind, name, flat: org?.flat });
+  useSettingsCommands(at);
+  return null;
+}
+
+/** Where the settings of a place are, as commands: with the place's own acts when the tree has followed it, alone where it has not (a phone). */
+function useSettingsCommands(at: SettingsPlace | null) {
+  const router = useRouter();
+  const { t } = useTranslation();
   const scopeId = at?.id; const scopeKind = at?.kind; const scopeName = at?.name; const flat = at?.flat; const address = at?.address;
 
   // Where the settings of the place in view are, by the route its kind has in the table of routes.
@@ -398,6 +404,11 @@ export function PlaceCommands({ place, settingsPlace }: { place: PlaceRef; setti
       }));
   }, [scopeId, scopeKind, scopeName, flat, address, router, t]);
   useRegisterCommands(settings);
+}
+
+/** The settings commands of the project or topic in view, for a screen whose tree has not followed it. */
+function SettingsCommands({ at }: { at: SettingsPlace }) {
+  useSettingsCommands(at);
   return null;
 }
 
@@ -422,7 +433,7 @@ export function ShellCommands() {
   const settingsPlace: SettingsPlace | null = scope?.name === null || scope === undefined || (scope.kind !== 'project' && scope.kind !== 'topic') ? null : { id: scope.id, name: scope.name, kind: scope.kind };
   const row = useTreeNode(nodeId);
   const place = useMemo(() => (row === null ? null : placeOfRow(row)), [row]);
-  return <><CreationHost />{place !== null && <PlaceCommands key={place.id} place={place} settingsPlace={place.kind === 'thread' ? settingsPlace : null} />}</>;
+  return <><CreationHost />{place !== null ? <PlaceCommands key={place.id} place={place} settingsPlace={place.kind === 'thread' ? settingsPlace : null} /> : settingsPlace !== null && <SettingsCommands key={settingsPlace.id} at={settingsPlace} />}</>;
 }
 
 export type { NodeMenuContext };

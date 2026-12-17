@@ -556,8 +556,10 @@ pub async fn catchup_counts(
         (SELECT count(*) FROM selected_turns WHERE state='completed' AND seq_updated>$3) AS turns_completed,
         (SELECT count(*) FROM selected_turns WHERE state='failed' AND seq_updated>$3) AS turns_failed,
         count(*) FILTER(WHERE kind='tool_call' AND body#>>'{{payload,tool,kind}}'='command')::bigint AS commands,
-        COALESCE(sum(CASE WHEN kind='tool_call' AND body#>>'{{payload,tool,kind}}'='file_change'
-          THEN jsonb_array_length(body#>'{{payload,tool,changes}}') ELSE 0 END),0)::bigint AS files_changed,
+        (SELECT count(DISTINCT c.change->>'path') FROM visible_items f
+          CROSS JOIN LATERAL jsonb_array_elements(f.body#>'{{payload,tool,changes}}') AS c(change)
+          WHERE f.seq_created>$3 AND f.kind='tool_call' AND f.body#>>'{{payload,tool,kind}}'='file_change'
+            AND jsonb_typeof(f.body#>'{{payload,tool,changes}}')='array')::bigint AS files_changed,
         count(*) FILTER(WHERE kind='error')::bigint AS errors,
         count(*) FILTER(WHERE body IS NULL)::bigint AS damaged FROM visible_items WHERE seq_created>$3");
     let row: Counted = sqlx::query_as(sqlx::AssertSqlSafe(sql))

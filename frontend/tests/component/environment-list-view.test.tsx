@@ -2,13 +2,16 @@ import type * as RouterModule from '@tanstack/react-router';
 import { resourceCardRead, type CardReadOptions } from './resource-card-readers';
 /** The real Environment list starts with usable rows and keeps each deliberate device view. */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, screen } from '@testing-library/react';
+import { cleanup, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { AnchorHTMLAttributes } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type * as ClientApi from '@/api/client';
 import { client } from '@/api/client';
+import { queryClient } from '@/api/query';
 import { EnvironmentList } from '@/features/resources/environments/EnvironmentList';
+import { installQueryFeeds } from '@/realtime/queryFeeds';
+import type { FeedListener, RealtimeSocket } from '@/realtime/socket';
 import type { Environment, EverythingRowPage } from '@/generated/api-types';
 import { i18n, setLocale } from '@/i18n';
 import { forgetViewChoiceDeviceData } from '@/lib/viewChoices';
@@ -91,5 +94,43 @@ it('uses the fresh-device Use view, preserves chosen Viewable and All, and widen
   await user.click(screen.getByRole('button', { name: i18n.t('library.widen.viewable') }));
   expect(await screen.findByRole('link', { name: viewOnly.name })).toBeVisible();
   expect(showControl).toHaveTextContent(i18n.t('library.views.viewable'));
+  opened.unmount();
+});
+
+it('follows a deletion that is under way through the environment feed, and the row leaves when the feed says it is gone', async () => {
+  const removal: NonNullable<Environment['removal']> = { phase: 'removing', deleted_at: null, deleted_by: null, keep_days: 0, purge_at: null, purged_at: null, bytes: null, size_at: null, reason: null, revision: 1, can_inspect: false, can_restore: false, can_purge: false, job: null };
+  const leaving: Environment = { ...environment('leaving-environment', 'Leaving workspace', true), removal };
+  read.mockImplementation(() => Promise.resolve({ data: { items: [usable, leaving].map(inventory), next_cursor: null }, response: new Response(null, { status: 200 }) }));
+  const listeners = new Map<string, FeedListener>();
+  const socket = { subscribe: vi.fn((feed: string, listener: FeedListener) => { listeners.set(feed, listener); return { unsubscribe: vi.fn() }; }) } as unknown as RealtimeSocket;
+  const stop = installQueryFeeds(socket, queryClient);
+  try {
+    const opened = show(<QueryClientProvider client={queryClient}><EnvironmentList search={{}} onSearch={vi.fn()} /></QueryClientProvider>);
+    await screen.findByRole('link', { name: leaving.name });
+    // Only a row that a job is working on holds its feed; a row at rest costs nothing.
+    await waitFor(() => expect(listeners.has(`env:${leaving.id}`)).toBe(true));
+    expect(listeners.has(`env:${usable.id}`)).toBe(false);
+    expect(screen.getAllByText(i18n.t('environments.lifecycle.removing'), { exact: true }).length).toBeGreaterThan(0);
+    listeners.get(`env:${leaving.id}`)?.onFrame({ op: 'closed', id: 1, feed: `env:${leaving.id}`, reason: 'deleted' });
+    await waitFor(() => expect(screen.queryByRole('link', { name: leaving.name })).not.toBeInTheDocument());
+    expect(screen.getByRole('link', { name: usable.name })).toBeVisible();
+    opened.unmount();
+  } finally { stop(); queryClient.clear(); }
+});
+
+it('draws one state on a row whose deletion is under way: the deletion, not the last report of a unit that had failed', async () => {
+  const removal: NonNullable<Environment['removal']> = { phase: 'removing', deleted_at: null, deleted_by: null, keep_days: 0, purge_at: null, purged_at: null, bytes: null, size_at: null, reason: null, revision: 1, can_inspect: false, can_restore: false, can_purge: false, job: null };
+  const leaving: Environment = { ...environment('leaving-environment', 'Leaving workspace', true), status: 'failed', removal };
+  const failed: Environment = { ...environment('failed-environment', 'Failed workspace', true), status: 'failed' };
+  read.mockImplementation(() => Promise.resolve({ data: { items: [leaving, failed].map(inventory), next_cursor: null }, response: new Response(null, { status: 200 }) }));
+  const opened = draw();
+  const row = (await screen.findByRole('link', { name: leaving.name })).closest('tr');
+  if (row === null) throw new Error('the row of the environment is not drawn');
+  expect(within(row).getAllByText(i18n.t('environments.lifecycle.removing'), { exact: true })).toHaveLength(1);
+  expect(within(row).queryByText(i18n.t('environments.status.failed'), { exact: true })).not.toBeInTheDocument();
+  // A unit that failed and is not being deleted still says so.
+  const other = screen.getByRole('link', { name: failed.name }).closest('tr');
+  if (other === null) throw new Error('the row of the environment is not drawn');
+  expect(within(other).getAllByText(i18n.t('environments.status.failed'), { exact: true }).length).toBeGreaterThan(0);
   opened.unmount();
 });

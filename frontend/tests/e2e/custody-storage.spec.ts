@@ -37,6 +37,9 @@ for(const width of [1440,400]) for(const theme of ['light','dark'] as const) for
     await expect(page).toHaveURL(/kind=image/u);
     await expect(page.getByText('Workspace recovery',{exact:true})).toHaveCount(0);
     await expect(records).toContainText(caption('@storage.kinds.image',locale));
+    // A returning document asks for the reads this device remembers inside its opening request, which the route above
+    // cannot answer; forgetting them as each document starts keeps every read of the report on that route.
+    await page.addInitScript(()=>{try{localStorage.removeItem('orch.openings');}catch{/* no storage: nothing remembered */}});
     await page.goto('/storage');
     await expect(page).toHaveURL(/kind=image/u);
     await expect(records).toContainText(caption('@storage.kinds.image',locale));

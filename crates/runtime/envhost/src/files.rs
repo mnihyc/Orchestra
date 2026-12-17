@@ -215,6 +215,11 @@ impl DirectoryStream {
         self.prefix = prefix.map(str::to_lowercase);
         self
     }
+    /// The directory being listed, held open: its files can be opened by name without a walk from the root.
+    pub(crate) fn dir(&self) -> &Dir {
+        &self.directory.dir
+    }
+
     pub(crate) fn footprint(&self) -> usize {
         std::mem::size_of::<Self>()
             + self.directory.path.as_str().len()
@@ -1367,7 +1372,8 @@ impl Files {
         })
     }
 
-    #[cfg(test)]
+    // Used only by the unit cases below, which run on Unix.
+    #[cfg(all(test, unix))]
     fn copy_for_move(&self, from: &RelPath, to: &RelPath) -> Result<(FileStat, CopyJournal)> {
         self.copy_for_move_into(from, self, to)
     }
@@ -1613,7 +1619,7 @@ impl Files {
                     .create_new(to_name, before.mode & WRITABLE_MODE_BITS)
                     .map_err(|error| HostError::io("making the copy of a file", error))?;
                 let mut offset = 0u64;
-                let mut buffer = vec![0u8; COPY_CHUNK_BYTES];
+                let mut buffer = crate::blobs::scratch(before.size, COPY_CHUNK_BYTES);
                 loop {
                     crate::error::check_cancelled()?;
                     let count = read_at(&source, &mut buffer, offset)

@@ -12,8 +12,10 @@ import { useComposerStore } from '@/features/composer/Draft';
 import type { EnvironmentChange, GitStatus } from '@/generated/api-types';
 import { i18n, setLocale } from '@/i18n';
 import { workspaceFile, workspaceGit } from '../doubles/workspace-file';
-import { AT, change } from '../doubles/thread-rows';
+import { AT, change, turn } from '../doubles/thread-rows';
 import { snapshot } from '../unit/continuation-fixtures';
+import { captureThreadRead } from '@/api/threadRead';
+import { threadWriter } from '@/realtime/stores/thread';
 import { show, skipOverflowFallback } from './support';
 
 // Native actions and scopes do not depend on measuring shortened text in jsdom.
@@ -25,7 +27,7 @@ vi.mock('@/features/files/FileTabs', async (original) => ({ ...await original<ob
 vi.mock('@/ui/clipboard', async (original) => ({ ...await original<object>(), copyText: wire.copy }));
 vi.mock('@/api/workspace', async (original) => {
   const actual = await original<typeof Workspace>();
-  return { ...actual, changesQuery: (door: Workspace.Door, all: boolean, turnId?: string) => ({ ...actual.changesQuery(door, all, turnId), queryFn: () => { wire.read(door, all, turnId); return Promise.resolve(wire.rows); } }),
+  return { ...actual, changesAccountQuery: (door: Workspace.Door, all: boolean, turnId?: string) => ({ ...actual.changesAccountQuery(door, all, turnId), queryFn: () => { wire.read(door, all, turnId); return Promise.resolve({ changes: wire.rows, observed: [] as string[] }); } }),
     gitStatusQuery: (door: Workspace.Door) => ({ ...actual.gitStatusQuery(door), queryFn: () => { wire.gitRead(door); if (wire.git === null) throw new Error('The native repository report is required'); return Promise.resolve(wire.git); } }),
     statFile: wire.stat, fetchFile: () => Promise.resolve({ state: 'ready', hash: 'observed-version', size: new TextEncoder().encode(wire.text).length }),
     readFileBytes: () => Promise.resolve({ bytes: new TextEncoder().encode(wire.text), total: new TextEncoder().encode(wire.text).length }), writeFile: wire.write };
@@ -61,6 +63,18 @@ it.each(['en', 'zh-CN'] as const)('reads the exact turn and runs Open, Differenc
   expect(wire.write).not.toHaveBeenCalled();
   await userEvent.click(confirm);
   await waitFor(() => expect(wire.write).toHaveBeenCalledExactlyOnceWith(access.door, record.path, 'old\n', 'observed-version'));
+});
+
+it.each(['en', 'zh-CN'] as const)('says that the changes of a turn were not recorded, and why, where it would say none in %s', async (locale) => {
+  await setLocale(locale); const { access } = fixture(); wire.rows = [];
+  const unrecorded = { ...turn('exact-turn', { ordinal: 1, state: 'completed', inputId: 'input' }), files_changed_paths: null, files_changed_complete: false, recording_notice: 'recorded_over:250000' };
+  if (threadWriter.reset(access.thread.id, { ...snapshot(null), items: [], turns: [unrecorded] }, false, captureThreadRead(access.thread.id)) === null) throw new Error('The thread opens');
+  try {
+    show(<ChangesView tab={{ id: 'unrecorded-panel', view: 'changes', of: { thread: access.thread.id, turn: 'exact-turn', scope: 'turn' } }} area="main" />);
+    expect(await screen.findByText(i18n.t('inspector.changes.notRecorded'))).toBeVisible();
+    expect(screen.getByText(i18n.t('largeTree.reasons.recordedOver', { count: 250000 }))).toBeVisible();
+    expect(screen.queryByText(i18n.t('inspector.changes.none'))).not.toBeInTheDocument();
+  } finally { threadWriter.evict(access.thread.id); }
 });
 
 it.each(['en', 'zh-CN'] as const)('selects native turn, whole-thread and Git scopes with no eager repository or duplicate changes read in %s', async (locale) => {
