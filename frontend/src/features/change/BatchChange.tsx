@@ -38,6 +38,7 @@ import { ArticleGuideLink } from '@/features/help/ArticleGuideLink';
 import type { ForkBatch, ForkBatchPlan, ForkBatchPreflightBody, ForkEnvironment, ForkPlan } from '@/generated/api-types';
 import { useFormatContext } from '@/lib/appearance';
 import { useActKey } from '@/lib/forms';
+import { useTreeBelow } from '@/realtime/live';
 import { useOrgTree, useTreeStore } from '@/realtime/stores/tree';
 import { Button } from '@/ui/Button';
 import { Checkbox } from '@/ui/Checkbox';
@@ -100,13 +101,15 @@ function useCandidates(source: BatchSource, active:boolean): { threads: Candidat
   const { t } = useTranslation();
   const topic = useQuery({ ...nodeQuery(source.kind === 'topic' ? source.id : ''), enabled: active && source.kind === 'topic' });
   const tree = useOrgTree(topic.data?.org_id ?? null);
+  // The topic's threads are read for this dialog itself: the left bar holds only the branches it has open.
+  const below = useTreeBelow(active && source.kind === 'topic' ? topic.data?.org_id ?? null : null, source.kind === 'topic' ? source.id : null, { kind: 'thread' });
   const resource=source.kind==='provider'||source.kind==='agent'||source.kind==='model'||source.kind==='environment';
   const object=source.kind==='model'?{kind:'provider' as const,id:source.providerId}:source.kind==='provider'||source.kind==='agent'||source.kind==='environment'?{kind:source.kind,id:source.id}:{kind:'provider' as const,id:''};
   const impact=useQuery({...resourceImpactQuery({object,model_id:source.kind==='model'?source.id:null}),enabled:active&&resource,refetchInterval:false});
   if(source.kind==='threads')return {threads:source.threads.map((row)=>({...row,display:displayOf(row.id)})),hidden:0,total:source.threads.length,label:source.label??t('change.batch.selected'),all:null,reads:[],loading:false,error:null};
   if(source.kind==='topic') {
     const nodes=[...tree.nodes.values()].filter((node)=>node.parent_id===source.id&&node.kind==='thread'&&!node.deleted&&!node.archived);
-    return {threads:nodes.map((node)=>({id:node.id,name:node.name,display:node.thread?.display??null})),hidden:0,total:nodes.length,label:topic.data?.name??'',all:null,reads:[topic],loading:topic.isPending,error:topic.error};
+    return {threads:nodes.map((node)=>({id:node.id,name:node.name,display:node.thread?.display??null})),hidden:0,total:nodes.length,label:topic.data?.name??'',all:null,reads:[topic],loading:topic.isPending||!below.loaded&&below.error===null,error:topic.error??below.error};
   }
   const bound=impact.data?.facts.dependents.find((group)=>group.relation==='binding');
   const threads=bound?.visible.flatMap((row)=>row.object?.kind==='thread'?[{id:row.object.id,name:row.name,display:impact.data?.thread_displays?.[row.object.id]??displayOf(row.object.id)}]:[])??[];

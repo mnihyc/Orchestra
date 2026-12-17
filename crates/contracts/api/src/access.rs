@@ -1940,6 +1940,7 @@ crate::endpoints! {
                         Object(K::McpServer),
                         Object(K::Mount),
                         Object(K::Skill),
+                        Object(K::Pool),
                     ],
                     Target::Resolved("page"),
                 )),
@@ -1965,6 +1966,7 @@ crate::endpoints! {
                         Object(K::McpServer),
                         Object(K::Mount),
                         Object(K::Skill),
+                        Object(K::Pool),
                     ],
                     Target::Resolved("page"),
                 )),
@@ -1973,17 +1975,17 @@ crate::endpoints! {
     /// Changes a permission page, as a whole or not at all.
     PermissionPageUpdate: PATCH "/{object}/{id}/permissions", Rule("for a change that only names holders and takes back entries the caller gave: holding what it gives oneself, and being an owner or a manager of the page, or the place letting holders share; for anything else in it: access.manage, and for what it gives, holding it oneself"), none, json PageChange, json PermissionPageWriteResponse, 200,
         operation Op::receipt(&Op::variants(&[
-            Variant { name: "holders", selector: "no owner change; only holder entry additions, changes or withdrawals", facets: page_write_facets!(&[Object(K::Org),Object(K::Project),Object(K::Topic),Object(K::Thread),Object(K::Document),Object(K::DocumentContainer),Object(K::Provider),Object(K::Agent),Object(K::Environment),Object(K::Host),Object(K::Machine),Object(K::Template),Object(K::McpServer),Object(K::Mount),Object(K::Skill)]) },
-            Variant { name: "page", selector: "no owner change; changes other page rows, private state, reset or overrides", facets: page_write_facets!(&[Object(K::Org),Object(K::Project),Object(K::Topic),Object(K::Thread),Object(K::Document),Object(K::DocumentContainer),Object(K::Provider),Object(K::Agent),Object(K::Environment),Object(K::Host),Object(K::Machine),Object(K::Template),Object(K::McpServer),Object(K::Mount),Object(K::Skill)]) },
-            Variant { name: "owners", selector: "contains owner changes, including mixed page changes", facets: page_write_facets!(&[Object(K::Org),Object(K::Project),Object(K::Topic),Object(K::Thread),Object(K::Document),Object(K::DocumentContainer),Object(K::Provider),Object(K::Agent),Object(K::Environment),Object(K::Host),Object(K::Machine),Object(K::Template),Object(K::McpServer),Object(K::Mount),Object(K::Skill)]) },
+            Variant { name: "holders", selector: "no owner change; only holder entry additions, changes or withdrawals", facets: page_write_facets!(&[Object(K::Org),Object(K::Project),Object(K::Topic),Object(K::Thread),Object(K::Document),Object(K::DocumentContainer),Object(K::Provider),Object(K::Agent),Object(K::Environment),Object(K::Host),Object(K::Machine),Object(K::Template),Object(K::McpServer),Object(K::Mount),Object(K::Skill),Object(K::Pool)]) },
+            Variant { name: "page", selector: "no owner change; changes other page rows, private state, reset or overrides", facets: page_write_facets!(&[Object(K::Org),Object(K::Project),Object(K::Topic),Object(K::Thread),Object(K::Document),Object(K::DocumentContainer),Object(K::Provider),Object(K::Agent),Object(K::Environment),Object(K::Host),Object(K::Machine),Object(K::Template),Object(K::McpServer),Object(K::Mount),Object(K::Skill),Object(K::Pool)]) },
+            Variant { name: "owners", selector: "contains owner changes, including mixed page changes", facets: page_write_facets!(&[Object(K::Org),Object(K::Project),Object(K::Topic),Object(K::Thread),Object(K::Document),Object(K::DocumentContainer),Object(K::Provider),Object(K::Agent),Object(K::Environment),Object(K::Host),Object(K::Machine),Object(K::Template),Object(K::McpServer),Object(K::Mount),Object(K::Skill),Object(K::Pool)]) },
         ]));
     /// Shows what a change to a page would do, with nothing changed.
     PermissionPagePreview: POST "/{object}/{id}/permissions/preview", Permission("access.manage"), none, json PageChange, json PagePreview, 200;
     /// Previews an ordinary holder, role or agent share for a current sharer, without keeping any change.
     SharePreviewCreate: POST "/{object}/{id}/share/preview", Rule("being able to read and share this thing; the exact write is checked by its ordinary producer"), none, json SharePreviewBody, json SharePreview, 200,
         operation Op::facets(&[
-            Facet::required(Read, &[Object(K::Org), Object(K::Project), Object(K::Topic), Object(K::Thread), Object(K::Document), Object(K::DocumentContainer), Object(K::Provider), Object(K::Agent), Object(K::Environment), Object(K::Host), Object(K::Machine), Object(K::Template), Object(K::McpServer), Object(K::Mount), Object(K::Skill), Identity(I::Chat)], Target::Resolved("preview_source")),
-            Facet::required(Manage, &[Object(K::Org), Object(K::Project), Object(K::Topic), Object(K::Thread), Object(K::Document), Object(K::DocumentContainer), Object(K::Provider), Object(K::Agent), Object(K::Environment), Object(K::Host), Object(K::Machine), Object(K::Template), Object(K::McpServer), Object(K::Mount), Object(K::Skill), Identity(I::Chat)], Target::ResolvedCollection("preview_source_manage")),
+            Facet::required(Read, &[Object(K::Org), Object(K::Project), Object(K::Topic), Object(K::Thread), Object(K::Document), Object(K::DocumentContainer), Object(K::Provider), Object(K::Agent), Object(K::Environment), Object(K::Host), Object(K::Machine), Object(K::Template), Object(K::McpServer), Object(K::Mount), Object(K::Skill), Object(K::Pool), Identity(I::Chat)], Target::Resolved("preview_source")),
+            Facet::required(Manage, &[Object(K::Org), Object(K::Project), Object(K::Topic), Object(K::Thread), Object(K::Document), Object(K::DocumentContainer), Object(K::Provider), Object(K::Agent), Object(K::Environment), Object(K::Host), Object(K::Machine), Object(K::Template), Object(K::McpServer), Object(K::Mount), Object(K::Skill), Object(K::Pool), Identity(I::Chat)], Target::ResolvedCollection("preview_source_manage")),
             Facet::required(Read, &[Object(K::Org)], Target::ResolvedCollection("share_recipient_orgs")),
             Facet::required(Read, &[Object(K::Project)], Target::ResolvedCollection("share_recipient_projects")),
             Facet::required(Read, &[Object(K::Topic)], Target::ResolvedCollection("share_recipient_topics")),
@@ -2041,6 +2043,7 @@ crate::endpoints! {
                         Object(K::McpServer),
                         Object(K::Mount),
                         Object(K::Skill),
+                        Object(K::Pool),
                     ],
                     Target::Resolved("page"),
                 )),
@@ -2066,6 +2069,7 @@ crate::endpoints! {
                         Object(K::McpServer),
                         Object(K::Mount),
                         Object(K::Skill),
+                        Object(K::Pool),
                     ],
                     Target::Resolved("page"),
                 )),
@@ -2095,6 +2099,7 @@ crate::endpoints! {
                         Object(K::McpServer),
                         Object(K::Mount),
                         Object(K::Skill),
+                        Object(K::Pool),
                     ],
                     Target::Resolved("page"),
                 )],
@@ -2120,6 +2125,7 @@ crate::endpoints! {
                         Object(K::McpServer),
                         Object(K::Mount),
                         Object(K::Skill),
+                        Object(K::Pool),
                     ],
                     Target::Resolved("page"),
                 )],
@@ -2156,6 +2162,7 @@ crate::endpoints! {
                 Object(K::McpServer),
                 Object(K::Mount),
                 Object(K::Skill),
+                Object(K::Pool),
             ],
             Target::ResolvedCollection("requested_objects"),
         ))));

@@ -1,0 +1,4 @@
+test -p orch-api-core --lib
+test -p orch-api-core --test threads_drive -- control_scopes
+test -p orch-api-core --test forks
+test -p orch-engine --lib -- model_inputs

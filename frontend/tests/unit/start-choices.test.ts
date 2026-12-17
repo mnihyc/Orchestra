@@ -224,7 +224,7 @@ describe('what the starter asks for and a dialog suggests', () => {
   it('asks for the provider first where none is set, and takes nothing the person did not choose', () => {
     const resolved = resolve(bare, NO_PICKS, starter);
     expect(resolved.provider).toBeNull();
-    expect(resolved.missing).toEqual([{ kind: 'provider', unusable: null, defaultSet: false, none: false }]);
+    expect(resolved.missing).toEqual([{ kind: 'provider', unusable: null, lastUsed: false, defaultSet: false, none: false }]);
   });
 
   it('asks next for the profile and the model, one at a time, as each is chosen', () => {
@@ -264,7 +264,7 @@ describe('what the starter asks for and a dialog suggests', () => {
 
   it('is told where there is no provider at all that the person could choose', () => {
     const none = options({ providers: [provider('p1', { usable: false, reason: 'no_use' })] });
-    expect(resolve(none, NO_PICKS, dialog).missing).toEqual([{ kind: 'provider', unusable: expect.objectContaining({ id: 'p1' }) as unknown, defaultSet: true, none: true }]);
+    expect(resolve(none, NO_PICKS, dialog).missing).toEqual([{ kind: 'provider', unusable: expect.objectContaining({ id: 'p1' }) as unknown, lastUsed: false, defaultSet: true, none: true }]);
   });
 });
 

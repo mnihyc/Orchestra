@@ -32,7 +32,7 @@ for (const locale of ['en', 'zh-CN'] as const) {
     const thread = blocked();
     show(<><BlockedBanner thread={thread} onProceed={() => undefined} /><SourcePreparation thread={thread} /></>);
     expect(screen.getByText(`${i18n.t('startRecovery.filesFailed', { environment: 'Main' })} ${i18n.t('startRecovery.held')}`)).toBeVisible();
-    expect(screen.queryByText(i18n.t('source.prepare.pending'))).toBeNull();
+    expect(screen.queryByText('The source is waiting to be prepared')).toBeNull();
     expect(screen.queryByText(/file job's environment changed/)).toBeNull();
     expect(calls.start).not.toHaveBeenCalled();
     await userEvent.click(screen.getByRole('button', { name: i18n.t('startRecovery.retry') }));

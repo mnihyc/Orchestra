@@ -8,6 +8,7 @@
 mod binding_support;
 mod creator_support;
 mod places;
+mod pool_support;
 mod rig;
 mod support;
 mod thread_history_scope;
@@ -34,6 +35,8 @@ mod file_native_scopes;
 mod immediate_native_scopes;
 #[path = "forks/moving_routes.rs"]
 mod moving_routes;
+#[path = "forks/pool_turns.rs"]
+mod pool_turns;
 #[path = "forks/preflight_native_scopes.rs"]
 mod preflight_native_scopes;
 #[path = "forks/recovery_lifecycle.rs"]
@@ -584,6 +587,7 @@ impl Forks {
                     agent_id: self.s.on.agent,
                     provider_id: self.s.on.provider,
                     arrangement: None,
+                    pool_id: None,
                 }),
                 model: Some(MODEL.to_owned()),
                 environment: Some(EnvironmentChoice::Use(self.s.on.environment)),
@@ -952,6 +956,41 @@ async fn a_fork_is_theirs_who_makes_it_and_needs_what_starting_a_thread_there_ne
     let plan = w.plan(&s.ada, source, &fresh).await.ok();
     assert_eq!(plan.history.method, HistoryMethod::Nothing);
     assert_eq!(plan.history.turns, 0);
+}
+
+#[tokio::test]
+async fn a_fork_that_shares_the_environment_needs_to_use_it_and_not_to_manage_it() {
+    let w = Forks::new().await;
+    let s = &w.s;
+    let source = w.thread_with_history("Source").await;
+    let org = s.tree.org.base.id;
+    // Bea may use the environment as an interactor and does not manage it.
+    crate::places::join(&s.rig.world, org, org, &s.bea, "interactor", &s.ada).await;
+    s.rig
+        .lets_use("provider", s.on.provider, "provider.use", &s.bea, json!({}))
+        .await;
+    s.rig
+        .lets_use("agent", s.on.agent, "agent.use", &s.bea, json!({}))
+        .await;
+    let plan = w.plan(&s.bea, source, &w.fork()).await.ok();
+    assert!(
+        !plan
+            .blockers
+            .iter()
+            .any(|blocker| blocker.message.contains("this environment")),
+        "{:?}",
+        plan.blockers
+    );
+    // Whoever may not use it is refused, and the refusal names using it.
+    let reader = w.plan(&s.cai, source, &w.fork()).await.ok();
+    assert!(
+        reader
+            .blockers
+            .iter()
+            .any(|blocker| blocker.message.contains("takes using it")),
+        "{:?}",
+        reader.blockers
+    );
 }
 
 #[tokio::test]

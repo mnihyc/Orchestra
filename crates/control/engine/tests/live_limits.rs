@@ -64,7 +64,7 @@ async fn live_limits_are_acknowledged_on_the_same_runtime_without_a_replacement_
         body["resources"]["memory_mb"], 512,
         "the existing unit was actually asked for the new limit"
     );
-    sqlx::query("INSERT INTO commands(id,machine_id,kind,body,state,result,deadline_at) VALUES($1,$2,$3,$4,'succeeded','{}',$5)")
+    sqlx::query("INSERT INTO commands(id,machine_id,kind,body,state,result,deadline_at) VALUES($1,$2,$3,$4,'succeeded','{}',$5) ON CONFLICT (id) DO UPDATE SET state='succeeded', result='{}'")
         .bind(command).bind(machine).bind(kind).bind(body).bind(world.clock.now()+chrono::Duration::seconds(i64::from(CommandKind::NodeResourcesApply.deadline_secs()))).execute(world.pool.pool()).await.unwrap();
     for kind in [
         CommandKind::NodeRuntimeCreate,

@@ -302,7 +302,9 @@ async fn upgrading_old_drafts_does_not_release_the_pin_of_reuploaded_missing_byt
     let (room, _directory) = disk_room().await;
     let available = raw_file(&room, &room.bea, b"the available old bytes").await;
     let missing_bytes = b"the old bytes were collected";
-    let missing = room
+    // The stored blob holds its publication until it is dropped, and retiring waits for that hold: keep
+    // what is known of it and let the hold go before the bytes are deleted.
+    let stored = room
         .world
         .app
         .app
@@ -310,6 +312,8 @@ async fn upgrading_old_drafts_does_not_release_the_pin_of_reuploaded_missing_byt
         .put_bytes(missing_bytes.to_vec().into())
         .await
         .unwrap();
+    let missing = *stored;
+    drop(stored);
     assert!(
         room.world
             .app

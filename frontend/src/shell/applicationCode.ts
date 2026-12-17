@@ -1,6 +1,5 @@
 /** Load the emitted application once its shell has painted, without fetching a redundant facade. */
 import { pageHtmlReads } from '@/api/htmlReads';
-import type { Locale } from '@/generated/api-types';
 import { applicationInitialization } from './applicationInitialization';
 
 const styles = new Map<string, Promise<void>>();
@@ -15,6 +14,17 @@ function ownUrl(file: string): string {
 function stylesheet(href: string): Promise<void> {
   const held = styles.get(href);
   if (held !== undefined) return held;
+  // The document carries a small sheet itself (`build/first-wave.ts`): there is nothing to fetch. A link that is switched off, so
+  // that nothing is fetched for it, names the file for the bundler's own preload of a screen's code, which asks for the sheets of
+  // that code unless a link to them is there.
+  if ([...document.querySelectorAll('style[data-orch-sheet]')].some((sheet) => new URL(sheet.getAttribute('data-orch-sheet') ?? '', location.href).href === href)) {
+    if (![...document.querySelectorAll<HTMLLinkElement>('link[rel="stylesheet"]')].some((link) => link.href === href)) {
+      const named = document.createElement('link');
+      named.rel = 'stylesheet'; named.setAttribute('disabled', ''); named.href = href;
+      document.head.appendChild(named);
+    }
+    return Promise.resolve();
+  }
   const existing = [...document.querySelectorAll<HTMLLinkElement>('link[rel="stylesheet"]')].find((link) => link.href === href);
   if (existing?.sheet !== null && existing?.sheet !== undefined) return Promise.resolve();
   const link = existing ?? document.createElement('link');
@@ -28,21 +38,6 @@ function stylesheet(href: string): Promise<void> {
   });
   styles.set(href, pending);
   return pending;
-}
-
-// The sign-in document knows its two public catalogues. Start both in the device's language
-// while the application is loading, so neither rendering the shell nor entering the form needs another flight.
-export function preloadLoginWords(locale: Locale): void {
-  const words = document.querySelector<HTMLMetaElement>('meta[name="orch-login-words"]');
-  if (words === null) return;
-  for (const part of words.content.split(' ')) {
-    const link = document.createElement('link');
-    link.rel = 'preload';
-    link.as = 'fetch';
-    link.crossOrigin = 'anonymous';
-    link.href = ownUrl(`assets/words/${locale}-${part}.json`);
-    document.head.append(link);
-  }
 }
 
 /** Fonts cannot occupy the connections needed to paint the first shell or dispatch its code. */
@@ -59,7 +54,7 @@ export async function loadApplication(): Promise<unknown> {
     link.rel = 'modulepreload'; link.href = href; link.crossOrigin = 'anonymous';
     document.head.appendChild(link);
   }
-  const ready = Promise.all(application.styles.map((file) => stylesheet(ownUrl(file))));
+  const ready = Promise.all([...application.styles.map((file) => stylesheet(ownUrl(file))), pageHtmlReads()?.sheetsReady]);
   preloadFonts();
   await ready;
   return startApplication(href, application.initializers);

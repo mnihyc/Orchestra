@@ -120,6 +120,8 @@ test('the dialogs of an org’s settings: a member moved, held out and removed, 
 test('a department’s sections and the settings editor with a lock above', async ({ page }) => {
   await open(page, '/org/acme.research/settings/defaults');
   const sandbox = page.locator('[data-setting="sandbox.mode"]');
+  // A window of settings rows is drawn only when it comes near the screen: bring this one in.
+  await sandbox.scrollIntoViewIfNeeded();
   await expect(sandbox.getByRole('link', { name: 'Locked at Acme', exact: true })).toBeVisible();
   await expect(sandbox.getByRole('combobox')).toHaveCount(0);
   await expectAccessibleSettled(page);
@@ -138,7 +140,8 @@ test('a project’s settings, section by section, and a topic’s', async ({ pag
   await open(page, `/project/${ACME.web}/settings`);
   for (const section of ['general', 'defaults', 'tags', 'destinations'] as const) {
     await page.goto(`/project/${ACME.web}/settings?section=${section}`);
-    await expect(page.getByRole('heading', { name: SECTION_NAMES[section], level: 1 })).toBeVisible();
+    // A project's own outgoing notifications are named Outside Orch; only an org's page is Email and channels.
+    await expect(page.getByRole('heading', { name: section === 'destinations' ? 'Outside Orch' : SECTION_NAMES[section], level: 1 })).toBeVisible();
     await expectAccessibleSettled(page);
   }
   for (const section of ['', '&section=defaults', '&section=destinations']) {

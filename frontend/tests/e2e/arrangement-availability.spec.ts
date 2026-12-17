@@ -4,7 +4,7 @@ import english from '../../src/i18n/en.json' with { type: 'json' };
 import chinese from '../../src/i18n/zh-CN.json' with { type: 'json' };
 import type { ArrangementConsent, ProviderListedPage, ProviderSetup } from '../../src/generated/api-types';
 import { MAIN, openHistory } from './change-support';
-import { bodySent, scenario, signIn } from './support';
+import { bodySent, readsOneByOne, scenario, signIn } from './support';
 
 async function language(page: Page, locale: 'en' | 'zh-CN') {
   if (locale === 'zh-CN') {
@@ -42,11 +42,16 @@ for (const locale of ['en', 'zh-CN'] as const) for (const theme of ['light', 'da
     });
     await openHistory(page);
     await language(page, locale);
+    // A page's first reads come in its opening request on the built application; the providers are read by themselves, through the case's route.
+    await readsOneByOne(page);
     const words = locale === 'en' ? english : chinese;
     for (const width of [1280, 400]) {
       await page.setViewportSize({ width, height: 1000 });
       await page.goto(`/thread/${MAIN}`);
-      await page.getByRole('button', { name: words.change.menu.switch, exact: true }).click();
+      // Switch stands in the thread's menu since its head is one row that never wraps (d6eb142c5f), first among the acts
+      // the head once held beside the title.
+      await page.locator('[data-thread-header] [data-thread-more]').click();
+      await page.getByRole('menuitem', { name: words.change.menu.switch, exact: true }).click();
       const form = page.getByRole('dialog').filter({ has: page.locator('[data-thread-change-pickers]') });
       // The provider is the model's: the model of the other provider is chosen, from its group of the list.
       const model = form.getByRole('button', { name: new RegExp(`^${words.composer.model.chip}`) });
@@ -68,6 +73,9 @@ for (const locale of ['en', 'zh-CN'] as const) for (const theme of ['light', 'da
       await expect(ownerRefused).toHaveAccessibleDescription(reasonOf(words.arrangementAvailability.owner));
       await expect(machineRefused).toHaveAccessibleDescription(reasonOf(words.arrangementAvailability.machine));
       await expect(group.getByText(words.arrangementAvailability.machine, { exact: true })).toBeHidden();
+      // The plan that is still being asked for moves the rows when it arrives, under a pointer that rests where the option was: the pointer is
+      // put on the option once the dialog has its plan.
+      await expect(form.getByText(words.liveWork.planning, { exact: true })).toHaveCount(0);
       await machineRefused.hover();
       await expect(page.getByRole('tooltip').filter({ hasText: words.arrangementAvailability.machine })).toBeVisible();
       await expect(machineRefused.locator('svg')).toHaveCount(1);
@@ -100,6 +108,9 @@ for (const locale of ['en', 'zh-CN'] as const) for (const theme of ['light', 'da
     await scenario();
     await page.emulateMedia({ colorScheme: theme });
     let keeperName: string | undefined;
+    // A returning page asks the reads it remembers in one opening request (POST /auth/session/open?read=…, fed6bdafc0),
+    // which this route never sees: every load starts without that plan, so the setup read is the one supplied here.
+    await page.addInitScript(() => { try { localStorage.removeItem('orch.openings'); } catch { /* storage refused */ } });
     await page.route('**/api/v1/provider-setup?*', async (route) => {
       const response = await route.fetch();
       const data = await response.json() as ProviderSetup;

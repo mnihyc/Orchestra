@@ -30,7 +30,8 @@ fn body(s: &Scene, environment: Id) -> CreateThread {
     CreateThread {
         let_into_environment: Some(true),
         name: Some("Readers welcomed at birth".into()),
-        binding: Some(CreateThreadBinding { agent_id: s.on.agent, provider_id: s.on.provider, arrangement: None }),
+        binding: Some(CreateThreadBinding { agent_id: s.on.agent, provider_id: s.on.provider, arrangement: None,
+    pool_id: None, }),
         model: Some(MODEL.into()),
         environment: Some(EnvironmentChoice::Use(environment)),
         prepare_source: Some(false),

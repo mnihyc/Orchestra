@@ -10,6 +10,7 @@
 #![forbid(unsafe_code)]
 
 pub mod audit;
+pub mod first_screens;
 pub mod heartbeat;
 pub mod idempotency;
 pub mod migrations;

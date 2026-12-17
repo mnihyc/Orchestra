@@ -20,13 +20,12 @@ import type { CapStatus, Metering, UsageCap } from '@/generated/api-types';
 import { openCap } from '@/features/usage/capRequest';
 import { amountText } from '@/features/usage/capForm';
 import { decimal, formatCredits } from '@/features/usage/figures';
-import { allowanceWords, capSentence, capTitle, usedWords } from '@/features/usage/words';
+import { allowanceWords, capSentence, capTitle, startsAgain, usedWords } from '@/features/usage/words';
 import { useFormatContext } from '@/lib/appearance';
 import { formatNumber, formatTokens } from '@/lib/format';
 import { boxClasses,Section } from '@/shell/Page';
 import { ForecastLine } from './ForecastLine';
 import { CapTitle,CapSetter,CapShare,CapSubjectName } from './CapPeople';
-import { formatExact } from '@/lib/time';
 import { Badge } from '@/ui/Badge';
 import { Button } from '@/ui/Button';
 import { ConfirmDialog } from '@/ui/ConfirmDialog';
@@ -252,7 +251,7 @@ function CapRow({ status, replacing, here, readOnlyHere, metering, onRates }: { 
       )}
 
       <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-text-muted">
-        {status.period_ends_at !== null && <time dateTime={status.period_ends_at}>{t('caps.startsAgain',{when:formatExact(status.period_ends_at,{locale,timeZone:'UTC'})})}</time>}
+        {status.period_ends_at !== null && <time dateTime={status.period_ends_at}>{startsAgain(status.period_ends_at, cap.period, locale, t)}</time>}
         {cap.enabled && effective !== undefined && effective.amount !== null && effective.meter !== 'running' && <span>{t('caps.row.policy',{
           consequence:t(effective.at_limit==='stop'?'caps.row.stopAtLimit':'caps.row.finishCurrent'),
           measurement:t(effective.uncounted==='block'?'caps.row.unmeasuredBlocked':'caps.row.unmeasuredAllowed'),

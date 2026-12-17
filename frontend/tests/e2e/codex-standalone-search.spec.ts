@@ -52,6 +52,10 @@ for (const locale of ['en', 'zh-CN'] as const) for (const theme of ['light', 'da
     const region = page.getByRole('region', { name: words.capabilityRoutes.title });
     await expect(region).toContainText(words.capabilityRoutes.routes['native-model']);
     supported = false;
+    // A document that is loaded again asks for the reads this device remembers in one request with its session
+    // (orch.openings), past the routes above: forget them as the document starts (the page writes them again as it unloads),
+    // so that the reload reads the changed parameters again.
+    await page.addInitScript(() => { try { localStorage.removeItem('orch.openings'); } catch { /* storage may be unavailable */ } });
     await page.reload();
     await showView(page, words.views.parameters.title);
     await expect(picker).toHaveValue(words.choiceCatalog.webSearch.service.name);
