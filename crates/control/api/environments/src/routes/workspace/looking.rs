@@ -129,8 +129,16 @@ async fn changes(
     } else {
         door.thread
     };
-    let found =
-        rows::latest_changes(&mut conn, door.env.id, thread, query.turn_id, query.item_id).await?;
+    let account = query.account.unwrap_or(false);
+    let found = rows::latest_changes(
+        &mut conn,
+        door.env.id,
+        thread,
+        query.turn_id,
+        query.item_id,
+        account,
+    )
+    .await?;
     let changes = found
         .into_iter()
         .map(|row| {
@@ -142,7 +150,21 @@ async fn changes(
             })
         })
         .collect::<ApiResult<Vec<_>>>()?;
-    Ok(EnvironmentChangeListReply { changes })
+    // The turns' account also names what they observed changed and no tool reported: files a command wrote.
+    let observed = if account && query.item_id.is_none() {
+        let reported: std::collections::HashSet<&str> = changes
+            .iter()
+            .map(|change| change.change.path.as_str())
+            .collect();
+        rows::observed_paths(&mut conn, door.env.id, thread, query.turn_id)
+            .await?
+            .into_iter()
+            .filter(|path| !reported.contains(path.as_str()))
+            .collect()
+    } else {
+        Vec::new()
+    };
+    Ok(EnvironmentChangeListReply { changes, observed })
 }
 
 // ---------------------------------------------------------------- searching

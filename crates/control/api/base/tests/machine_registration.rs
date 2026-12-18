@@ -690,6 +690,7 @@ async fn a_provider_on_a_key_the_server_holds_runs_on_the_machine_it_was_registe
                 agent_id: s.on.agent,
                 provider_id: made.base.id,
                 arrangement: None,
+                pool_id: None,
             }),
             model: Some(rig::MODEL.to_owned()),
             environment: Some(EnvironmentChoice::Use(s.on.environment)),

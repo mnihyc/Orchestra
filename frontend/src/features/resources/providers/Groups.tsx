@@ -124,13 +124,14 @@ export function GroupsField({ groups, offered, onChange, error, disabled, maximu
 }
 
 /** The provider's groups above its list of models, each with how many models are in it and the means to limit the group. */
-export function GroupStrip({ provider, models, manage, options, revision }: { provider: ProviderRef; models: readonly ProviderModel[]; manage: boolean; options?: Provider['model_group_options']; revision?: number }) {
+export function GroupStrip({ provider, models, manage, options, revision, counts, total }: { provider: ProviderRef; models: readonly ProviderModel[]; manage: boolean; options?: Provider['model_group_options']; revision?: number; counts?: Provider['model_groups']; total?: number }) {
   const { t } = useTranslation();
   const [editing, setEditing] = useState<string | null>(null);
   const [poolGroup, setPoolGroup] = useState<string | null>(null);
-  const groups = groupsOf(models);
+  // Where the provider's read carries a page of a longer list, it says the groups and how many models each has itself.
+  const groups = counts ?? groupsOf(models);
   // A provider with no model has nothing to put in a group; one the reader may not manage says nothing of groups that are not there.
-  if (models.length === 0 || (groups.length === 0 && !manage)) return null;
+  if ((total ?? models.length) === 0 || (groups.length === 0 && !manage)) return null;
   return (
     <section aria-label={t('models.groups.title')} className="flex flex-col gap-2 rounded-lg border border-border bg-surface p-3">
       <div className="flex flex-col gap-1">

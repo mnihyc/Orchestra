@@ -105,7 +105,7 @@ impl Work {
                     return Ok(frame);
                 }
                 Err(error) => {
-                    sqlx::query("ROLLBACK TO SAVEPOINT orch_summary_source")
+                    orch_db::pool::rollback_query("ROLLBACK TO SAVEPOINT orch_summary_source")
                         .execute(&mut *conn)
                         .await
                         .map_err(DbError::from)?;

@@ -49,7 +49,10 @@ fn main() -> anyhow::Result<()> {
         .thread_stack_size(worker_stack_bytes)
         .enable_all()
         .build()?
-        .block_on(Box::pin(composition::run(&launch, BUILD, config)))
+        .block_on(async {
+            let _heap = orch_heap::keep_giving_back(orch_heap::DEFAULT_PERIOD);
+            Box::pin(composition::run(&launch, BUILD, config)).await
+        })
 }
 
 #[cfg(test)]

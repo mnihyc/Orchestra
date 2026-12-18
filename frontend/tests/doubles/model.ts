@@ -52,7 +52,7 @@ export function checkEntry(parameters: ModelParameters, groups: readonly string[
   if (new Set(groups).size > GROUPS_MOST) invalid('groups', `a model is in at most ${GROUPS_MOST} groups`);
 }
 
-/** The entry that accepting a suggestion makes: what the suggestion lists of speeds, programs and a larger context is kept as offered, and none of it is switched on. */
+/** The entry that accepting a suggestion makes: what the suggestion lists of speeds, programs and a larger context is switched on and kept as offered. */
 export function acceptedEntry(listed: ModelParameters): ModelParameters {
   const { service_tiers, access_programs, context_max, default_service_tier: _a, default_access_program: _b, default_context: _c, offered, ...rest } = listed;
   const larger = context_max ?? offered?.context_max;
@@ -63,7 +63,9 @@ export function acceptedEntry(listed: ModelParameters): ModelParameters {
     ...(programs === undefined || programs === null ? {} : { access_programs: programs }),
     ...(larger === undefined || larger === null || (typeof rest.context_window === 'number' && larger <= rest.context_window) ? {} : { context_max: larger }),
   };
-  return { ...rest, ...(Object.keys(kept).length === 0 ? {} : { offered: kept }) };
+  // Adding a model switches on what it offers (its speeds, access programs and larger context), as the organization's
+  // settings ship (owner C1185, fixed on 544180edf; providers.models.suggestionsOffer); what it offers stays under `offered`.
+  return { ...rest, ...kept, ...(Object.keys(kept).length === 0 ? {} : { offered: kept }) };
 }
 
 // ---------------------------------------------------------------- the caps of a provider

@@ -133,6 +133,9 @@ interface Asked {
   arrangement: ArrangementType;
   providerChanged: boolean;
   agentChanged: boolean;
+  /** The model pool the result keeps, when the request names one; and whether it names a model, which lets go of the pool a thread has. */
+  pool: string | null;
+  namesModel: boolean;
   environment: { kind: 'same' } | { kind: 'use'; id: string; files: Record<string, unknown> } | { kind: 'new'; spec: Record<string, unknown> };
   directory: string;
   history: { mode: 'all' | 'range' | 'summary' | 'none'; from: number | null; to: number | null };
@@ -226,6 +229,8 @@ type MovePlace = (PlaceHost & { kind: 'host' }) | (MoveMachine & { kind: 'machin
 export class Change implements Part {
   readonly world: World;
   private plans = new Map<string, Stored>();
+  /** What each plan of a thread's fork or switch was asked for, in the order the plans were made. */
+  private asks: { thread: string; body: Record<string, unknown> }[] = [];
   private jobs = new Map<string, JobRecord>();
   private measurements = new Map<string, Job>();
   private batches = new Map<string, BatchRecord>();
@@ -258,6 +263,7 @@ export class Change implements Part {
     this.timers.clear();
     for (const side of this.sides.values()) for (const subscriber of side.followers.keys()) subscriber.close(1012);
     this.plans.clear();
+    this.asks = [];
     this.jobs.clear();
     this.measurements.clear();
     this.batches.clear();
@@ -443,6 +449,8 @@ export class Change implements Part {
       arrangement,
       providerChanged: provider !== bound.provider,
       agentChanged: agent !== bound.agent,
+      pool: asText(to.pool_id) === '' ? null : asText(to.pool_id),
+      namesModel: asText(to.model) !== '',
       environment: where,
       directory: typeof request.directory === 'string' ? request.directory : bound.directory,
       history: { mode, from: typeof history.from_turn === 'number' ? history.from_turn : null, to: typeof history.to_turn === 'number' ? history.to_turn : null },
@@ -693,7 +701,10 @@ export class Change implements Part {
     else if (model !== undefined && asked.effort !== null && !(model.parameters.efforts ?? []).includes(asked.effort)) block('effort_not_listed', `${asked.effort} is not an effort of ${asked.model}`);
     if (targetEnvironment === undefined && asked.environment.kind === 'use') block('unavailable', 'the environment is not there');
     if (targetEnvironment?.removeAt != null) block('removal_scheduled', `${targetEnvironment.name} is to be removed`); // eslint-disable-line eqeqeq
-    if (asked.result === 'replace' && !changesProvider && !environmentChanges && !directoryChanges) {
+    // The pool a thread keeps changes when another is named, and when a model is named and the thread lets go of its pool.
+    const boundPool = this.world.starts.poolOf(threadId)?.id ?? null;
+    const poolChanges = asked.pool !== null ? asked.pool !== boundPool : boundPool !== null && asked.namesModel;
+    if (asked.result === 'replace' && !changesProvider && !environmentChanges && !directoryChanges && !poolChanges) {
       block('nothing_to_change', 'this would change nothing: model and effort alone are settings, and need no switch');
     }
     const running = this.openJobFor({ thread: threadId, environment: asked.result === 'replace' ? environmentId : null }, ownBatch);
@@ -1104,6 +1115,7 @@ export class Change implements Part {
   }
 
   private preflightFork(person: Person, threadId: string, body: Record<string, unknown>): ForkPlan {
+    this.asks.push({ thread: threadId, body });
     const { plan, asked } = this.draftFork(person, threadId, body);
     this.keep(person, 'fork', threadId, plan, { asked, askedFor: body });
     return plan;
@@ -2116,6 +2128,9 @@ export class Change implements Part {
         return { status: 204 };
       case '/jobs':
         return { status: 200, body: [...this.jobs.values()].map((record) => this.wire(record)) };
+      case '/asks':
+        // What the plans were asked for, for the thread named.
+        return { status: 200, body: this.asks.filter((ask) => ask.thread === asText(body.thread)).map((ask) => ask.body) };
       case '/hide':
         for (const thread of asList(body.threads)) if (typeof thread === 'string') this.hidden.add(thread);
         return { status: 204 };

@@ -368,15 +368,18 @@ async fn a_year_in_five_hundred_threads_costs_the_same_statements_as_one_thread(
     let t = team(&world).await;
     let username = t.boss.person.username.as_str();
     spend_in(&world, &t, t.thread, &Use::of(&world, t.boss.id(), 100)).await;
-    let before = Statements::now();
-    world
-        .app
-        .call(ProfileActivityGet, &[&username])
-        .token(&t.boss.token)
-        .send()
-        .await
-        .ok();
-    let few = Statements::now() - before;
+    // The request's own statements: a connection's keeper walks and prepares on its own task, and the count of the
+    // whole thread would take that for the request's when a pass falls into the window.
+    let (_, few) = Statements::measure(async {
+        world
+            .app
+            .call(ProfileActivityGet, &[&username])
+            .token(&t.boss.token)
+            .send()
+            .await
+            .ok()
+    })
+    .await;
     let mut ids = vec![t.thread];
     for index in 1..THREADS {
         ids.push(another_thread(&world, &t, &format!("Work {index}")).await);
@@ -391,17 +394,18 @@ async fn a_year_in_five_hundred_threads_costs_the_same_statements_as_one_thread(
         SELECT $1::date + d::int,$2,$3,$4,t,$5,$6,'model',1 FROM generate_series(0,$7::bigint-1) d CROSS JOIN unnest($8::uuid[]) t")
         .bind(from).bind(t.acme).bind(t.project).bind(t.topic).bind(t.provider).bind(t.boss.id()).bind(DAYS).bind(&ids)
         .execute(&world.db.pool).await.unwrap();
-    let before = Statements::now();
     let started = std::time::Instant::now();
-    let answer = world
-        .app
-        .call(ProfileActivityGet, &[&username])
-        .token(&t.boss.token)
-        .send()
-        .await
-        .ok();
+    let (answer, many) = Statements::measure(async {
+        world
+            .app
+            .call(ProfileActivityGet, &[&username])
+            .token(&t.boss.token)
+            .send()
+            .await
+            .ok()
+    })
+    .await;
     let elapsed = started.elapsed();
-    let many = Statements::now() - before;
     assert_eq!(answer.total, THREADS * DAYS);
     assert_eq!(i64::try_from(answer.days.len()).unwrap(), DAYS);
     assert_eq!(few, many);

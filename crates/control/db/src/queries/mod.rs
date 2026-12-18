@@ -96,5 +96,7 @@ pub mod ask;
 /// Durable fenced progress of the offline document purge.
 pub mod document_purge_progress;
 
+/// The model pool a thread is bound to and the member that served each of its turns.
+pub mod model_pools;
 /// Durable native pool choices and rotation facts.
 pub mod pool_choices;

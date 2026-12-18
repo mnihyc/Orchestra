@@ -576,6 +576,7 @@ async fn busy_count_uses_its_own_read_bound_and_explicit_interrupt_keeps_existin
                 agent_id: s.on.agent,
                 provider_id: provider,
                 arrangement: None,
+                pool_id: None,
             }),
             model: Some(MODEL.into()),
             environment: Some(EnvironmentChoice::Use(s.on.environment)),

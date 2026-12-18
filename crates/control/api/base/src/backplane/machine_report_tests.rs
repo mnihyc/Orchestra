@@ -575,8 +575,10 @@ async fn twenty_foreign_reports_are_acknowledged_counted_and_audited_once_withou
         .with_ansi(false)
         .with_writer(capture.clone())
         .finish();
-    // The link's asynchronous tasks use the process subscriber, as in the running service.
-    tracing::subscriber::set_global_default(subscriber).unwrap();
+    // The link's tasks are polled by this case's own thread (its runtime has no other), so this thread's default,
+    // held until the case ends, is the subscriber they log to. A process-wide default cannot be set here: any case
+    // that built a test world before this one has already installed the one that counts statements.
+    let _capture = tracing::subscriber::set_default(subscriber);
     let mut other = Wire::new(&office.app.app.link, office.other).await;
     let events = (1..=20)
         .map(|seq| EvbEntry {

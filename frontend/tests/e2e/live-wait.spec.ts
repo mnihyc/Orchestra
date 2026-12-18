@@ -4,7 +4,7 @@ import { expect, type Page, test } from '@playwright/test';
 import words from '../../src/i18n/en.json' with { type: 'json' };
 import { PEOPLE, scenario, signIn } from './support.ts';
 
-const DOUBLE = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '41871'}`;
+const DOUBLE = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '31871'}`;
 
 async function resourceControl(path: string, body: unknown = {}): Promise<void> {
   const response = await fetch(`${DOUBLE}/__double/resources${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
@@ -36,6 +36,8 @@ for (const width of [1440, 400]) {
     await page.goto('/resources/machines');
     await page.getByRole('button', { name: 'Add machine' }).first().click();
     const dialog = page.getByRole('dialog', { name: 'Add machine' });
+    // This case is about the machine's arrival; with its agent programs left on the dialog stays to set them up.
+    await dialog.getByRole('switch', { name: words.machines.add.programs }).click();
     await dialog.getByRole('button', { name: 'Show command' }).click();
     await expect(dialog.getByText(words.machines.add.waiting)).toBeVisible();
     const token = /--token '([^']+)'/.exec(await dialog.locator('pre code').first().innerText())?.[1] ?? /-Token '([^']+)'/.exec(await dialog.locator('pre code').first().innerText())?.[1];

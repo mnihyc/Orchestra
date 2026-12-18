@@ -172,6 +172,10 @@ pub struct ForkTo {
     /// it lands in decides.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub arrangement: Option<ArrangementType>,
+    /// The model pool the result keeps instead of one model; the provider and the model above are the member it
+    /// begins on. A switch that names a model and no pool lets go of the pool the thread had.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pool_id: Option<Id>,
 }
 
 /// What to do about a turn that is running when the change is confirmed.

@@ -851,8 +851,11 @@ enum Wait {
 /// The exact waiting HTTP transaction is identified by the real blocker chain AND
 /// its credential-table row lock. Background preflight has no access-token identity,
 /// so it cannot stand in for the request before authentication/body checks complete.
+/// It looks on a connection of its own: the fixture's pool has four connections and they are the server's, and the
+/// request, the engine's task that queues on the same thread row and one more reader fill them while the chain stands
+/// (an observer that asked the pool for a fifth was never served, and the case timed out on a hosted runner).
 async fn blocked_http(
-    s: &Scene,
+    observer: &mut sqlx::PgConnection,
     locker: i32,
     session: bool,
 ) -> Result<i32, tokio::time::error::Elapsed> {
@@ -867,14 +870,14 @@ async fn blocked_http(
                    SELECT unnest(pg_blocking_pids(c.pid)) FROM chain c)
                    SELECT 1 FROM chain WHERE pid=$1)
                 ORDER BY a.pid LIMIT 1")
-                .bind(locker).bind(session).fetch_optional(s.rig.db.pool()).await.unwrap();
+                .bind(locker).bind(session).fetch_optional(&mut *observer).await.unwrap();
             if let Some(pid)=pid{return pid;}
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
     }).await
 }
 
-async fn report_native_waits(s: &Scene, session: bool) {
+async fn report_native_waits(observer: &mut sqlx::PgConnection, session: bool) {
     // Only backend and lock metadata: no query text or credential material.
     let waits = sqlx::query_scalar::<_, Json>(
         "SELECT COALESCE(jsonb_agg(jsonb_build_object(
@@ -887,7 +890,7 @@ async fn report_native_waits(s: &Scene, session: bool) {
         WHERE a.datname=current_database() AND a.pid<>pg_backend_pid()",
     )
     .bind(session)
-    .fetch_one(s.rig.db.pool())
+    .fetch_one(observer)
     .await;
     eprintln!("thread-control native waits={waits:?}");
 }
@@ -953,7 +956,16 @@ async fn deadline(work: Work, wait: Wait) {
         legacy(&s, actor).await.secret
     };
     let before = snapshot(&s, thread).await;
-    let mut held = s.rig.db.pool().begin().await.unwrap();
+    // The lock is held, and the chain behind it looked at, on connections of their own (see `blocked_http`): the
+    // four of the fixture's pool are the server's.
+    use sqlx::Connection as _;
+    let mut observer = sqlx::PgConnection::connect(&s.rig.world.db.url)
+        .await
+        .unwrap();
+    let mut holder = sqlx::PgConnection::connect(&s.rig.world.db.url)
+        .await
+        .unwrap();
+    let mut held = holder.begin().await.unwrap();
     let locker: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
         .fetch_one(&mut *held)
         .await
@@ -1005,7 +1017,7 @@ async fn deadline(work: Work, wait: Wait) {
     });
     tokio::select! {
         finished=&mut pending=>{held.rollback().await.unwrap();let reply=finished.unwrap();panic!("{work:?}/{wait:?} finished before the exact credential-holding native blocker premise: status={}",reply.status);}
-        witness=blocked_http(&s,locker,session)=>{match witness{Ok(pid)=>eprintln!("thread-control phase=blocked work={work:?} wait={wait:?} request_pid={pid} locker_pid={locker}"),Err(_)=>{report_native_waits(&s,session).await;pending.abort();let _=pending.await;held.rollback().await.unwrap();panic!("no exact credential-holding native blocker chain for {work:?}/{wait:?}");}}}
+        witness=blocked_http(&mut observer,locker,session)=>{match witness{Ok(pid)=>eprintln!("thread-control phase=blocked work={work:?} wait={wait:?} request_pid={pid} locker_pid={locker}"),Err(_)=>{report_native_waits(&mut observer,session).await;pending.abort();let _=pending.await;held.rollback().await.unwrap();panic!("no exact credential-holding native blocker chain for {work:?}/{wait:?}");}}}
     }
     s.rig.world.advance(chrono::Duration::seconds(2));
     held.commit().await.unwrap();

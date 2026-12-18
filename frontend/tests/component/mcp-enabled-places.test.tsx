@@ -5,10 +5,11 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ReceiptAcknowledged } from '@/api/client';
 import type * as Library from '@/api/resourceLibrary';
+import type * as Reach from '@/api/settings-reach';
 import type * as Settings from '@/api/settings';
 import { EnvironmentMcpChoices, McpEnabledIn, McpSwitchAt } from '@/features/resources/mcp/Enabled';
 import type { PlacePickerProps } from '@/features/settings/PlacePicker';
-import type { LibraryEntry, LibraryTarget, McpServer, ResolvedSetting } from '@/generated/api-types';
+import type { LibraryEntry, LibraryTarget, McpServer, ResolvedSetting, SettingReach } from '@/generated/api-types';
 import { i18n, setLocale } from '@/i18n';
 import { ADA } from '../unit/general-access-fixtures';
 import { show } from './support';
@@ -36,11 +37,15 @@ const calls = vi.hoisted(() => ({
   rows: vi.fn<() => Promise<ResolvedSetting[]>>(), write: vi.fn<typeof Settings.putSetting>(),
   facts: vi.fn<(targets: readonly LibraryTarget[]) => Promise<LibraryEntry[]>>(),
   servers: vi.fn<() => Promise<McpServer[]>>(), sameReader: vi.fn<() => boolean>(),
+  reach: vi.fn<() => Promise<SettingReach>>(),
 }));
 vi.mock('@/api/settings', async (original) => ({ ...await original<typeof Settings>(),
   targetSettingsQuery: (target: Settings.SettingsTarget) => ({ queryKey: ['enabled-test', target], queryFn: calls.rows }),
   targetSettingsKey: (target: Settings.SettingsTarget) => ['enabled-test', target],
   putSetting: (...args: Parameters<typeof Settings.putSetting>) => calls.write(...args),
+}));
+vi.mock('@/api/settings-reach', async (original) => ({ ...await original<typeof Reach>(),
+  settingReachQuery: (target: Reach.SettingReachTarget, key: string, snapshot: string) => ({ queryKey: ['reach-test', target, key, snapshot], initialPageParam: null as string | null, queryFn: calls.reach, getNextPageParam: () => undefined, staleTime: Infinity }),
 }));
 vi.mock('@/api/resourceLibrary', async (original) => ({ ...await original<typeof Library>(),
   libraryQuery: (targets: readonly LibraryTarget[]) => ({ queryKey: ['resource-library', targets], queryFn: () => calls.facts(targets) }),
@@ -52,6 +57,10 @@ vi.mock('@/features/resource-facts/ResourceFacts', () => ({ ResourceChip: ({ sub
 beforeEach(() => {
   vi.clearAllMocks(); calls.rows.mockResolvedValue([setting()]); calls.write.mockResolvedValue(setting(true));
   calls.facts.mockResolvedValue([entry()]); calls.servers.mockResolvedValue([server]); calls.sameReader.mockReturnValue(true);
+  calls.reach.mockResolvedValue({ applies: { orgs: 0, projects: 0, topics: 0, threads: 3 }, overrides: { items: [], next_cursor: null }, applications: [
+    { when: 'now', object_kind: 'thread', count: 3, visible: [], hidden: 3, apply: null, apply_targets: [] },
+    { when: 'before_next_turn', object_kind: 'thread', count: 3, visible: [], hidden: 3, apply: null, apply_targets: [] },
+  ] });
 });
 afterEach(async () => { cleanup(); await setLocale('en'); });
 
@@ -118,4 +127,30 @@ it('offers only usable servers and blocks imported servers on a different machin
   expect(screen.getByText(i18n.t('mcpWords.reasons.otherMachine'))).toBeVisible();
   expect(screen.queryByText('Private server')).toBeNull();
   expect(calls.write).not.toHaveBeenCalled();
+});
+
+it('says once a server is switched off that its calls are refused now and what else the threads below take at their next turn', async () => {
+  calls.rows.mockResolvedValue([setting(true)]); calls.write.mockResolvedValue(setting(false));
+  show(<McpSwitchAt target={{ kind: 'node', id: 'topic' }} server={server} />);
+  await userEvent.click(await screen.findByRole('switch'));
+  expect(await screen.findByText(i18n.t('resourceImpact.application.nowThreads', { count: 3, number: 3 }))).toBeVisible();
+  expect(screen.getByText(i18n.t('resourceImpact.application.nextTurnThreads', { count: 3, number: 3 }))).toBeVisible();
+  expect(calls.reach).toHaveBeenCalledOnce();
+});
+
+it('names only the next turn once a server is switched on, and asks nothing when it is not saved', async () => {
+  show(<McpSwitchAt target={{ kind: 'node', id: 'topic' }} server={server} />);
+  const control = await screen.findByRole('switch');
+  expect(calls.reach).not.toHaveBeenCalled();
+  await userEvent.click(control);
+  expect(await screen.findByText(i18n.t('resourceImpact.application.nextTurnThreads', { count: 3, number: 3 }))).toBeVisible();
+  expect(screen.queryByText(i18n.t('resourceImpact.application.nowThreads', { count: 3, number: 3 }))).toBeNull();
+  expect(calls.reach).toHaveBeenCalledOnce();
+});
+
+it('says nothing of the next turn for the switch of an environment, which has no place below it', async () => {
+  show(<McpSwitchAt target={{ kind: 'environment', id: 'env' }} server={server} />);
+  await userEvent.click(await screen.findByRole('switch'));
+  await waitFor(() => expect(calls.write).toHaveBeenCalledOnce());
+  expect(calls.reach).not.toHaveBeenCalled();
 });

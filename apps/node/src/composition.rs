@@ -95,6 +95,7 @@ pub fn host_config(settings: &NodeSettings) -> orch_driver_host::HostConfig {
 pub fn registrations() -> Registrations {
     Registrations::new()
         .register(docker::NAME, docker::registration(|_| {}))
+        .keeping_records_in_directories("host")
         .register(
             "host",
             std::sync::Arc::new(|context| {

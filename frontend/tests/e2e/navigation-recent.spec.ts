@@ -171,13 +171,26 @@ for (const width of [1440, 400]) for (const theme of ['light', 'dark'] as const)
   });
 }
 
+/** The reads of the Recent list among the requests of a phase: those asked on their own and those carried in a document's opening request. */
+function recentListReads(requests: string[]): string[] {
+  return requests.flatMap((request) => {
+    const [method = '', target = ''] = request.split(' ');
+    const url = new URL(target, 'http://page.invalid');
+    const reads = method === 'POST' && url.pathname === '/api/v1/auth/session/open' ? url.searchParams.getAll('read')
+      : method === 'GET' ? [`${url.pathname.replace(/^\/api\/v1/u, '')}${url.search}`] : [];
+    return reads.filter((read) => read.startsWith('/everything?') && new URLSearchParams(read.slice(read.indexOf('?'))).get('recent') === 'opened');
+  });
+}
+
 test('Recent reports cold and warm frame reads against the shared opening goals without per-row reads', async ({ page }) => {
   await configureThread(ACME.mainThread, { reset: true });
   await emit(ACME.mainThread, recordedConversation());
   await page.setViewportSize({ width: 1440, height: 1000 });
   await signIn(page);
   await page.goto(`/thread/${ACME.mainThread}`);
-  await expect(page.locator('[data-restore-turn]')).toHaveCount(2);
+  // The recorded conversation's two turns are drawn: each turn's Restore stands before its message and on its answer's
+  // toolbar (11a118ceae), two to a turn.
+  await expect(page.locator('[data-restore-turn]')).toHaveCount(4);
   await expect(page.locator('[data-main-area]').getByRole('heading', { name: 'Main thread', exact: true })).toBeVisible();
   const counts: Record<string, string[]> = {};
   const warmSummaries: Request[] = [];
@@ -194,7 +207,7 @@ test('Recent reports cold and warm frame reads against the shared opening goals 
     phase = `${arrangement}-cold`;
     counts[phase] = [];
     await page.reload();
-    await expect(page.locator('[data-restore-turn]')).toHaveCount(2);
+    await expect(page.locator('[data-restore-turn]')).toHaveCount(4);
     await expect(page.locator('[data-main-area]').getByRole('heading', { name: 'Main thread', exact: true })).toBeVisible();
     bar = await navigation(page, 1440);
     await expect(bar.getByRole('group', { name: 'Navigation view' }).getByRole('button', { name: arrangement === 'tree' ? 'Tree' : 'Recent', exact: true })).toHaveAttribute('aria-pressed', 'true');
@@ -218,14 +231,22 @@ test('Recent reports cold and warm frame reads against the shared opening goals 
   if (directory !== undefined) await writeFile(`${directory}/navigation-frame-requests.json`, figures);
   await test.info().attach('frame-requests', { body: figures, contentType: 'application/json' });
   expect(counts['recent-cold']?.length, figures).toBeLessThanOrEqual(goals.cold);
-  expect((counts['recent-cold'] ?? []).filter((url) => url.startsWith('GET /api/v1/everything?'))).toHaveLength(1);
-  expect((counts['recent-warm'] ?? []).filter((read) => read !== 'POST /api/v1/summaries/batch')).toHaveLength(goals.warm);
+  // The Recent list is read once by a cold document, asked on its own or carried in the document's opening request (the reads the device
+  // keeps for the address are asked with the session, `api/openingPlan.ts`); what the opening carries depends on how long the previous
+  // openings of the address were still asking, so the case counts the reads and not the way they were sent.
+  expect(recentListReads(counts['recent-cold'] ?? [])).toHaveLength(1);
+  // A thread asks for the state of its environment as its opening names it, and a live answer is read again whenever its page is shown
+  // (a756c0b338, the 'shown' policy of api/freshness.ts): one such read, and nothing else but the summaries, on returning to the thread.
+  const warmReads = (counts['recent-warm'] ?? []).filter((read) => read !== 'POST /api/v1/summaries/batch');
+  expect(warmReads.filter((read) => !/^GET \/api\/v1\/environments\/[^/]+\/sync$/u.test(read))).toHaveLength(goals.warm);
+  expect(warmReads.length).toBeLessThanOrEqual(goals.warm + 1);
   const targets = (await Promise.all(warmSummaries.map(async (request) =>
     (await bodySent(request) as { targets: { kind: string; id: string }[] }).targets,
   ))).flat();
-  expect(targets.map((target) => target.kind).sort()).toEqual(['chat', 'chat_title', 'thread']);
+  // The thread's chat has no messages here, and an empty chat has no catch-up or title read (100f0df464, 40ab12d0ba): the thread's own summary is
+  // the one snapshot that revalidates when its reader remounts.
+  expect(targets.map((target) => target.kind).sort()).toEqual(['thread']);
   expect(targets.find((target) => target.kind === 'thread')?.id).toBe(ACME.mainThread);
-  expect(targets.find((target) => target.kind === 'chat_title')?.id).toBe(targets.find((target) => target.kind === 'chat')?.id);
   for (const request of [...(counts['recent-cold'] ?? []), ...(counts['recent-warm'] ?? [])]) {
     const thread = /^GET \/api\/v1\/threads\/([^/]+)/.exec(request)?.[1];
     if (thread !== undefined) expect(thread).toBe(ACME.mainThread);

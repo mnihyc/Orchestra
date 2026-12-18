@@ -1,0 +1,3 @@
+test -p orch-connector --test memory_accounting
+test -p orch-api-core --test thread_move --test delete_plan
+test -p orch-api-core --test request_cost --test provider_model_scale --test provider_models --test model_entries
