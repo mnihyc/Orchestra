@@ -23,7 +23,7 @@ import { isResourceSetting } from '@/features/settings/ResourceChoice';
 import { isThingSetting } from '@/features/settings/ThingChoice';
 import { SourceSettingLink } from '@/features/settings/SourceSettingLink';
 import { emptySettingText, emptySettingValue, SettingSummary } from '@/features/settings/SettingSummary';
-import { SettingReachLine } from '@/features/settings/Reach';
+import { mcpSwitchedOff, SettingLanding, SettingReachLine } from '@/features/settings/Reach';
 import { editableValue, ownSource } from '@/features/settings/settingParts';
 import { type KeyDef, availableShape, honoursLocks, lockAbove, narrowsOnly, provenanceOf, sameValue, words } from '@/features/settings/settingsModel';
 import { settingShape } from '@/features/settings/settingText';
@@ -396,6 +396,8 @@ export function SettingRow({ as, def, setting: incoming, target, place, onChange
   const unsupportedScope = hereScope !== null && !def.scopes.some((scope) => scope === hereScope);
   const sourceReason = higherLock !== null ? <SourceSettingLink locked source={higherLock} def={def} target={target} fallback={place.name} />
     : writable && hasInheritance ? undefined
+    // The status line below already names the stricter place's setting, with the words that say what it does.
+    : stricterAbove && !edited && !busy ? undefined
     : provenance.kind === 'default' ? showsDefault ? undefined : <span>{t('settings.editor.from.default')}</span>
       : provenance.kind === 'here' ? <span>{t('settings.compact.setOn', { place: place.name })}</span>
       : <SourceSettingLink inherited={provenance.kind === 'inherited'} source={setting.source} def={def} target={target} fallback={place.name} />;
@@ -471,10 +473,11 @@ export function SettingRow({ as, def, setting: incoming, target, place, onChange
   const undoBlocked = busy || dirty || saved?.revision !== (setting.own?.revision ?? null) || undo.isError || !writable;
   const callSection = def.key === 'calls.rules' ? 'rules' : def.key === 'calls.return' ? 'candidates' : def.key.startsWith('calls.') ? 'guard' : null;
 
+  const reachSnapshot = JSON.stringify([setting.value, setting.own, setting.locked_by, setting.source, setting.parts]);
   const row: Omit<SettingRowLayoutProps, 'value'> = {
       as,
       name: def.title, description: semantic || agentSchedule || def.key === 'org.terms' ? undefined : def.description, settingKey: def.key, readOnly: !writable, reason,
-      reach: (target.kind === 'node' || target.kind === 'system') ? <SettingReachLine target={target} def={def} name={def.title} snapshot={JSON.stringify([setting.value, setting.own, setting.locked_by, setting.source, setting.parts])} /> : undefined,
+      reach: (target.kind === 'node' || target.kind === 'system') ? <SettingReachLine target={target} def={def} name={def.title} snapshot={reachSnapshot} /> : undefined,
       help: def.key === 'retention.agent_history_idle_days' || semantic || agentSchedule ? <SettingHint def={def} setting={setting} target={target} /> : callSection !== null ? <CallHelp section={callSection} term={def.title} what={<><p>{t(`calls.help.${callSection}.what`)}</p>{writable && extraHelp && supplementaryHelp}</>} /> : writable && extraHelp || applicability !== undefined ? <HelpHint term={def.title} what={writable ? supplementaryHelp : <p>{applicability}</p>} /> : undefined,
       actions: <>{def.key === 'org.terms' && target.kind === 'node' && <TellMembers id={target.id} />}{locked && <LockBadge label={t('settings.editor.lockedHere')} />}
         <Menu label={t('settings.editor.menuOf', { name: def.title })} align="end" entries={entries} trigger={<IconButton size="sm" label={t('settings.editor.menuOf', { name: def.title })} icon={<Settings2 aria-hidden />} />} /></>,
@@ -496,8 +499,9 @@ export function SettingRow({ as, def, setting: incoming, target, place, onChange
         {unusedNote !== null && <p role="status" className="text-sm text-text-muted">{unusedNote}</p>}
         {setting.automation_reason?.startsWith('calls.') === true && <p role="status" className="flex flex-wrap items-center gap-1 text-sm text-text-muted">{t(setting.automation_reason, { defaultValue: t('calls.servicePaused') })}<CallHelp section="services" /></p>}
         {busy && <p className="text-sm text-text-muted">{t('settings.editor.saving')}</p>}
-        {!busy && !dirty && feedback !== null && <div role="status" className="flex items-center gap-2 text-xs text-text-muted"><span>{t(feedback === 'saved' ? 'settings.compact.saved' : 'settings.compact.undone')}</span>
-          {saved !== null && <Tooltip content={undoBlocked ? t('settings.compact.undoStale') : undefined}><Button size="sm" variant="ghost" icon={<RotateCcw aria-hidden />} blocked={undoBlocked} aria-label={t('settings.compact.undoNamed', { name: def.title })} onClick={() => { write.reset(); reset.reset(); undo.mutate(saved); }}>{t('settings.compact.undo')}</Button></Tooltip>}</div>}
+        {!busy && !dirty && feedback !== null && <div role="status" className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-text-muted"><span>{t(feedback === 'saved' ? 'settings.compact.saved' : 'settings.compact.undone')}</span>
+          {saved !== null && <Tooltip content={undoBlocked ? t('settings.compact.undoStale') : undefined}><Button size="sm" variant="ghost" icon={<RotateCcw aria-hidden />} blocked={undoBlocked} aria-label={t('settings.compact.undoNamed', { name: def.title })} onClick={() => { write.reset(); reset.reset(); undo.mutate(saved); }}>{t('settings.compact.undo')}</Button></Tooltip>}
+          {(target.kind === 'node' || target.kind === 'system') && <SettingLanding target={target} def={def} snapshot={reachSnapshot} off={def.key === 'mcp.enabled' && saved !== null && mcpSwitchedOff(saved.before?.value, setting.own?.value)} />}</div>}
         {(!editorOpen || !writable) && draftValue && edited && !busy
           // A draft left behind a closed editor keeps its Save and its Discard beside the words, with the reason Save is off where it is.
           ? <div data-unsaved-draft role={faulty ? 'alert' : 'status'} className="flex flex-wrap items-center gap-2 text-xs text-text-muted">

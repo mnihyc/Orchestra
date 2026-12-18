@@ -1,5 +1,5 @@
 /** A successful sign-in can ask for its shell and the first screen of its saved conversation together. */
-import type { MeLandingReply, ThreadOpening } from '@/generated/api-types';
+import type { MeBootstrapReply, MeLandingReply, ThreadOpening } from '@/generated/api-types';
 
 let nextUser: string | null = null;
 export function expectSignInLanding(user: string): void { nextUser = user; }
@@ -7,6 +7,20 @@ export function takeSignInLanding(user: string): boolean {
   const wanted = nextUser === user;
   nextUser = null;
   return wanted;
+}
+
+/** What a sign-in's own answer carried of the landing (the read it named, the person whose last place that read names, and its
+ * answer as it comes), until the shell's first read takes it instead of asking `/me/landing` again. */
+export interface SignInAnswer {
+  user: string | null;
+  reply: Promise<MeLandingReply | MeBootstrapReply | null>;
+}
+let answered: SignInAnswer | null = null;
+export function holdSignInAnswer(value: SignInAnswer): void { answered = value; }
+export function takeSignInAnswer(): SignInAnswer | null {
+  const value = answered;
+  answered = null;
+  return value;
 }
 
 export function rememberedThread(place: { node_id: string; route: string } | null): string | null {
@@ -36,12 +50,14 @@ export function offerLandingThread(user: string, reader: number | undefined, ope
 export function visitLanding(path: string): void {
   if (path !== '/' && path !== '/login' && path !== '/login/') {
     nextUser = null;
+    answered = null;
     receipt = null;
   }
   if (offered !== null && path.replace(/\/$/, '') !== '/thread/' + offered.opening.sync.thread.id) offered = null;
 }
 export function clearSignInLanding(): void {
   nextUser = null;
+  answered = null;
   receipt = null;
   offered = null;
 }

@@ -15,17 +15,20 @@ import { Button } from '@/ui/Button';
 import { Dialog } from '@/ui/Dialog';
 import { ErrorAlert } from '@/ui/ErrorState';
 import { toast } from '@/ui/Toast';
+import { useErrorText } from '@/ui/errorText';
+import { undoFailure } from '@/ui/undoFailure';
 
 /** The server's move takes the plan it stored for this caller; it is read with the act, never shown for acceptance. */
 async function moveTo(thread: Thread, topic: string, key: string): Promise<{ moved: Thread; lost: number; to: string }> {
   const plan = await previewThreadMove(thread.id, topic);
   const blocker = plan.blockers[0];
-  if (blocker !== undefined) throw new Error(blocker.message);
+  if (blocker !== undefined) throw Object.assign(new Error(blocker.message), { code: blocker.code });
   return { moved: await moveThread(thread.id, plan, key), lost: plan.access.losing.length, to: plan.to.name ?? '' };
 }
 
 export function MoveToTopic({ thread, close }: { thread: Thread; close: () => void }) {
   const { t } = useTranslation();
+  const describe = useErrorText();
   const [place, setPlace] = useState<PickedPlace | null>(null);
   const target = place?.id ?? null;
   const key = useRef(newActKey());
@@ -35,11 +38,13 @@ export function MoveToTopic({ thread, close }: { thread: Thread; close: () => vo
   const move = useMutation({ mutationFn: (to: string) => moveTo(thread, to, key.current), onSuccess: ({ moved, lost, to }) => {
     threadWriter.apply(thread.id, { thread: moved });
     close();
+    // The way back reads its plan afresh each time: a thread that is starting for a moment refuses it, and says so.
+    const undo = (): void => void moveTo(moved, from, newActKey()).then(
+      (back) => { threadWriter.apply(thread.id, { thread: back.moved }); toast({ tone: 'success', title: t('threadMove.done', { topic: back.to }) }); },
+      (error: unknown) => toast(undoFailure(error, t, describe, { label: t('places.toast.undo'), run: undo })));
     toast({ tone: 'success', title: t('threadMove.done', { topic: to }),
       ...(lost > 0 ? { description: t('places.move.lost', { count: lost }) } : {}),
-      action: { label: t('places.toast.undo'), run: () => void moveTo(moved, from, newActKey()).then(
-        (back) => { threadWriter.apply(thread.id, { thread: back.moved }); toast({ tone: 'success', title: t('threadMove.done', { topic: back.to }) }); },
-        () => toast({ tone: 'danger', title: t('placeReview.undoChanged') })) } });
+      action: { label: t('places.toast.undo'), run: undo } });
   } });
   const choose = (next: PickedPlace | null) => {
     if (move.isPending || next !== null && next.rootOrgId === undefined) return;

@@ -62,6 +62,24 @@ it('rereads schedule content on native topic changes without resubscribing in a 
   off(); await Promise.resolve(); stop(); cache.clear(); feedSequences.delete(feed);
 });
 
+it('does not read a topic\'s schedules again for a first frame that carries the very list the page holds', async () => {
+  const cache = new QueryClient({ defaultOptions: { queries: { retry: false } } }), live = wire();
+  const key = ['topic-schedules', 'held-topic', ['reader', 1]], feed = 'topic:held-topic';
+  const held = [{ id: 'schedule', revision: 1 }], changed = [{ id: 'schedule', revision: 2 }];
+  cache.setQueryData(key, held);
+  const read = vi.fn(() => Promise.resolve(changed));
+  const observer = new QueryObserver(cache, { queryKey: key, queryFn: read, staleTime: Infinity });
+  const off = observer.subscribe(() => undefined), stop = installQueryFeeds(live.socket, cache);
+  live.listeners.get(feed)?.onFrame({ ...sync(1, { input_schedules: held, complete: true }), feed });
+  for (let turn = 0; turn < 12; turn += 1) await Promise.resolve();
+  expect(read).not.toHaveBeenCalled(); expect(cache.getQueryData(key)).toEqual(held);
+  // A frame that lists something else is only a signal: the page reads the list again.
+  live.listeners.get(feed)?.onFrame({ ...sync(2, { input_schedules: changed, complete: true }), feed });
+  for (let turn = 0; turn < 12; turn += 1) await Promise.resolve();
+  expect(read).toHaveBeenCalledOnce(); expect(cache.getQueryData(key)).toEqual(changed);
+  off(); stop(); cache.clear(); feedSequences.delete(feed);
+});
+
 it('uses an opening schedule cut as the subscription baseline and rereads only newer native content', async () => {
   const cache = new QueryClient({ defaultOptions: { queries: { retry: false } } }), live = wire();
   const key = ['thread-pending-agent-schedules', 'thread', 'pending-topic', ['reader', 1]], feed = 'topic:pending-topic';
@@ -163,6 +181,20 @@ describe('visible subscriptions', () => {
     expect(cache.getQueryData(key)).toEqual(current);
     expect(live.subscribe).toHaveBeenCalledTimes(2);
     expect(live.listeners.get(name)?.since()).toBe(2);
+    off(); stop(); cache.clear(); feedSequences.delete(name);
+  });
+
+  it('takes an environment out of the lists that hold it when its feed says it is gone, and leaves the other rows', () => {
+    const cache = new QueryClient(), live = wire();
+    const key = ['environment', detailEnvironment.id], name = `env:${detailEnvironment.id}`;
+    const other = { ...detailEnvironment, id: 'another-environment', name: 'Another workspace' };
+    cache.setQueryData(['environments'], [detailEnvironment, other]);
+    cache.setQueryData(key, detailEnvironment);
+    const observer = new QueryObserver(cache, { queryKey: key, queryFn: vi.fn(() => Promise.resolve(detailEnvironment)), staleTime: Infinity });
+    const off = observer.subscribe(() => undefined), stop = installQueryFeeds(live.socket, cache);
+    live.listeners.get(name)?.onFrame({ op: 'closed', id: 1, feed: name, reason: 'deleted' });
+    expect(cache.getQueryData<{ id: string }[]>(['environments'])?.map((row) => row.id)).toEqual(['another-environment']);
+    expect(cache.getQueryState(key)?.error).toMatchObject({ status: 404 });
     off(); stop(); cache.clear(); feedSequences.delete(name);
   });
 

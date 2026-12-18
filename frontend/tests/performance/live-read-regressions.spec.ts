@@ -3,7 +3,7 @@ import { expect, test, type APIRequestContext, type Page, type Request } from '@
 import { ACME, PEOPLE, scenario, signIn, arrived } from '../e2e/support.ts';
 import { RUNS_ON } from '../doubles/fixtures.ts';
 
-const API = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '41871'}/api/v1`;
+const API = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '31871'}/api/v1`;
 const IDLE_MS = 60_000;
 const FIRST_LOAD = 8;
 /** The topic shows its team chat beside its settings: that chat's catch-up summary and generated subject are two reads more. */
@@ -47,6 +47,8 @@ for (const path of ['/org/acme/settings/defaults', `/project/${ACME.web}/setting
       const initial = measured.requests.length;
       await page.clock.install(); await page.clock.fastForward(IDLE_MS); await settled(page);
       expect(measured.requests.slice(initial), measured.lines().join('\n')).toEqual([]);
+      // The rows of a group are drawn as they come into view: the host's row is reached through its group, Environment.
+      await page.getByRole('navigation', { name: 'Groups of settings', exact: true }).getByRole('link', { name: 'Environment', exact: true }).click();
       const host = page.locator('[data-setting="env.host_id"], [data-setting="runtime.host_id"]').getByRole('combobox').first();
       await expect(host).toBeEnabled();
       const options = page.waitForResponse((response) => response.request().method() === 'GET' && new URL(response.url()).pathname === '/api/v1/hosts');

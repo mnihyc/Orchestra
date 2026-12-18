@@ -216,6 +216,7 @@ impl Floor {
                     agent_id: self.agent,
                     provider_id: self.provider,
                     arrangement: Some(orch_api_contract::binding::ArrangementType::Separated),
+                    pool_id: None,
                 }),
                 model: Some(MODEL.into()),
                 environment: Some(EnvironmentChoice::Use(self.environment)),
@@ -274,6 +275,7 @@ impl Floor {
             .call(ThreadInputCreate, &[&thread])
             .token(&self.owner.token)
             .body(&ThreadInputCreateBody {
+                draft_sent: false,
                 plan: false,
                 content: vec![ContentPart::Text { text: text.into() }],
                 delivery: Delivery::Queue,

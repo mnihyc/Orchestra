@@ -42,8 +42,10 @@ export function queryFeed(key: QueryKey): Source | null {
     case 'environment': return { feed: `env:${id}`, member: 'environment' };
     case 'processes': return { feed: `env:${id}:procs` };
     case 'resources': return { feed: `env:${id}:stats` };
-    case 'environment-browsers': return { feed: `env:${id}:browsers`, merge: true };
-    case 'environment-displays': return { feed: `env:${id}:displays`, merge: true };
+    // The feed's rows are the whole list's. A searched, closed or paged reading of it keeps its own shape and is asked
+    // again by its panel on each frame: a frame written there put a list without pages under the paged view.
+    case 'environment-browsers': return key.length === 2 ? { feed: `env:${id}:browsers`, merge: true } : null;
+    case 'environment-displays': return key.length === 2 ? { feed: `env:${id}:displays`, merge: true } : null;
     case 'terminals': return { feed: `env:${id}:terminals`, member: third === 'closed' || key[3] === 'closed' ? 'closed' : 'open' };
     case 'environment-ports': return { feed: `env:${id}:ports` };
     case 'workspace-git': return { feed: typeof third === 'string' ? `${through}:git` : `env:${id}:git:`, member: 'status' };
@@ -63,6 +65,10 @@ export function applyQueryFrame(cache: QueryClient, key: QueryKey, frame: FeedFr
     if (pendingScheduleKey(key)) {
       const held = cache.getQueryData<{ seq: number }>(key);
       if (frame.op === 'sync' && typeof held?.seq === 'number' && frame.seq <= held.seq) return;
+    } else if (key[0] === 'topic-schedules' && frame.op === 'sync' && data.complete !== false && Array.isArray(data.input_schedules)
+      && JSON.stringify(cache.getQueryData(key)) === JSON.stringify(data.input_schedules)) {
+      // The whole list that the first frame after subscribing carries is the list the page holds: nothing is asked for again.
+      return;
     }
     void cache.invalidateQueries({ queryKey: key, exact: true }); return;
   }
@@ -211,6 +217,8 @@ export function installQueryFeeds(socket: RealtimeSocket, cache: QueryClient): (
       const unavailablePorts = frame.op === 'error' && frame.code === 'read_unavailable' && /^env:[^:]+:ports$/.test(feed);
       const code = forbidden ? 'authz.denied' : missing ? 'not_found' : unavailablePorts ? 'ports.unavailable' : 'internal';
       const error = new ApiError({ type: `orch:error:${code}`, code, title: '', detail: '', status: forbidden ? 403 : missing ? 404 : 503, request_id: '' }, null);
+      // An environment that is gone is gone from every list that held it, as it is from its page.
+      if (missing) for (const key of wanted().get(feed) ?? []) if (key[0] === 'environment' && typeof key[1] === 'string') applyRow(cache, { kind: 'environment', id: key[1], value: null });
       for (const key of wanted().get(feed) ?? []) {
         refuseLiveValue(key, error);
         const query = cache.getQueryCache().find({ queryKey: key, exact: true });

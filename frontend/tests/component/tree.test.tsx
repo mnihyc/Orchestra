@@ -28,6 +28,23 @@ it('selects a single picker row by press, Enter and Space while links and locked
   expect(picked).toHaveBeenCalledTimes(3);
 });
 
+it('gives the keyboard to the first of the rows that take the place of the row that has it, where they come for a row that stood for them', () => {
+  const place = (id: string, parentId: string | null, expandable = false): TreeRow<Thing> => ({ id, item: { name: id, mark: 0 }, parentId, depth: parentId === null ? 0 : 1, expandable, expanded: expandable });
+  const render_ = (rows: TreeRow<Thing>[]) => <Tree label="Things" rows={rows} onExpandedChange={() => undefined} nameOf={(thing) => thing.name} renderRow={(row) => <span>{row.item.name}</span>} />;
+  // A place that was opened shows a line for its children while they are read; the keyboard stepped down onto it.
+  const { rerender } = render(render_([place('place', null, true), place('loading', 'place'), place('after', null)]));
+  screen.getByRole('treeitem', { name: 'place' }).focus();
+  fireEvent.keyDown(document.activeElement as HTMLElement, { key: 'ArrowDown' });
+  expect(screen.getByRole('treeitem', { name: 'loading' })).toHaveFocus();
+  // The children come and the line goes: the keyboard stays in the tree, on the first of them.
+  rerender(render_([place('place', null, true), place('first', 'place'), place('second', 'place'), place('after', null)]));
+  expect(screen.getByRole('treeitem', { name: 'first' })).toHaveFocus();
+  // A row that was not the keyboard's goes without moving it.
+  screen.getByRole('treeitem', { name: 'after' }).focus();
+  rerender(render_([place('place', null, true), place('first', 'place'), place('after', null)]));
+  expect(screen.getByRole('treeitem', { name: 'after' })).toHaveFocus();
+});
+
 /** The things a tree is of, the same object for a row until its mark changes, as the tree of the left bar keeps them. */
 class Things {
   private readonly held = new Map<string, Thing>();

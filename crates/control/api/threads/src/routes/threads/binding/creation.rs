@@ -58,66 +58,19 @@ fn parts(permissions: &[Permission]) -> ShareParts {
     }
 }
 
-pub(super) async fn environment_readers(
+/// The two previews of a thread made here with the choices of `context`, asked together of one prospective thread: whether
+/// the readers it would let in may be given a view of the chosen environment (none when no environment exists yet), and
+/// what its creator may give of it to an agent.
+pub(super) async fn previews(
     conn: &mut Conn,
     principal: &Principal,
     parent: Id,
     context: &NodeBindingOptionsGetQuery,
     environment: Option<&environments::EnvironmentRow>,
-) -> ApiResult<Option<orch_api_contract::binding::EnvironmentReaderOffer>> {
-    let Some(environment) = environment.filter(|row| !row.id.is_nil()) else {
-        return Ok(None);
-    };
-    let topic_change = match context.topic_access {
-        None => None,
-        Some(NewNodeAccess::Defaults) => Some(orch_access_contract::pages::PageChange::default()),
-        Some(NewNodeAccess::Private) => Some(orch_access_contract::pages::PageChange {
-            whole: Some(orch_access_contract::pages::Whole::Private),
-            ..Default::default()
-        }),
-    };
-    let thread_change = super::super::make::page_of(context.thread_access.as_ref())?;
-    let policies = orch_engine::access::resource_sharing_policies(conn, environment.id)
-        .await
-        .map_err(ApiError::engine)?;
-    let result = orch_authz::creation::environment_reader_change(
-        conn,
-        principal,
-        parent,
-        topic_change.as_ref(),
-        thread_change.as_ref(),
-        environment.id,
-        &policies,
-    )
-    .await;
-    match result {
-        Ok(_) => Ok(Some(orch_api_contract::binding::EnvironmentReaderOffer {
-            allowed: true,
-            reason: None,
-        })),
-        Err(
-            orch_authz::pages::ChangeError::Denied(_)
-            | orch_authz::pages::ChangeError::Outside { .. }
-            | orch_authz::pages::ChangeError::Locked { .. }
-            | orch_authz::pages::ChangeError::ExternalLifetime { .. },
-        ) => Ok(Some(orch_api_contract::binding::EnvironmentReaderOffer {
-            allowed: false,
-            reason: Some(
-                "The environment's page does not allow giving its View doors to these readers"
-                    .into(),
-            ),
-        })),
-        Err(error) => Err(refusals::change_failed(conn, error).await),
-    }
-}
-
-pub(super) async fn availability(
-    conn: &mut Conn,
-    principal: &Principal,
-    parent: Id,
-    context: &NodeBindingOptionsGetQuery,
-    environment: Option<&environments::EnvironmentRow>,
-) -> ApiResult<AgentAccessAvailability> {
+) -> ApiResult<(
+    Option<orch_api_contract::binding::EnvironmentReaderOffer>,
+    AgentAccessAvailability,
+)> {
     let preset =
         setting::<AgentAccessChoice>(conn, Place::Node(parent), keys::THREADS_AGENT_ACCESS)
             .await
@@ -141,24 +94,55 @@ pub(super) async fn availability(
         .transpose()
         .map_err(ApiError::internal)?
         .unwrap_or_default();
-    let actual_environment = environment
-        .map(|environment| environment.id)
-        .filter(|id| !id.is_nil());
-    let projected = orch_authz::creation::agent_permissions(
+    let existing = environment.filter(|row| !row.id.is_nil());
+    let policies = match existing {
+        Some(row) => Some(
+            orch_engine::access::resource_sharing_policies(conn, row.id)
+                .await
+                .map_err(ApiError::engine)?,
+        ),
+        None => None,
+    };
+    let previews = orch_authz::creation::previews(
         conn,
         principal,
         parent,
         topic_change.as_ref(),
         thread_change.as_ref(),
         placement,
-        actual_environment,
+        existing
+            .zip(policies.as_ref())
+            .map(|(row, policies)| (row.id, policies)),
     )
     .await;
-    let projected = match projected {
-        Ok(projected) => projected,
+    let previews = match previews {
+        Ok(previews) => previews,
         Err(error) => return Err(refusals::change_failed(conn, error).await),
     };
-    Ok(offer(preset, projected))
+    let readers = match previews.readers {
+        None => None,
+        Some(Ok(_)) => Some(orch_api_contract::binding::EnvironmentReaderOffer {
+            allowed: true,
+            reason: None,
+        }),
+        Some(Err(
+            orch_authz::pages::ChangeError::Denied(_)
+            | orch_authz::pages::ChangeError::Outside { .. }
+            | orch_authz::pages::ChangeError::Locked { .. }
+            | orch_authz::pages::ChangeError::ExternalLifetime { .. },
+        )) => Some(orch_api_contract::binding::EnvironmentReaderOffer {
+            allowed: false,
+            reason: Some(
+                "The environment's page does not allow giving its View doors to these readers"
+                    .into(),
+            ),
+        }),
+        Some(Err(error)) => return Err(refusals::change_failed(conn, error).await),
+    };
+    match previews.agent {
+        Ok(projected) => Ok((readers, offer(preset, projected))),
+        Err(error) => Err(refusals::change_failed(conn, error).await),
+    }
 }
 
 /// An already-admitted fork/adoption preview uses its selected topic and prospective

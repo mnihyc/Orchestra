@@ -802,6 +802,42 @@ async fn a_connection_follows_sixty_four_feeds_and_not_a_sixty_fifth() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_person_with_several_tabs_that_each_follow_a_dozen_threads_is_never_refused() {
+    let rig = Rig::new().await;
+    let mut threads = Vec::new();
+    for k in 0..12 {
+        threads.push(rig.thread(&format!("Thread {k}")).await);
+    }
+    // Six tabs of one person, each following their feed, a page, the tree and a dozen threads.
+    let mut tabs = Vec::new();
+    for _ in 0..6 {
+        let mut client = Client::signed_in(rig.server.addr, &rig.token).await;
+        client.sub(1, "user", None).await;
+        client.until("subscribed").await;
+        for (k, thread) in threads.iter().enumerate() {
+            let id = 2 + k as i64;
+            client.sub(id, &format!("thread:{thread}"), None).await;
+            let seen = client.until("subscribed").await;
+            assert_eq!(seen.last().unwrap()["id"], id);
+        }
+        tabs.push(client);
+    }
+    assert_eq!(rig.server.realtime.subscriptions(), 6 * 13);
+    // A tab that goes from page to page keeps what it follows: the page it leaves is let go of.
+    let tab = &mut tabs[0];
+    for page in 0..200 {
+        let id = 100 + page;
+        tab.sub(id, &format!("thread:{}", threads[page as usize % 12]), None)
+            .await;
+        tab.until("subscribed").await;
+        tab.send(json!({ "op": "unsub", "id": id })).await;
+        tab.until("closed").await;
+    }
+    assert_eq!(rig.server.realtime.subscriptions(), 6 * 13);
+    rig.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_request_that_cannot_be_served_is_an_error_and_the_connection_stays_open() {
     let rig = Rig::new().await;
     let thread = rig.thread("Private").await;

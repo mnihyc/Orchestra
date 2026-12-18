@@ -449,6 +449,7 @@ async fn an_imported_thread_opens_and_syncs_without_an_agent_then_gets_its_first
                 arrangement: None,
                 model: Some(rig::MODEL.to_owned()),
                 effort: None,
+                pool_id: None,
             })
             .send()
             .await;

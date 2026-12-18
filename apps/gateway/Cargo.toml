@@ -17,6 +17,7 @@ anyhow.workspace = true
 clap.workspace = true
 orch-build-info.workspace = true
 orch-config.workspace = true
+orch-heap.workspace = true
 orch-gateway-core.workspace = true
 orch-pki.workspace = true
 orch-telemetry.workspace = true

@@ -29,6 +29,8 @@ export interface EditDialogProps {
   changed: boolean;
   /** Whether what is typed can be saved at all (a name is not empty, a text is valid). */
   valid?: boolean;
+  /** What the kind waits for while `valid` is false, in the words of the field's own label (`Give it a name`); a general sentence when it says nothing. */
+  waits?: string | undefined;
   /** What the save is under way for. */
   pending: boolean;
   /** What the save was refused with. */
@@ -43,8 +45,20 @@ export interface EditDialogProps {
   footerStart?: ReactNode;
 }
 
-export function EditDialog({ admin, title, submitLabel, description, changed, valid = true, pending, error, onSave, onClose, children, rest, footerStart }: EditDialogProps) {
+/** The quiet line at the footer's start that says what a blocked primary act waits for; the act carries the same sentence as its own reason. */
+export function FooterReason({ children }: { children: ReactNode }) {
+  return <span className="mr-auto min-w-0 flex-1 basis-full text-sm sm:basis-40 text-text-muted" data-footer-reason>{children}</span>;
+}
+
+/** Why the primary act of an edit or creation cannot be pressed yet, or nothing when it can. */
+export function blockedReason(t: (key: string) => string, changed: boolean, valid: boolean, waits?: string): string | undefined {
+  if (!valid) return waits ?? t('resources.edit.missing');
+  return changed ? undefined : t('resources.edit.unchanged');
+}
+
+export function EditDialog({ admin, title, submitLabel, description, changed, valid = true, waits, pending, error, onSave, onClose, children, rest, footerStart }: EditDialogProps) {
   const { t } = useTranslation();
+  const reason = pending ? undefined : blockedReason(t, changed, valid, waits);
   const stale = error instanceof ApiError && error.is('conflict.stale_revision');
   return (
     <Dialog
@@ -55,11 +69,12 @@ export function EditDialog({ admin, title, submitLabel, description, changed, va
       dismissible={!pending}
       footer={
         <>
+          {reason !== undefined && <FooterReason>{reason}</FooterReason>}
           {footerStart}
           <Button disabled={pending} onClick={onClose}>
             {t('common.cancel')}
           </Button>
-          <Button admin={admin} variant="primary" type="submit" form="edit-resource" pending={pending} blocked={!changed || !valid}>
+          <Button admin={admin} variant="primary" type="submit" form="edit-resource" pending={pending} blocked={!changed || !valid} reason={reason}>
             {submitLabel ?? t('resources.edit.save')}
           </Button>
         </>

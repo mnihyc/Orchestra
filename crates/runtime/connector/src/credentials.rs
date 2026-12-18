@@ -105,7 +105,14 @@ pub fn provider_ids(names: &[String]) -> Vec<Id> {
 pub struct SecretStore {
     dir: PathBuf,
     keys: Arc<Keys>,
+    /// A case holds the write of a record here.
+    #[cfg(test)]
+    before_put: std::sync::Mutex<Option<WriteHold>>,
 }
+
+/// What a case runs before a record is written.
+#[cfg(test)]
+type WriteHold = Arc<dyn Fn(&str) + Send + Sync>;
 
 impl std::fmt::Debug for SecretStore {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -140,7 +147,21 @@ impl SecretStore {
     pub fn open(data_dir: &Path, keys: Arc<Keys>) -> Result<Self, StoreError> {
         let dir = data_dir.join(STORE_DIR);
         make_private_directory(&dir)?;
-        Ok(Self { dir, keys })
+        Ok(Self {
+            dir,
+            keys,
+            #[cfg(test)]
+            before_put: std::sync::Mutex::new(None),
+        })
+    }
+
+    /// Calls `hold` with the name of each record before it is written: a case makes one write wait.
+    #[cfg(test)]
+    pub(crate) fn hold_writes(&self, hold: impl Fn(&str) + Send + Sync + 'static) {
+        *self
+            .before_put
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Arc::new(hold));
     }
 
     fn path(&self, name: &str) -> Result<PathBuf, StoreError> {
@@ -158,6 +179,17 @@ impl SecretStore {
     /// Keeps `value` under `name`, sealed to this machine's key, replacing what was there. The file is
     /// written whole beside its place and moved into it, so that it is never half written.
     pub fn put(&self, name: &str, value: &str) -> Result<(), StoreError> {
+        #[cfg(test)]
+        {
+            let hold = self
+                .before_put
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .clone();
+            if let Some(hold) = hold {
+                hold(name);
+            }
+        }
         let path = self.path(name)?;
         let sealed = self
             .keys

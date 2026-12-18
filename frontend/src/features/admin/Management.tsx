@@ -9,13 +9,15 @@
 import { useQuery } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { ShieldUser } from 'lucide-react';
-import { type ComponentType, lazy, type LazyExoticComponent, type ReactNode, Suspense } from 'react';
+import { type ReactNode, Suspense } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { meQuery } from '@/api/auth';
 import { AdminModeEnableAction, useAdminMode } from '@/features/access/AdminMode';
 import { isSection, sectionOf, type SectionId, type SectionProps } from '@/features/admin/sections';
 import { Storage } from '@/features/admin/Storage';
+import { BODIES } from '@/features/admin/sectionBodies';
+import { useArrived } from '@/features/files/lazy';
 import { useFrameReady } from '@/shell/FrameReadiness';
 import { SettingsFrame } from '@/features/settings/Frame';
 import { managementSections } from '@/features/settings/navigation';
@@ -26,35 +28,6 @@ import { EmptyState } from '@/ui/EmptyState';
 import { ErrorBoundary } from '@/ui/ErrorBoundary';
 import { ErrorState } from '@/ui/ErrorState';
 import { SkeletonRows } from '@/ui/Skeleton';
-
-type Body = LazyExoticComponent<ComponentType<SectionProps>>;
-
-/** Each section is its own chunk: Management is opened by few, and a chart library or a long form is not for the rest. */
-const BODIES: Record<Exclude<SectionId, 'storage'>, Body> = {
-  system: lazy(() => import('@/features/admin/System').then((module) => ({ default: module.System }))),
-  overview: lazy(() => import('@/features/admin/Overview').then((module) => ({ default: module.Overview }))),
-  tokens: lazy(() => import('@/features/admin/Tokens').then((module) => ({ default: module.Tokens }))),
-  users: lazy(() => import('@/features/admin/Users').then((module) => ({ default: module.Users }))),
-  orgs: lazy(() => import('@/features/admin/Organizations').then((module) => ({ default: module.Organizations }))),
-  everything: lazy(() => import('@/features/admin/Everything').then((module) => ({ default: module.Everything }))),
-  'sign-in': lazy(() => import('@/features/admin/SignIn').then((module) => ({ default: module.SignIn }))),
-  email: lazy(() => import('@/features/admin/Channels').then((module) => ({ default: module.Channels }))),
-  hosts: lazy(() => import('@/features/admin/Hosts').then((module) => ({ default: module.Hosts }))),
-  gateways: lazy(() => import('@/features/admin/Gateways').then((module) => ({ default: module.Gateways }))),
-  runtimes: lazy(() => import('@/features/admin/Runtimes').then((module) => ({ default: module.Runtimes }))),
-  templates: lazy(() => import('@/features/admin/Templates').then((module) => ({ default: module.Templates }))),
-  mcp: lazy(() => import('@/features/admin/Mcp').then((module) => ({ default: module.Mcp }))),
-  capabilities: lazy(() => import('@/features/admin/Capabilities').then((module) => ({ default: module.Capabilities }))),
-  harnesses: lazy(() => import('@/features/admin/Harnesses').then((module) => ({ default: module.Harnesses }))),
-  agents: lazy(() => import('@/features/admin/Agents').then((module) => ({ default: module.Agents }))),
-  plugins: lazy(() => import('@/features/admin/Plugins').then((module) => ({ default: module.Plugins }))),
-  defaults: lazy(() => import('@/features/admin/AccessDefaults').then((module) => ({ default: module.AccessDefaults }))),
-  rates: lazy(() => import('@/features/admin/Rates').then((module) => ({ default: module.Rates }))),
-  settings: lazy(() => import('@/features/admin/Settings').then((module) => ({ default: module.Settings }))),
-  'semantic-search': lazy(() => import('@/features/admin/SemanticSearch').then((module) => ({ default: module.SemanticSearch }))),
-  pki: lazy(() => import('@/features/admin/Pki').then((module) => ({ default: module.Pki }))),
-  audit: lazy(() => import('@/features/admin/Audit').then((module) => ({ default: module.Audit }))),
-};
 
 /** What a person who is no system admin reads at the address of Management. */
 function Refusal() {
@@ -88,6 +61,10 @@ export function Management({ section, search, onSearch }: ManagementProps) {
   const ready = useFrameReady();
   const id: SectionId = isSection(section) ? section : 'overview';
   const { icon: Icon } = sectionOf(id);
+  const body = id === 'storage' ? null : BODIES[id];
+  // The section is drawn once its code is here, and a skeleton of Management's own stands in its place until then: through Suspense's
+  // fallback the section came 300 ms after the fallback (React holds the reveal back), though its code had long arrived.
+  const arrived = useArrived(body);
   const allowed = me.data?.is_system_admin === true && mode.data?.as_admin === true;
   // The title bar: Management, then the section in view; the way back to the first section is its first step.
   useScreenHeading(
@@ -122,5 +99,5 @@ export function Management({ section, search, onSearch }: ManagementProps) {
       : frame} />;
   }
   const Body = BODIES[id];
-  return frame(<Body search={search} onSearch={onSearch} />);
+  return frame(arrived ? <Body search={search} onSearch={onSearch} /> : <SkeletonRows rows={6} />);
 }

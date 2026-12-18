@@ -3,7 +3,8 @@
 //!
 //! - A thread worker sends an input (a `#!fake` script that thinks, plans, runs, edits and answers, with pauses that
 //!   stand for a model's time), waits on its person's socket for the turn to end, pauses as a person does, and sends
-//!   the next. Each person keeps one socket that follows all their threads, as a tab does.
+//!   the next. A person keeps one socket for each dozen of their threads, as a tab is kept for each dozen threads
+//!   a person follows (a connection follows at most 64 feeds).
 //! - A browser is a person with a socket of their own: it opens a page (all the reads the web application makes for
 //!   it, at once), follows the page's feed while it reads, and goes on to another page. Now and then it writes in a
 //!   document (a block, or an answer in a discussion) and types a name into the finder.
@@ -50,6 +51,22 @@ pub struct DriveOptions {
 }
 
 type Shared = Arc<Ctx>;
+
+/// How many threads a person follows in one tab: a dozen at once is what one person works in, and a connection follows
+/// at most 64 feeds (an administrator who made most of a hundred threads has more than that to follow).
+const THREADS_PER_TAB: usize = 12;
+
+/// The tabs of the threads' people: each person's threads in tabs of at most [`THREADS_PER_TAB`].
+fn tabs(owners: &BTreeMap<Option<usize>, Vec<usize>>) -> Vec<(Option<usize>, &[usize])> {
+    owners
+        .iter()
+        .flat_map(|(owner, threads)| {
+            threads
+                .chunks(THREADS_PER_TAB)
+                .map(move |tab| (*owner, tab))
+        })
+        .collect()
+}
 
 struct Ctx {
     api: Arc<Api>,
@@ -146,7 +163,7 @@ pub async fn drive(
         for (i, t) in ctx.state.threads.iter().enumerate() {
             owners.entry(t.owner).or_default().push(i);
         }
-        for (owner, threads) in owners {
+        for (owner, tab) in tabs(&owners) {
             let person = owner.map_or_else(|| ctx.admin.clone(), |p| ctx.people[p].clone());
             let socket = feed::open(
                 ctx.o.ws.clone(),
@@ -154,14 +171,14 @@ pub async fn drive(
                 ctx.books.clone(),
                 stop.clone(),
             );
-            for (k, t) in threads.iter().enumerate() {
+            for (k, t) in tab.iter().enumerate() {
                 socket.sub(
                     k as i64 + 1,
                     &format!("thread:{}", ctx.state.threads[*t].id),
                 );
             }
-            for t in threads {
-                tasks.spawn(thread_worker(ctx.clone(), t, person.clone()));
+            for t in tab {
+                tasks.spawn(thread_worker(ctx.clone(), *t, person.clone()));
             }
             work_sockets.push(socket);
         }
@@ -249,7 +266,16 @@ pub async fn drive(
     };
     let slow = match (before, ctx.o.database_url.as_deref()) {
         (Some(before), Some(url)) => match statements::snapshot(url).await {
-            Ok(after) => Some(statements::slow(&before, &after, ctx.o.slow_ms)),
+            Ok(after) => {
+                let evicted = before.evictions_until(&after);
+                if evicted > 0 {
+                    rec.note(format!(
+                        "pg_stat_statements put out {evicted} entries during the window: a statement it made again is counted whole, \
+                         so the counts of the statements that were not in its first reading may include time before the window"
+                    ));
+                }
+                Some(statements::slow(&before, &after, ctx.o.slow_ms))
+            }
             Err(e) => {
                 rec.note(format!("the statements cannot be read at the end: {e:#}"));
                 None
@@ -862,5 +888,31 @@ async fn searcher(ctx: Shared, s: usize) {
         if !rest(&ctx.stop, rng.around(Duration::from_secs(3))).await {
             return;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_person_with_many_threads_follows_them_in_several_tabs() {
+        let mut owners = BTreeMap::new();
+        owners.insert(None, (0..72).collect::<Vec<usize>>());
+        owners.insert(Some(3), (72..80).collect());
+        let tabs = tabs(&owners);
+        assert!(tabs.iter().all(|(_, tab)| tab.len() <= THREADS_PER_TAB));
+        // The administrator's 72 threads are six tabs; the other person's eight are one; none is left out or twice in.
+        assert_eq!(tabs.iter().filter(|(owner, _)| owner.is_none()).count(), 6);
+        assert_eq!(
+            tabs.iter().filter(|(owner, _)| *owner == Some(3)).count(),
+            1
+        );
+        let mut all: Vec<usize> = tabs
+            .iter()
+            .flat_map(|(_, tab)| tab.iter().copied())
+            .collect();
+        all.sort_unstable();
+        assert_eq!(all, (0..80).collect::<Vec<usize>>());
     }
 }

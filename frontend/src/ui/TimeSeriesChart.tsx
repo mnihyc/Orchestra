@@ -174,7 +174,7 @@ export function TimeSeriesChart({ label, lines, format, from, to, words, empty, 
     const element = host.current;
     if (element === null || !ready) return;
     let cancelled = false;
-    void Promise.all([import('uplot'), import('uplot/dist/uPlot.min.css')]).then(([module]) => {
+    void Promise.all([import(/* first-screen: /admin/overview */ 'uplot'), import(/* first-screen: /admin/overview */ 'uplot/dist/uPlot.min.css')]).then(([module]) => {
       if (cancelled) return;
       const UPlot = module.default;
       const colors = readColors(element);

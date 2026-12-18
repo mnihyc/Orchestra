@@ -536,7 +536,7 @@ export function AddModelDialog({ provider, onClose }: { provider: Provider; onCl
           }}
           faults={{ ...refused.faults, ...faults }}
           disabled={add.isPending}
-          otherGroups={groupsOf(provider.models).map((group) => group.name)}
+          otherGroups={(provider.model_groups ?? groupsOf(provider.models)).map((group) => group.name)}
           reported={reported}
           provider={provider}
         />
@@ -594,7 +594,7 @@ export function ModelEditorDialog({ provider, model: initialModel, onClose, prop
           }}
           faults={{ ...refused.faults, ...faults }}
           disabled={save.isPending}
-          otherGroups={groupsOf(provider.models).map((group) => group.name)}
+          otherGroups={(provider.model_groups ?? groupsOf(provider.models)).map((group) => group.name)}
           limits={<ModelLimits provider={provider} model={model} />}
           reported={reported}
           provider={provider}

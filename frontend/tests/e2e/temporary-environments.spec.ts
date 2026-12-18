@@ -5,7 +5,7 @@ import { bodySent, ACME, scenario, signIn, arrived, mainArea } from './support.t
 import { id, KIND } from '../doubles/fixtures.ts';
 import { requestsOf, setDefaults } from './start-support.ts';
 
-const DOUBLE=`http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '41871'}`;
+const DOUBLE=`http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '31871'}`;
 async function warning(environment:string):Promise<void> {
   const response=await fetch(`${DOUBLE}/__double/resources/temporary-warning`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:environment})});
   if(!response.ok) throw new Error(`the warning was refused: ${response.status}`);
@@ -103,7 +103,9 @@ test('a new thread can choose disposable work without changing the topics lastin
   await mainArea(page).getByRole('tab',{name:/^Threads/}).click();
   await page.getByRole('tabpanel',{name:/^Threads/}).getByRole('button',{name:'New thread',exact:true}).click();
   const dialog=page.getByRole('dialog',{name:'New thread in Fix login'});
-  await dialog.getByRole('radio',{name:'Create new',exact:true}).click();
+  // Where a thread runs is one compact field since 53a65218ab; its first row makes a new environment.
+  await dialog.getByRole('combobox',{name:'Where it runs',exact:true}).click();
+  await page.getByRole('option',{name:'New environment…',exact:true}).click();
   await dialog.getByRole('switch',{name:'Temporary',exact:true}).click();
   await dialog.getByRole('button',{name:'Create thread',exact:true}).click();
   await expect(page).toHaveURL(/\/thread\//);

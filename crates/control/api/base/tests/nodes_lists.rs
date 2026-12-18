@@ -12,10 +12,11 @@ mod support;
 use crate::support::FullArchiveReply as _;
 use orch_api_contract::common::{ErrorCode, PageQuery};
 use orch_api_contract::nodes::{
-    ActivityKind, ArchivedFilter, NewNodeAccess, Node, NodeActivityList, NodeActivityListQuery,
-    NodeAuditList, NodeAuditListQuery, NodeUpdate, NodeUpdateBody, OrgTreeGet, OrgTreeGetQuery,
-    ProjectCreate, ProjectCreateBody, SharedList, SharedListItem, TREE_SYNC_MAX_CHANGES, TopicList,
-    TopicListQuery, TopicSort, TopicStatus, TopicStatusFilter, TopicUpdate, TopicUpdateBody,
+    ActivityKind, ArchivedFilter, HierarchySort, NewNodeAccess, Node, NodeActivityList,
+    NodeActivityListQuery, NodeAuditList, NodeAuditListQuery, NodeUpdate, NodeUpdateBody,
+    OrgTreeGet, OrgTreeGetQuery, ProjectCreate, ProjectCreateBody, SharedList, SharedListItem,
+    TREE_SYNC_MAX_CHANGES, TopicList, TopicListQuery, TopicSort, TopicStatus, TopicStatusFilter,
+    TopicUpdate, TopicUpdateBody,
 };
 use orch_db::queries::access::testing as access_rows;
 use orch_db::queries::hierarchy;
@@ -48,6 +49,218 @@ async fn tree(world: &World) -> Tree {
         acme: acme.base.id,
         web: web.base.id,
         topics,
+    }
+}
+
+#[tokio::test]
+async fn a_branch_read_brings_the_first_pages_of_its_open_places_as_their_own_reads_answer() {
+    let world = World::new().await;
+    let t = tree(&world).await;
+    let read = |query: OrgTreeGetQuery| {
+        world
+            .app
+            .call(OrgTreeGet, &[&t.acme])
+            .token(&t.dan.token)
+            .query(&query)
+            .send()
+    };
+    let ids = |page: &orch_api_contract::nodes::OrgTreeGetReply| {
+        page.readable().iter().map(|row| row.id).collect::<Vec<_>>()
+    };
+    let other = make_org(&world, &t.boss, "Elsewhere", "elsewhere").await;
+    let outside = make_project(&world, &t.boss, other.base.id, "Outside").await;
+    // Web is named twice and counts once; a place of another org is left out.
+    let together = read(OrgTreeGetQuery {
+        parent_id: Some(t.acme),
+        open: Some(format!(
+            "{},{}, {},{}",
+            t.web, t.topics[0], t.web, outside.base.id
+        )),
+        ..Default::default()
+    })
+    .await
+    .ok();
+    let alone = |parent: Id| {
+        read(OrgTreeGetQuery {
+            parent_id: Some(parent),
+            ..Default::default()
+        })
+    };
+    let root = alone(t.acme).await.ok();
+    let web = alone(t.web).await.ok();
+    let topic = alone(t.topics[0]).await.ok();
+    assert_eq!(ids(&together), ids(&root));
+    assert_eq!(
+        together
+            .open
+            .iter()
+            .map(|page| page.parent_id)
+            .collect::<Vec<_>>(),
+        vec![t.web, t.topics[0]]
+    );
+    for (open, own) in together.open.iter().zip([&web, &topic]) {
+        assert_eq!(ids(&open.page), ids(own));
+        assert_eq!(open.page.page_size, own.page_size);
+        assert_eq!(open.page.next_cursor.is_some(), own.next_cursor.is_some());
+        assert!(open.page.open.is_empty());
+        assert!(
+            open.page.feed.is_some(),
+            "each page keeps its own live window"
+        );
+    }
+    assert_eq!(ids(&together.open[0].page).len(), 2);
+    // Only a branch's first page takes open places.
+    for refused in [
+        OrgTreeGetQuery {
+            open: Some(t.web.to_string()),
+            ..Default::default()
+        },
+        OrgTreeGetQuery {
+            parent_id: Some(t.acme),
+            since: Some(together.seq),
+            open: Some(t.web.to_string()),
+            ..Default::default()
+        },
+        OrgTreeGetQuery {
+            parent_id: Some(t.acme),
+            open: Some("not-an-id".into()),
+            ..Default::default()
+        },
+    ] {
+        assert_eq!(
+            read(refused).await.problem().code,
+            ErrorCode::RequestInvalid
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_small_trees_first_visit_brings_the_pages_of_the_kinds_it_opens_with_the_roots_first_page()
+ {
+    let world = World::new().await;
+    let t = tree(&world).await;
+    let read = |query: OrgTreeGetQuery| {
+        world
+            .app
+            .call(OrgTreeGet, &[&t.acme])
+            .token(&t.dan.token)
+            .query(&query)
+            .send()
+    };
+    let first = |kinds: &str| OrgTreeGetQuery {
+        parent_id: Some(t.acme),
+        open_kinds: Some(kinds.into()),
+        ..Default::default()
+    };
+    let opened = |reply: &orch_api_contract::nodes::OrgTreeGetReply| {
+        reply
+            .open
+            .iter()
+            .map(|page| page.parent_id)
+            .collect::<Vec<_>>()
+    };
+    // Orgs and projects open on a first visit: Web's page comes, with its two topics; topics are not opened.
+    let projects = read(first("org,project")).await.ok();
+    let opened_ids = opened(&projects);
+    assert!(opened_ids.contains(&t.web));
+    assert!(!opened_ids.iter().any(|id| t.topics.contains(id)));
+    // Each page holds the children of its own place.
+    for page in &projects.open {
+        assert!(
+            page.page
+                .readable()
+                .iter()
+                .all(|row| row.parent_id == Some(page.parent_id))
+        );
+    }
+    let web = projects
+        .open
+        .iter()
+        .find(|page| page.parent_id == t.web)
+        .unwrap();
+    assert_eq!(web.page.readable().len(), 2);
+    // Each kind found below is opened in turn, level by level: Web, then both of its topics.
+    let deeper = opened(&read(first("project,topic")).await.ok());
+    for id in [t.web, t.topics[0], t.topics[1]] {
+        assert!(deeper.contains(&id), "{id} is opened");
+    }
+    assert!(
+        deeper.iter().position(|id| *id == t.web) < deeper.iter().position(|id| *id == t.topics[0]),
+        "a place is opened after the place it stands in"
+    );
+    // Only the root's own first page takes kinds.
+    for refused in [
+        OrgTreeGetQuery {
+            parent_id: Some(t.web),
+            open_kinds: Some("project".into()),
+            ..Default::default()
+        },
+        OrgTreeGetQuery {
+            parent_id: Some(t.acme),
+            open_kinds: Some("galaxy".into()),
+            ..Default::default()
+        },
+    ] {
+        assert_eq!(
+            read(refused).await.problem().code,
+            ErrorCode::RequestInvalid
+        );
+    }
+}
+
+/// How many times a statement that has `words` in it ran.
+fn ran(work: &support::QueryMeasurements, words: &str) -> usize {
+    work.statements
+        .iter()
+        .filter(|(sql, _)| sql.contains(words))
+        .map(|(_, reads)| reads.statements)
+        .sum()
+}
+
+#[tokio::test]
+async fn the_pages_a_first_visit_opens_beside_the_roots_ask_for_the_org_and_the_order_once_between_them()
+ {
+    let world = World::new().await;
+    let t = tree(&world).await;
+    let read = |opens: Option<&str>| {
+        let query = OrgTreeGetQuery {
+            parent_id: Some(t.acme),
+            sort: Some(HierarchySort::Navigation),
+            open_kinds: opens.map(Into::into),
+            ..Default::default()
+        };
+        let call = world
+            .app
+            .call(OrgTreeGet, &[&t.acme])
+            .token(&t.dan.token)
+            .query(&query)
+            .send();
+        Statements::queries(call)
+    };
+    let (alone, one_page) = read(None).await;
+    assert!(alone.ok().open.is_empty());
+    let (together, pages) = read(Some("org,project")).await;
+    let together = together.ok();
+    assert!(
+        together.open.iter().any(|page| page.parent_id == t.web),
+        "Web's page comes with the root's"
+    );
+    // What each page asks first about the tree is asked once for the request, not once for each page it carries.
+    for (what, words) in [
+        ("the org the read is of", "FROM orgs WHERE node_id = $1"),
+        (
+            "the order the sidebar chose",
+            "FROM user_state WHERE user_id=$1 AND key=$2",
+        ),
+        ("how far the tree has changed", "SELECT tree_seq FROM orgs"),
+    ] {
+        assert_eq!(
+            ran(&pages, words),
+            ran(&one_page, words),
+            "{what} was read {} times for the root's page and {} for its pages together: {words}",
+            ran(&one_page, words),
+            ran(&pages, words)
+        );
     }
 }
 
@@ -1944,8 +2157,11 @@ async fn a_full_browsed_page_does_not_probe_each_quiet_place_in_separate_stateme
         .expect("the native opening supplies its actual page default");
     sqlx::query("INSERT INTO nodes(id,kind,parent_id,org_id,path,name,owner_id,created_by,created_at,updated_at)
         SELECT id,'project',$1,$1,ARRAY[$1,id],'Quiet witness ' || n,$2,$2,$3,$3
-        FROM (SELECT gen_random_uuid() id,n FROM generate_series(1,$4::bigint) n) made")
-        .bind(t.acme).bind(t.boss.id()).bind(world.now()).bind(limit+1)
+        FROM unnest($4::uuid[]) WITH ORDINALITY made(id,n)")
+        // Time-ordered identifiers like the other places', so that these never sort before the tree's own: the
+        // first child of the org, which its fold probes, is then the same place on every run.
+        .bind(t.acme).bind(t.boss.id()).bind(world.now())
+        .bind((0..=limit).map(|_| orch_types::new_id()).collect::<Vec<_>>())
         .execute(&mut *world.conn().await).await.unwrap();
     let small_query = OrgTreeGetQuery {
         limit: Some(1),
