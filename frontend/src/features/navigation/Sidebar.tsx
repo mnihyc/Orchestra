@@ -29,6 +29,7 @@ import { type DragEvent, Fragment, type ReactNode, useCallback, useEffect, useMe
 import { useTranslation } from 'react-i18next';
 import { choiceOption } from '@/i18n/choices';
 import { useStore } from 'zustand';
+import { useStoreWithEqualityFn } from 'zustand/traditional';
 
 import { orgChatsQuery } from '@/api/chats';
 import { useParticipationCopy } from '@/features/access/ParticipationFilter';
@@ -40,13 +41,17 @@ import { read as readChat } from '@/features/chat/acts';
 import { useOpenPath } from '@/features/chat/open';
 import { type Command, registerCommands } from '@/features/finder/commands';
 import { useShowArchived } from '@/features/navigation/archived';
-import { attentionWriter, isUnread, reloadAttention, useAttention, useAttentionFeed } from '@/features/navigation/attention';
+import { type Attention, attentionWriter, isUnread, reloadAttention, useAttention, useAttentionFeed } from '@/features/navigation/attention';
 import {
+  addressedWay,
+  beginningGone,
   beginningOf,
   liesIn,
   othersFolded,
   placeAbove,
   projectOf,
+  FIRST_VISIT_KINDS,
+  openAheadOf,
   readBeginning,
   readOpen,
   useTreeActs,
@@ -102,9 +107,9 @@ import { useAppearance } from '@/lib/appearance';
 import { readViewChoice, writeViewChoice, useViewChoice } from '@/lib/viewChoices';
 import { holds } from '@/lib/permissions';
 import { useNavigationReadsReady } from '@/shell/useThreadOpeningPaint';
-import { reloadOrgTree, useOrgTreeFeed, useScopedTreeBranches, loadMoreTree } from '@/realtime/live';
+import { openOrgTreeAhead, reloadOrgTree, useOrgTreeFeed, useScopedTreeBranches, loadMoreTree } from '@/realtime/live';
 import { useChatStates } from '@/realtime/stores/chat';
-import { pathTo, useOrgTree } from '@/realtime/stores/tree';
+import { pathTo, useOrgStructure, useTreeStore } from '@/realtime/stores/tree';
 import { useActionKeys, useKeyAction } from '@/shell/keys';
 import { railOrgs, selectOrg, useSelectedOrg } from '@/shell/org';
 import { useCurrentHeading } from '@/shell/screen';
@@ -118,6 +123,7 @@ import { NodeIcon } from '@/ui/NodeIcon';
 import { SkeletonRows } from '@/ui/Skeleton';
 import { StatusDot } from '@/ui/StatusDot';
 import { Pagination } from '@/ui/Pagination';
+import { reachRow } from '@/ui/Tree';
 import { toast } from '@/ui/Toast';
 import type { ViewMenuProps } from '@/features/workbench/views';
 import { useViewShown } from '@/features/workbench/viewOpening';
@@ -165,8 +171,9 @@ function Needs({ needs }: { needs: SectionNeeds }) {
 }
 
 /** One place the person starred or opened lately: its icon, its name, and the place it lies in, quietly. A starred one is dragged as the shortcut it is. */
-function ShortcutRow({ place, color, where, needs, shortcut }: { place: PlaceRef; color: number | null; where: RowPlaceValue | null; needs: SectionNeeds; shortcut?: ShortcutRecord }) {
+function ShortcutRow({ place, color, where, orgId, standing, shortcut }: { place: PlaceRef; color: number | null; where: RowPlaceValue | null; orgId: string | null; standing: NeedsStanding; shortcut?: ShortcutRecord }) {
   const { t } = useTranslation();
+  const needs = useNeeds(orgId, useMemo(() => [place.id], [place.id]), true, standing);
   const kind = kindWord(place);
   const carry = shortcut === undefined ? undefined : (event: DragEvent) => {
     event.dataTransfer.setData(DRAGGED_SHORTCUT, JSON.stringify({ id: shortcut.id, name: place.name, from: null }));
@@ -296,7 +303,23 @@ function TreeKeys({ up, only, narrow }: { up: () => boolean; only: () => boolean
 const OVER_THE_PAGE = '[role="dialog"], [role="alertdialog"], [role="menu"]';
 
 const NO_NEEDS: SectionNeeds = { unread: false, waiting: 0, mentions: 0 };
+const NO_IDS: readonly string[] = [];
+const NO_ROWS = { nodes: new Map<string, TreeNode>() };
+
+/** What a reader has read and chose to see, which says what needs a look. */
+interface NeedsStanding { attention: Attention; showArchived: boolean; chats: ChatStanding }
+
+const sameNeeds = (one: SectionNeeds, other: SectionNeeds) => one.unread === other.unread && one.waiting === other.waiting && one.mentions === other.mentions;
+
+/**
+ * What needs a look in some places and what lies in them, read from the tree as it stands and drawn again only when that changes:
+ * a thread far from them changing its state leaves it as it was.
+ */
+function useNeeds(orgId: string | null, ids: readonly string[], on: boolean, { attention, showArchived, chats }: NeedsStanding): SectionNeeds {
+  return useStoreWithEqualityFn(useTreeStore, (state) => (on && orgId !== null ? needsOf(state.byOrg.get(orgId) ?? NO_ROWS, ids, attention, showArchived, chats) : NO_NEEDS), sameNeeds);
+}
 const NO_GROUPS: readonly GroupChat[] = [];
+const NO_KINDS: readonly string[] = [];
 
 interface Shortcut {
   place: PlaceRef;
@@ -355,7 +378,8 @@ function NavigationBody({ orgId }: { orgId: string | null }) {
   const locale = useAppearance((state) => state.locale);
   const orgs = useQuery(orgsQuery);
   const person = useQuery(meQuery).data;
-  const ownOrgs = railOrgs(orgs.data ?? [], person);
+  // The same list while the orgs and the person are the same: the org switcher is not drawn again for a change of the tree.
+  const ownOrgs = useMemo(() => railOrgs(orgs.data ?? [], person), [orgs.data, person]);
   const selected = useSelectedOrg((state) => state.orgId);
   const heading = useCurrentHeading(true, ({ nodeId, path }) => ({ nodeId, path }));
   const preferences = useSidebarPreferences();
@@ -391,11 +415,23 @@ function NavigationBody({ orgId }: { orgId: string | null }) {
     if (orgId !== null && orgId !== selected) selectOrg(userId, orgId);
   }, [orgId, selected, userId]);
 
+  // Before the tree's first read starts: the places on the way to what the page shows, and the places this device
+  // keeps open or a first visit's kinds, come with it.
+  const wayAhead = (heading?.path ?? []).filter((place) => !place.redacted && place.id !== orgId && place.id !== heading?.nodeId).map((place) => place.id).join(',');
+  useEffect(() => {
+    if (!shown || orgId === null) return;
+    const open = openAheadOf(userId, orgId);
+    openOrgTreeAhead(orgId, { places: [...new Set([...wayAhead.split(',').filter((id) => id !== ''), ...open.places])], kinds: open.kinds });
+  }, [shown, orgId, userId, wayAhead]);
   useOrgTreeFeed(shown ? orgId : null,treeOrder.revision);
   useAttentionFeed(shown ? orgId : null);
-  const tree = useOrgTree(orgId);
+  // The tree as it was when its structure last changed: what is laid out is read from it, and a thread changing its state far from
+  // view does not draw this bar again (a row reads its own state). Where the layout depends on what the work is, the tree is read as it stands.
+  const tree = useOrgStructure(orgId, preferences.hideDone || preferences.participating === true || sortedBy.by === 'changed' || arrangement === 'recent');
+  const liveTree = useCallback(() => (orgId === null ? undefined : useTreeStore.getState().byOrg.get(orgId)) ?? tree, [orgId, tree]);
   const attention = useAttention(orgId);
-  const currentId = heading?.nodeId ?? null;
+  // A place of another org (a Usage scope chosen under an administrator's reach, say) is not in this org's tree, and the tree is not asked to show the way to it.
+  const currentId = heading?.nodeId !== undefined && (heading.path === undefined || heading.path.length === 0 || heading.path.some((place) => place.id === orgId)) ? heading.nodeId : null;
   const currentDoc = useRouterState({ select: (state) => DOCUMENT_ADDRESS.exec(state.location.pathname)?.[1] ?? null });
   // The thread in view by its address: its screen says what it is only once it has read it, and a key pressed before that still starts from it.
   const currentThread = useRouterState({ select: (state) => THREAD_ADDRESS.exec(state.location.pathname)?.[1] ?? null });
@@ -459,13 +495,17 @@ function NavigationBody({ orgId }: { orgId: string | null }) {
   // An unchosen way is revealed on arrival; a deliberate fold waits for the person to open it.
   const [revealed, setRevealed] = useState<string | null>(null);
   const arrived = orgId === null || here === null || !tree.loaded ? null : `${orgId}:${here}:${besideInView ? 'beside' : ''}`;
-  if (arrived !== null && arrived !== revealed && orgId !== null && here !== null) {
-    setRevealed(arrived);
-    const next = wayOpened(tree, expanded, here, besideInView);
+  // The one rule of a reveal: the way to the place is opened, except where the person folded a place on purpose.
+  const revealWay = useCallback((nodeId: string, itself: boolean) => {
+    const next = wayOpened(tree, expanded, nodeId, itself);
     for (const id of next) {
       if (!expanded.has(id) && !readViewChoice<boolean>(userId, 'navigation', 'treeExpanded', true, `${orgId}:${id}`)) next.delete(id);
     }
-    if (next.size !== expanded.size) setOpened({ orgId, ids: next });
+    if (orgId !== null && next.size !== expanded.size) setOpened({ orgId, ids: next });
+  }, [tree, expanded, userId, orgId]);
+  if (arrived !== null && arrived !== revealed && orgId !== null && here !== null) {
+    setRevealed(arrived);
+    revealWay(here, besideInView);
   }
 
   // ---------------------------------------------------------------- where the tree begins
@@ -492,8 +532,14 @@ function NavigationBody({ orgId }: { orgId: string | null }) {
     },
     [orgId, projectsFolded, setFolded],
   );
-  // A place that is gone narrows nothing, and does not narrow the tree again by itself if it comes back.
-  if (orgId !== null && tree.loaded && wanted !== null && beginning === null) setBegun({ orgId, nodeId: null });
+  // A place that is gone narrows nothing, and does not narrow the tree again by itself if it comes back. A place that has not been read yet is not gone:
+  // the tree shows everything until it is, and begins there then (a page that opens before the places this device keeps open have come must not forget it).
+  // One the tree has had a row of and has no more is gone, however the tree lost it (a deletion may take the row out, or only mark it).
+  const [met, setMet] = useState<string | null>(null);
+  const hasWanted = wanted !== null && tree.nodes.has(wanted);
+  if (hasWanted && met !== wanted) setMet(wanted);
+  const vanished = wanted !== null && met === wanted && !hasWanted;
+  if (orgId !== null && tree.loaded && wanted !== null && beginning === null && (vanished || beginningGone(tree, orgId, wanted, showArchived.value))) setBegun({ orgId, nodeId: null });
   // Where the reader put the beginning in this page is where the device begins next time.
   useEffect(() => {
     if (begun !== null) writeBeginning(userId, begun.orgId, begun.nodeId);
@@ -537,23 +583,24 @@ function NavigationBody({ orgId }: { orgId: string | null }) {
   // What the reader typed to narrow the tree by a name.
   const [filter, setFilter] = useState('');
   // The opening already names the readable parents of the addressed thread.
-  const addressBranches: string[] = [];
   const path = heading?.path;
-  if (shown && currentThread !== null && currentThread === currentId && orgId !== null && !tree.nodes.has(currentThread)
-      && path?.[0]?.id === orgId && path.at(-1)?.id === currentId) {
-    for (const ancestor of path.slice(0, -1)) {
-      if (ancestor.redacted || !readViewChoice<boolean>(userId, 'navigation', 'treeExpanded', true, `${orgId}:${ancestor.id}`)) break;
-      if (ancestor.id !== orgId) addressBranches.push(ancestor.id);
-    }
-  }
-  useScopedTreeBranches(shown?orgId:null,expanded,currentId??currentThread,filter,addressBranches);
+  const addressBranches = shown && currentThread !== null && currentThread === currentId && orgId !== null && !tree.nodes.has(currentThread)
+    && path?.[0]?.id === orgId && path.at(-1)?.id === currentId ? addressedWay(userId, orgId, path) : [];
+  // A first visit (nothing kept on this device, nothing opened here yet) opens a small tree's orgs and projects: the
+  // tree's first read brings their pages at once.
+  useScopedTreeBranches(shown?orgId:null,expanded,currentId??currentThread,filter,addressBranches,keptOpen===null&&opened?.orgId!==orgId?FIRST_VISIT_KINDS:NO_KINDS);
 
   const filterField = useRef<HTMLInputElement>(null);
   // Once the rows are drawn again, the tree's own row takes the keyboard.
   const toFirstRow = () => requestAnimationFrame(() => bar.current?.querySelector<HTMLElement>('[role="treeitem"][tabindex="0"]')?.focus());
 
   // The documents beside the places that are open, asked for only where documents stand in the tree.
-  const showsDocs = shown && arrangement === 'tree' && show.documents && !projectsFolded;
+  // An address that names a conversation opens the way to it (its own place and the places above), so the documents beside
+  // those places are asked once the way is known, in one batch, and not once for the places open before it and again for
+  // the ones it opens.
+  const awaitsWay = currentThread !== null && currentThread === currentId && orgId !== null && !tree.nodes.has(currentThread)
+    && !tree.hidden?.has(currentThread) && tree.error === null && heading?.path?.at(-1)?.id === currentId;
+  const showsDocs = shown && arrangement === 'tree' && show.documents && !projectsFolded && !awaitsWay;
   const docs = useTreeDocsOf(
     useMemo(() => (showsDocs && rootId !== null ? placesWithDocs(tree, rootId, expanded, show.threads) : ''), [showsDocs, tree, rootId, expanded, show.threads]),
   );
@@ -672,36 +719,41 @@ function NavigationBody({ orgId }: { orgId: string | null }) {
     return found.slice(0, RECENT_ROWS);
   }, [names.isSuccess, names.isError, names.data, seen, tree, orgId, currentId, currentDoc]);
 
-  // What lies under what is worked out once for a tree, and only when something asks.
-  const below = useMemo(() => {
-    let held: Below | null = null;
-    return () => (held ??= belowOf(tree.nodes));
-  }, [tree.nodes]);
+  // What needs a look in some places is asked of the tree as it stands, at the time of asking.
   const needsIn = useCallback(
-    (ids: readonly string[]) => needsOf(tree, ids, attention, showArchived.value, chats, below()),
-    [tree, attention, showArchived.value, chats, below],
+    (ids: readonly string[]) => needsOf(liveTree(), ids, attention, showArchived.value, chats),
+    [liveTree, attention, showArchived.value, chats],
   );
+  const standing = useMemo<NeedsStanding>(() => ({ attention, showArchived: showArchived.value, chats }), [attention, showArchived.value, chats]);
   const starredFolded = preferences.isFolded('starred');
   const recentFolded = preferences.isFolded('recent');
-  const starredNeeds = useMemo(() => (starredFolded ? needsIn(starred.flatMap((entry) => ('place' in entry ? [entry.place.id] : []))) : NO_NEEDS), [starredFolded, needsIn, starred]);
-  const recentNeeds = useMemo(() => (recentFolded ? needsIn(recent.flatMap((entry) => ('place' in entry ? [entry.place.id] : []))) : NO_NEEDS), [recentFolded, needsIn, recent]);
-  const projectsNeeds = useMemo(() => {
-    if (!projectsFolded || rootId === null) return NO_NEEDS;
+  const starredIds = useMemo(() => starred.flatMap((entry) => ('place' in entry ? [entry.place.id] : [])), [starred]);
+  const recentIds = useMemo(() => recent.flatMap((entry) => ('place' in entry ? [entry.place.id] : [])), [recent]);
+  // The team's own rows, or the places the tree begins at.
+  const projectsIds = useMemo(() => {
+    if (!projectsFolded || rootId === null) return NO_IDS;
     // The team's chat is said by its own row above while it stands there, and not a second time by the heading.
-    const own = rootId !== orgId;
-    return needsIn(own ? [rootId] : (below().get(rootId) ?? []).map((node) => node.id));
-  }, [projectsFolded, rootId, orgId, needsIn, below]);
+    return rootId !== orgId ? [rootId] : [...belowOf(tree.nodes).get(rootId) ?? []].map((node) => node.id);
+  }, [projectsFolded, rootId, orgId, tree.nodes]);
+  const starredNeeds = useNeeds(orgId, starredIds, starredFolded, standing);
+  const recentNeeds = useNeeds(orgId, recentIds, recentFolded, standing);
+  const projectsNeeds = useNeeds(orgId, projectsIds, projectsFolded, standing);
+  const teamChatSeq = useStoreWithEqualityFn(useTreeStore, (state) => (current === null ? 0 : state.byOrg.get(orgId ?? '')?.nodes.get(current.id)?.chat.seq ?? 0));
 
   // ---------------------------------------------------------------- what a row's menu asks of the tree
 
   const markRead = useCallback(
     (nodeId: string) => {
+      // What is unread is read from the rows as they stand now.
+      const now = liveTree();
+      let held: Below | null = null;
+      const below = () => (held ??= belowOf(now.nodes));
       const pending: TreeNode[] = [];
-      const first = tree.nodes.get(nodeId);
+      const first = now.nodes.get(nodeId);
       if (first !== undefined && !first.deleted) pending.push(first);
       const acts: (() => Promise<unknown>)[] = [];
       for (let node = pending.pop(); node !== undefined; node = pending.pop()) {
-        if (node.thread !== null && isUnread(node, tree.nodes, attention)) {
+        if (node.thread !== null && isUnread(node, now.nodes, attention)) {
           const { id } = node;
           const seq = node.thread.activity_seq;
           // Shown at once: the server's answer says how far they have read, which may be further.
@@ -719,7 +771,7 @@ function NavigationBody({ orgId }: { orgId: string | null }) {
         toast({ tone: 'danger', title: i18n.t('navigation.notMarkedRead') });
       });
     },
-    [tree.nodes, attention, chats, below],
+    [liveTree, attention, chats],
   );
   useEffect(() => {
     if (orgId === null || !tree.loaded) return;
@@ -765,7 +817,7 @@ function NavigationBody({ orgId }: { orgId: string | null }) {
       // Where the keys start from: the chat in view where chats are walked, else the thread, else the place.
       const withChats = unread && show.chats;
       const from = withChats && chatInView && currentId !== null ? chatRowId(currentId) : (currentThread ?? currentId);
-      const stops = stopsInOrder(tree, rootId, locale, view, undefined, withChats);
+      const stops = stopsInOrder(liveTree(), rootId, locale, view, undefined, withChats);
       const candidates = unread ? stops.filter((stop) => stop.unread || stop.id === from) : stops;
       if (candidates.length === 0) return false;
       const at = candidates.findIndex((stop) => stop.id === from);
@@ -775,7 +827,12 @@ function NavigationBody({ orgId }: { orgId: string | null }) {
       const target = unread ? candidates[(next + candidates.length) % candidates.length] : candidates[next];
       if (target === undefined || target.id === from) return false;
       if (target.kind === 'chat') openPath(chatPath(target.node));
-      else void navigate({ to: '/thread/$threadId', params: { threadId: target.id } });
+      else {
+        // The way to the thread is opened as the key goes to it, so that its places are not let go before the screen's own reveal
+        // arrives and the next key finds the threads that were passed.
+        revealWay(target.id, false);
+        void navigate({ to: '/thread/$threadId', params: { threadId: target.id } });
+      }
       return true;
     };
     only.current = () => {
@@ -787,7 +844,7 @@ function NavigationBody({ orgId }: { orgId: string | null }) {
       else begin(row);
       return true;
     };
-  }, [tree, orgId, rootId, locale, view, show.chats, chatInView, currentId, currentThread, navigate, openPath, showArchived.value, beginning, begin, projectsFolded, setFolded]);
+  }, [tree, liveTree, orgId, rootId, locale, view, show.chats, chatInView, currentId, currentThread, navigate, revealWay, openPath, showArchived.value, beginning, begin, projectsFolded, setFolded]);
   const previousThread = useCallback(() => walk.current(-1, false), []);
   const nextThread = useCallback(() => walk.current(1, false), []);
   const previousUnread = useCallback(() => walk.current(-1, true), []);
@@ -830,7 +887,7 @@ function NavigationBody({ orgId }: { orgId: string | null }) {
     setExpanded(wayOpened(tree, expanded, here, besideInView));
     if (projectsFolded) setFolded('projects', false);
     // Once the rows are drawn, the one in view is brought into sight.
-    requestAnimationFrame(() => document.querySelector(`[data-tree-row="${CSS.escape(here)}"]`)?.scrollIntoView({ block: 'nearest' }));
+    requestAnimationFrame(() => reachRow(here)?.scrollIntoView({ block: 'nearest' }));
   };
   const [revealing, setRevealing] = useState<{ id: string; nodeId: string; documentId?: string } | null>(null);
   const reveal = useCallback((row: EverythingRow) => {
@@ -862,8 +919,8 @@ function NavigationBody({ orgId }: { orgId: string | null }) {
     if (revealing === null || arrangement !== 'tree') return;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const frame = requestAnimationFrame(() => {
-      const row = bar.current?.querySelector<HTMLElement>(`[data-tree-row="${CSS.escape(revealing.id)}"]`);
-      if (row === undefined || row === null) {
+      const row = bar.current === null ? null : reachRow(revealing.id, bar.current);
+      if (row === null) {
         const page = docs.get(revealing.nodeId);
         if (revealing.documentId !== undefined && page?.state === 'ready' && !page.loadingMore) {
           if (page.more) loadMoreDocs(revealing.nodeId);
@@ -974,7 +1031,7 @@ function NavigationBody({ orgId }: { orgId: string | null }) {
       <div data-bar-scroll className="flex min-h-0 flex-1 flex-col overflow-y-auto">
         {current !== null && (
           <ul className="flex flex-col py-1">
-            {showTeamChat && <li className="flex min-w-0 flex-col"><TeamChatShortcut nodeId={current.id} chatId={current.chat_id} seq={tree.nodes.get(current.id)?.chat.seq ?? 0} className={ORG_ROW} /></li>}
+            {showTeamChat && <li className="flex min-w-0 flex-col"><TeamChatShortcut nodeId={current.id} chatId={current.chat_id} seq={teamChatSeq} className={ORG_ROW} /></li>}
             <li className="flex min-w-0 flex-col">
             <Link to="/org/$slug/messages" params={{ slug: current.slug }} className={ORG_ROW}>
               <OrgRow icon={<MessagesSquare aria-hidden />} marks={<Badge tone="accent" count={unreadChats} label={t('navigation.counts.chats', { count: unreadChats })} />}>
@@ -990,7 +1047,7 @@ function NavigationBody({ orgId }: { orgId: string | null }) {
             <Section title={t('navigation.starred')} folded={starredFolded} onFoldedChange={(folded) => setFolded('starred', folded)} needs={starredNeeds}>
               {starred.map((entry) =>
                 'place' in entry ? (
-                  <ShortcutRow key={entry.shortcut.id} place={entry.place} color={tree.nodes.get(entry.place.id)?.color ?? entry.shortcut.item?.color ?? null} where={entry.where} needs={needsIn([entry.place.id])} shortcut={entry.shortcut} />
+                  <ShortcutRow key={entry.shortcut.id} place={entry.place} color={tree.nodes.get(entry.place.id)?.color ?? entry.shortcut.item?.color ?? null} where={entry.where} orgId={orgId} standing={standing} shortcut={entry.shortcut} />
                 ) : (
                   <StarredRow key={entry.shortcut.id} shortcut={entry.shortcut} where={entry.where} />
                 ),
@@ -1008,7 +1065,7 @@ function NavigationBody({ orgId }: { orgId: string | null }) {
               'doc' in entry ? (
                 <DocumentShortcut key={entry.doc.id} doc={entry.doc} where={entry.where} />
               ) : (
-                <ShortcutRow key={entry.place.id} place={entry.place} color={tree.nodes.get(entry.place.id)?.color ?? null} where={entry.where} needs={needsIn([entry.place.id])} />
+                <ShortcutRow key={entry.place.id} place={entry.place} color={tree.nodes.get(entry.place.id)?.color ?? null} where={entry.where} orgId={orgId} standing={standing} />
               ),
             )
           )}

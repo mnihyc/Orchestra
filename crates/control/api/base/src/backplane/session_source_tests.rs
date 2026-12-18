@@ -107,6 +107,31 @@ impl Wire {
         self.out.try_recv().is_err()
     }
 
+    /// Takes the acknowledgements that arrive, in any order, until every stream of `waiting` has one through its
+    /// sequence number; what is still waited for when `within` has passed.
+    pub(super) async fn acks(
+        &mut self,
+        waiting: &mut std::collections::HashMap<String, i64>,
+        within: Duration,
+    ) {
+        let _ = tokio::time::timeout(within, async {
+            while !waiting.is_empty() {
+                let Outbound::Frame(frame) = self.out.recv().await.unwrap() else {
+                    panic!("expected an acknowledgement");
+                };
+                if let BackplaneFrame::Down(Down {
+                    frame: DownFrame::Ack(ack),
+                    ..
+                }) = *frame
+                    && waiting.get(&ack.stream).is_some_and(|seq| ack.seq >= *seq)
+                {
+                    waiting.remove(&ack.stream);
+                }
+            }
+        })
+        .await;
+    }
+
     pub(super) async fn ack(&mut self, stream: &Stream, seq: i64) {
         tokio::time::timeout(ACK_WAIT, async {
             loop {

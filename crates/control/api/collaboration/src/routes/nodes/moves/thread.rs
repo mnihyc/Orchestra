@@ -192,6 +192,18 @@ fn combined(people: Vec<Moved>, more: &mut i64) -> Vec<Moved> {
 }
 orch_api_base::__api_bind_e3bfe7ff85!();
 
+/// `value` without the display facts of the threads it names (`thread_display`), wherever they stand.
+fn without_display(value: &mut Json) {
+    match value {
+        Json::Object(fields) => {
+            fields.remove("thread_display");
+            fields.values_mut().for_each(without_display);
+        }
+        Json::Array(items) => items.iter_mut().for_each(without_display),
+        _ => {}
+    }
+}
+
 async fn fingerprint(conn: &mut Conn, plan: &ThreadMovePlan) -> ApiResult<String> {
     // The existing epoch binds all page/group/token changes; settings and node revisions bind values
     // that do not move it. A changed authorization epoch conservatively requires a fresh review.
@@ -209,7 +221,19 @@ async fn fingerprint(conn: &mut Conn, plan: &ThreadMovePlan) -> ApiResult<String
     if let Some(fields) = movement.as_object_mut() {
         fields.remove("stamp");
     }
-    let value = json!({"epoch":epoch,"source":source,"destination":destination,"revisions":revisions,"movement":movement,"unchanged":plan.unchanged});
+    // What a thread does while the review waits (its icon and counts follow each line it writes) is no change of what
+    // the review shows: the moved thread's busy lanes are judged again when the move is made.
+    without_display(&mut movement);
+    // The thread keeps its owner, its environment and its directory: what binds them is who and which, and not how the
+    // environment is doing (its status and the counts of the threads working in it change as others work).
+    let unchanged = json!({
+        "owner": plan.unchanged.owner.id,
+        "environment": plan.unchanged.environment.as_ref().map(|environment| json!({
+            "id": environment.id, "name": environment.name, "address": environment.address, "placement": environment.placement,
+        })),
+        "directory": plan.unchanged.directory,
+    });
+    let value = json!({"epoch":epoch,"source":source,"destination":destination,"revisions":revisions,"movement":movement,"unchanged":unchanged});
     Ok(Hash::of(&serde_json::to_vec(&value).map_err(ApiError::internal)?).to_string())
 }
 orch_api_base::__api_bind_12543c587f!();

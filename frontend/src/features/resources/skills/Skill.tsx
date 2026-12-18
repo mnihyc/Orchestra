@@ -1,13 +1,10 @@
-import { homeMoveEntries } from '@/features/duplicate/move';
-import { resourceDuplicateEntries } from '@/features/duplicate/target';
 /** A skill's page: its latest version and where it came from, Update from there, Upload a version; its versions with who made each and when, and their files; its draft; and who may see, use and manage it. */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
-import { GraduationCap, RefreshCw, Trash2, Upload } from 'lucide-react';
+import { GraduationCap, RefreshCw } from 'lucide-react';
 import { useState } from 'react';
 import { useTranslation, Trans } from 'react-i18next';
-import { deleteSkill, reimportSkill, skillKey, skillQuery, skillVersionFileQuery, skillVersionQuery, skillVersionsKey, skillVersionsQuery, updateSkill } from '@/api/skills';
-import { copyLinkAct, entriesOf, managedAct, shareAct } from '@/features/resources/acts';
+import { reimportSkill, skillKey, skillQuery, skillVersionFileQuery, skillVersionQuery, skillVersionsKey, skillVersionsQuery, updateSkill } from '@/api/skills';
 import { useResourceCleanup } from '@/features/storage/acts';
 import { ResourceTabs as Tabs, ResourceHeadingActs as HeadingActs } from '@/features/resources/DetailSections';
 import { Facts } from '@/features/resources/Facts';
@@ -36,6 +33,7 @@ import { Hint } from '@/features/help/Hint';
 import { LibraryCounts, libraryQuery } from '@/features/resources/Library';
 import { SkillRefusal } from './Refusal';
 import { AddVersion } from './SkillDialog';
+import { DeleteSkill, skillActs } from './acts';
 import { ApplicationTip } from '@/features/storage/Impact';
 
 
@@ -68,15 +66,13 @@ export function SkillScreen({ id, tab, onTab }: { id: string; tab?: SkillTab; on
   const kept = (skill: Skill) => cache.setQueryData(skillKey(id), skill);
   const reimport = useMutation({ mutationFn: () => reimportSkill(id), onSuccess: () => { void cache.invalidateQueries({ queryKey: skillKey(id) }); void cache.invalidateQueries({ queryKey: skillVersionsKey(id) }); } });
   const toggle = useMutation({ mutationFn: (enabled: boolean) => updateSkill(id, { enabled, expected_revision: query.data?.revision ?? 0 }), onSuccess: (value)=>{kept(value);setSwitching(null);} });
-  const remove = useMutation({ mutationFn: () => deleteSkill(id), onSuccess: () => { void navigate({ to: '/resources/skills' }); } });
   if (query.data === undefined) return query.error === null ? <SkeletonRows read={query} rows={6} /> : <ErrorState error={query.error} onRetry={() => void query.refetch()} />;
   const skill = query.data;
   const target = { kind: 'skill' as const, id, name: skill.name };
   const manage = holds(skill.access, 'skill.manage');
   const admin = adminSpec(skill, 'skill.manage');
   const latest = skill.latest;
-  const menu = [...homeMoveEntries(t, 'skill', skill, { draft: shown === 'draft' }), ...resourceDuplicateEntries(t, 'skill', skill, { draft: shown === 'draft' }), ...entriesOf([copyLinkAct(t, { kind: 'skill', id }), shareAct(t, target, skill.access)], [managedAct({ id: 'delete', label: t('resourceDetails.remove'), icon: <Trash2 aria-hidden />, danger: true, run: () => setRemoving(true) }, manage, t('resources.act.manageRequired'))], [cleanup.act({ kind: 'skill', id }, manage)])];
-  const add = managedAct({ id: 'add-version', label: t('resourceDetails.skill.upload'), icon: <Upload aria-hidden />, run: () => setAdding(true) }, manage, t('resources.act.manageRequired'));
+  const { addVersion: add, entries: menu } = skillActs(t, skill, { open: null, addVersion: () => setAdding(true), remove: () => setRemoving(true) }, cleanup, shown === 'draft');
   const facts = [
     { name: t('resources.home.label'), value: skill.home.name ?? t('access.place.hidden') },
     { name: t('resourceDetails.enabled'), value: <Switch label={t(skill.enabled ? 'resourceDetails.on' : 'resourceDetails.off')} checked={skill.enabled} disabled={!manage || toggle.isPending} tooltip={manage ? undefined : t('resources.act.manageRequired')} aria-description={manage ? undefined : t('resources.act.manageRequired')} onCheckedChange={(enabled) => { if (manage) setSwitching(enabled); }} /> },
@@ -121,8 +117,7 @@ export function SkillScreen({ id, tab, onTab }: { id: string; tab?: SkillTab; on
       pending={toggle.isPending} error={toggle.error} onConfirm={()=>{if(switching!==null)toggle.mutate(switching);}}>
       <ApplicationTip target={{object:{kind:'skill',id},model_id:null}} kind={switching===true?'enable':'disable'} />
     </ConfirmDialog>
-    <ConfirmDialog admin={admin} open={removing} onOpenChange={setRemoving} title={t('resourceDetails.removeTitle', { name: skill.name })} confirmLabel={t('resourceDetails.remove')} danger
-      pending={remove.isPending} error={remove.error} onConfirm={() => remove.mutate()}><span className="flex min-w-0 flex-col gap-2"><span>{t('resourceDetails.skill.removeHelp')}</span><ApplicationTip target={{object:{kind:'skill',id},model_id:null}} kind="delete" /></span></ConfirmDialog>
+    {removing && <DeleteSkill skill={skill} onClose={() => setRemoving(false)} onDeleted={() => { void navigate({ to: '/resources/skills' }); }} />}
   </Page>;
 }
 

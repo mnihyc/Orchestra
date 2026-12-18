@@ -144,6 +144,9 @@ function Body({ thread, kind, toTurn, focus, chosen, job, say, open, onClose, on
   const blockedReason = thread.state === 'blocked' && thread.blocked !== null ? thread.blocked.reason : null;
   const startsOnDefault = !fork && job === null && focus !== 'environment' && blockedReason !== null && PROVIDER_WAYS_OUT.has(blockedReason);
   const [options, setOptions] = useState(false);
+  // Another directory of a machine stands open under "Where it runs": until it is used or cancelled, the environment
+  // that stood before is not what the person means, and nothing is confirmed with it.
+  const [choosingDirectory, setChoosingDirectory] = useState(false);
   const [notification, setNotification] = useState<{ review: string; value: boolean } | null>(null);
   const [sideQuery, setSideQuery] = useState('');
   const [destination, setDestination] = useState<PickedPlace | null>(() => moving ? initialDestination ?? null : null);
@@ -197,7 +200,9 @@ function Body({ thread, kind, toTurn, focus, chosen, job, say, open, onClose, on
     : true;
   const settled = runtimeReady && environmentReady;
   const modelOnly = !fork && !builtin && !movesRuns(choices) && choices.arrangement === null && choices.where.kind === 'same'
-    && choices.directory === null && choices.model !== null && choices.model !== thread.model;
+    && choices.directory === null && choices.model !== null && choices.model !== thread.model
+    // A pool is kept, or let go of, by a switch: a model alone is a setting only for a thread bound to a model.
+    && choices.poolId === null && (thread.binding?.model_pool ?? null) === null;
   const moveDestinationReady = destination !== null && destinationStanding?.cross_root === true
     && destinationStanding.destination.kind === 'node' && destinationStanding.destination.id === destination.id && destinationStanding.outcome.state !== 'blocked';
   const wanted = picking && settled && !modelOnly && (fork || changesSomething(choices)) && (!moving || moveDestinationReady);
@@ -288,7 +293,7 @@ function Body({ thread, kind, toTurn, focus, chosen, job, say, open, onClose, on
   const held = heldBy(confirm.error);
   const destinationReady = (!moving || destination !== null) && (!fork || destination === null || destinationStanding !== null && destinationStanding.outcome.state !== 'blocked');
   const planFresh = destinationReady && wanted && current !== undefined && rested === asked && !plan.isError && !plan.isFetching && !plan.isPlaceholderData && !expired && !checkingContent;
-  const canConfirm = planFresh && blockers.length === 0 && !confirm.isPending && (!fork || moving || agentAccess.ready && agentSelection.chosen !== null) && (!moving || original !== undefined && (!notify || mayNotify));
+  const canConfirm = planFresh && blockers.length === 0 && !confirm.isPending && !choosingDirectory && (!fork || moving || agentAccess.ready && agentSelection.chosen !== null) && (!moving || original !== undefined && (!notify || mayNotify));
   const firstBlocker = blockers[0];
   const refusalKey = firstBlocker?.code === 'access' ? 'access' : firstBlocker?.code === 'already_running' ? 'running' : firstBlocker?.code === 'provider_not_ready' ? 'provider' : firstBlocker?.code === 'model_not_allowed' ? 'model' : firstBlocker?.code === 'no_host' || firstBlocker?.code === 'no_capacity' ? 'capacity' : 'blocked';
   const reason = confirm.isPending ? t('changeReady.applying')
@@ -296,6 +301,7 @@ function Body({ thread, kind, toTurn, focus, chosen, job, say, open, onClose, on
     : !fork && !changesSomething(choices) ? t('changeReady.unchanged')
     : !runtimeReady ? t(builtin ? 'changeReady.chooseNativeBinding' : simple ? 'switchChoice.modelUnavailable' : 'changeReady.chooseModel')
     : !environmentReady ? t('changeCompact.chooseEnvironment')
+    : choosingDirectory ? t('start.why.directory')
     : planning || plan.isPending ? t('changeReady.checking')
     : plan.isError ? t('changeReady.failed')
     : expired ? t('changeReady.expired')
@@ -458,7 +464,7 @@ function Body({ thread, kind, toTurn, focus, chosen, job, say, open, onClose, on
         {(!moving || moveDestinationReady) && <RunsOn destinationTopic={moving ? destination?.id : undefined} compact={simple} thread={thread} choices={choices} onChange={patch} focus={open && (focus === 'provider' || (!fork && focus === null))} />}
         {/* A switch is first what it runs on, then what of the conversation it carries there. */}
         {!fork && <HistoryChoices threadId={thread.id} choices={choices} onChange={patch} planned={planFresh ? current.history : undefined} />}
-        {!simple && (!moving || moveDestinationReady) && <Where destinationTopic={moving ? destination?.id : undefined} carryWorkspace={moving} thread={thread} choices={choices} onChange={patch} fork={fork} focus={open && focus === 'environment'} />}
+        {!simple && (!moving || moveDestinationReady) && <Where destinationTopic={moving ? destination?.id : undefined} carryWorkspace={moving} thread={thread} choices={choices} onChange={patch} fork={fork} focus={open && focus === 'environment'} onChoosingDirectoryChange={setChoosingDirectory} />}
         {!simple && current !== undefined && <MountFates mounts={current.mounts} picks={choices.mounts} onPickAll={(fate) => patch({ mounts: withFate(choices.mounts, current.mounts, fate) })} onPick={(mount, pick) => patch({ mounts: withPick(choices.mounts, mount, pick) })} onCheck={() => fingerprints.mutate({ body: request, requestId: newActKey() })} checking={checkingContent} checkDisabled={!planFresh && !checkingContent} checkError={checkError} />}
       </div>
       {fork && !moving && <CreationAgentAccess access={agentAccess} disabled={confirm.isPending} />}

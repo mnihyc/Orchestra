@@ -17,6 +17,11 @@ const contentReaders = new Set<string>();
 const contentWaiters = new Set<{ key: string; finish: (shown: boolean) => void }>();
 const contentKey = (user: string, reader: string) => JSON.stringify([user, reader]);
 
+/** Whether the content of a page has been shown for this reader already (`whenContentShown` without the wait). */
+export function contentShownFor(user: string, reader: number | undefined): boolean {
+  return contentReaders.has(contentKey(user, String(reader ?? 0)));
+}
+
 /** A background correctness check belongs after actual content, including a recoverable failure view. */
 export function whenContentShown(user: string, reader: number | undefined, signal: AbortSignal): Promise<boolean> {
   const key = contentKey(user, String(reader ?? 0));

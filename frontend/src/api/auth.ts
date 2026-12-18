@@ -4,7 +4,8 @@
  * are. An answer that signs somebody in is taken as the session of this page here, so that no screen
  * can forget to.
  */
-import { expectSignInLanding } from '@/api/landingOpening';
+import { holdSignInAnswer, expectSignInLanding } from '@/api/landingOpening';
+import { signInOpening } from '@/api/htmlReads';
 import { QueryObserver, queryOptions } from '@tanstack/react-query';
 
 import { accepted, api, client, done, ok, repeatable } from '@/api/client';
@@ -20,6 +21,8 @@ import type {
   InvitationAcceptReply,
   Me,
   MeAuthorityReply,
+  MeBootstrapReply,
+  MeLandingReply,
   MeUpdateBody,
   Meta,
   SetupCreateBody,
@@ -132,9 +135,24 @@ export async function setUp(body: SetupCreateBody, key = newActKey()): Promise<S
 
 /** Signs in with one proof, or with two for somebody who has a second step. */
 export async function signIn(body: AuthLoginBody, humanCheck?: string | null): Promise<AuthResult> {
-  const result = await ok(api.POST('/auth/login', { body, ...checked(humanCheck) }));
   const onward = new URLSearchParams(location.search).get('redirect');
-  if (/^\/login\/?$/.test(location.pathname) && (onward === null || onward === '/')) expectSignInLanding(result.user.id);
+  const landing = /^\/login\/?$/.test(location.pathname) && (onward === null || onward === '/');
+  const opening = landing ? signInOpening() : undefined;
+  if (opening === undefined) {
+    const result = await ok(api.POST('/auth/login', { body, params: { query: { read: [] } }, ...checked(humanCheck) }));
+    if (landing) expectSignInLanding(result.user.id);
+    return adopt(result);
+  }
+  // One answer for the sign-in and for the landing it leads to: the session's line, then the landing's as it is ready, in the
+  // lines of a page opening, read by the document's own reader. The screen leaves the sign-in on the session's line.
+  const { read, user } = opening.landing();
+  const sentAt = Date.now();
+  const raw = await api.POST('/auth/login', { body, params: { query: { read: [read] } }, parseAs: 'stream', ...checked(humanCheck) });
+  if (!raw.response.ok) await accepted(Promise.resolve({ error: raw.error, response: raw.response }));
+  const lines = opening.lines(Promise.resolve({ response: raw.response, sentAt, receivedAt: Date.now() }), 1, read);
+  const result = await (await lines.session).response.json() as AuthResult;
+  expectSignInLanding(result.user.id);
+  holdSignInAnswer({ user, reply: (lines.reads[0] ?? Promise.resolve(null)).then((receipt) => receipt?.response.ok === true ? receipt.response.json() as Promise<MeLandingReply | MeBootstrapReply> : null).catch(() => null) });
   return adopt(result);
 }
 

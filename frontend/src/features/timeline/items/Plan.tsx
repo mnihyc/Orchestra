@@ -7,7 +7,7 @@
  */
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { Check, Circle, LoaderCircle } from 'lucide-react';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { decidePlan, threadScreenFactsQuery } from '@/api/threads';
@@ -27,15 +27,25 @@ import { holds } from '@/lib/permissions';
 import { threadReadState, threadWriter, useThreadPart } from '@/realtime/stores/thread';
 import { useThreadReadRef } from '@/realtime/threadReadContext';
 import { useSocketStatus } from '@/realtime/live';
+import { planBefore, turnTasks } from '@/features/timeline/planTasks';
+import { Button } from '@/ui/Button';
 import { cx } from '@/ui/cx';
 import { ErrorAlert } from '@/ui/ErrorState';
 
 type PlanItem = Extract<Item, { kind: 'plan' }>;
 
+/** How many tasks a plan row draws before "Show all". */
+const PLAN_ROWS = 8;
+
 export function Plan({ item }: { item: PlanItem }) {
   const { t } = useTranslation();
   const { locale } = useFormatContext();
-  const { steps, explanation } = item.payload;
+  const { explanation } = item.payload;
+  const before = useThreadPart(item.thread_id, (view) => planBefore(view, item));
+  const steps = useMemo(() => turnTasks(item.payload.steps, before), [item.payload.steps, before]);
+  // Up to eight rows are drawn, whole; with more, the rest opens in place.
+  const [all, setAll] = useState(false);
+  const shown = all ? steps : steps.slice(0, PLAN_ROWS);
   const done = steps.filter((step) => step.status === 'completed').length;
   const proposed = useThreadPart(item.thread_id, (view) => item.turn_id !== null && view.turns.get(item.turn_id)?.plan === true);
   return (
@@ -49,7 +59,7 @@ export function Plan({ item }: { item: PlanItem }) {
           ? <div className="max-h-(--diff-max-height) overflow-y-auto text-sm" data-plan-text><Body text={explanation} originThread={item.thread_id}/></div>
           : <div className="text-sm text-text-muted"><Body text={explanation} originThread={item.thread_id}/></div>)}
         {steps.length > 0 && <ul className="flex flex-col gap-1">
-          {steps.map((step, index) => (
+          {shown.map((step, index) => (
             <li key={index} className="flex items-start gap-2 text-sm">
               <span className="mt-0.5 shrink-0">
                 {step.status === 'completed' ? (
@@ -65,6 +75,7 @@ export function Plan({ item }: { item: PlanItem }) {
             </li>
           ))}
         </ul>}
+        {!all && steps.length > shown.length && <Button size="sm" variant="ghost" className="self-start" onClick={() => setAll(true)}>{t('timeline.plan.showAll', { count: steps.length })}</Button>}
         {proposed && <ProposedPlanAnswer item={item} />}
       </section>
     </ItemFrame>

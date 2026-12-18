@@ -530,6 +530,17 @@ impl World {
         )
         .await
         .unwrap();
+        // The machine of a transport case has no native program to apply this opening, and the scripted
+        // handler answers an unscripted `session.open` with "unsupported". A failed opening withdraws its
+        // tool admission, so a ticket would live only until the command reached the machine (after an API
+        // restart: until the redelivery). The opening is therefore recorded as already applied, as it is
+        // for a real session whose program has taken it.
+        sqlx::query("UPDATE commands SET state='succeeded',updated_at=$2 WHERE id=$1")
+            .bind(opening)
+            .bind(self.clock.now())
+            .execute(&mut *conn)
+            .await
+            .unwrap();
         let facts =
             orch_db::queries::session_dependencies::command_tool_session(&mut conn, opening)
                 .await

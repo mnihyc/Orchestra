@@ -6,17 +6,53 @@ use orch_types::{Id, Json};
 
 /// Whether a machine owns a stream without considering a particular report's identifiers.
 pub async fn owns(conn: &mut Conn, machine: Id, stream: &Stream) -> Result<bool, DbError> {
-    if !active(conn, machine, true).await? {
+    if !active(conn, machine, Some(stream)).await? {
         return Ok(false);
     }
     owns_stream(conn, machine, stream).await
 }
 
-async fn active(conn: &mut Conn, machine: Id, serialize_reports: bool) -> Result<bool, DbError> {
+/// [`owns`] for a check that writes nothing and that its caller makes again in the transaction that writes (a frame
+/// being taken in, before its events are ordered): it is not admitted among the writers, so it never waits for them.
+pub async fn owns_unadmitted(
+    conn: &mut Conn,
+    machine: Id,
+    stream: &Stream,
+) -> Result<bool, DbError> {
+    if !active(conn, machine, None).await? {
+        return Ok(false);
+    }
+    owns_stream(conn, machine, stream).await
+}
+
+/// Admits the transaction as a writer of the reports of `stream` (none: a writer that needs no admission), and says
+/// whether the machine may still report.
+///
+/// Every report transaction pins the machine's row with a key-share lock, and a report that changes the machine's
+/// identity, capabilities or policy upgrades that pin to an exclusive one (`orch_machine_revision`). Two writers
+/// that hold the pin and both upgrade it wait for each other, so a source that writes the machine's own row or its
+/// host's (the machine stream, the node stream) is admitted alone, once the writers before it have ended, and the
+/// ones after it wait for it (commit 41e653512c, kept as an advisory lock since a2c82d04fa).
+///
+/// The other streams (a thread's segment, an environment, a provider, a harness) write their own rows and never
+/// upgrade the machine's: they are admitted together, and each only waits for the report before it on its own stream
+/// (the link hands a stream one delivery at a time; a reset or a storage gap on the same stream comes through the
+/// same door).
+async fn active(conn: &mut Conn, machine: Id, admit: Option<&Stream>) -> Result<bool, DbError> {
     // Serialize report writers without taking the row lock that native commands use to
     // fence policy changes. Hardware measurements can still commit beside those commands.
-    if serialize_reports {
-        crate::queries::chats::lock_named(conn, &format!("machine.report:{machine}")).await?;
+    if let Some(stream) = admit {
+        let machine_wide = format!("machine.report:{machine}");
+        match stream {
+            Stream::Machine | Stream::Node => {
+                crate::queries::chats::lock_named(conn, &machine_wide).await?;
+            }
+            _ => {
+                crate::queries::chats::lock_named_shared(conn, &machine_wide).await?;
+                crate::queries::chats::lock_named(conn, &format!("{machine_wide}:{stream}"))
+                    .await?;
+            }
+        }
     }
     Ok(sqlx::query_scalar::<_, bool>(
         "SELECT status = 'active' AND deleted_at IS NULL FROM machines WHERE id = $1 FOR KEY SHARE",
@@ -83,6 +119,27 @@ pub async fn accepts(
     stream: &Stream,
     reports: &[(&str, &Json)],
 ) -> Result<bool, DbError> {
+    check(conn, machine, stream, reports, true).await
+}
+
+/// [`accepts`] for a check that writes nothing and that its caller makes again in the transaction that writes (a
+/// frame being taken in, a transient report): it is not admitted among the writers, so it never waits for them.
+pub async fn accepts_unadmitted(
+    conn: &mut Conn,
+    machine: Id,
+    stream: &Stream,
+    reports: &[(&str, &Json)],
+) -> Result<bool, DbError> {
+    check(conn, machine, stream, reports, false).await
+}
+
+async fn check(
+    conn: &mut Conn,
+    machine: Id,
+    stream: &Stream,
+    reports: &[(&str, &Json)],
+    admitted: bool,
+) -> Result<bool, DbError> {
     // A move successor can report before it owns the environment, but revocation/deletion
     // is final for this batch and must not fall through to that narrow move exception.
     // A load-only batch updates the host at its sample time and advances the node cursor.
@@ -91,7 +148,7 @@ pub async fn accepts(
     let host_load = matches!(stream, Stream::Node)
         && !reports.is_empty()
         && reports.iter().all(|(kind, _)| *kind == "node.load");
-    if !active(conn, machine, !host_load).await? {
+    if !active(conn, machine, (admitted && !host_load).then_some(stream)).await? {
         return Ok(false);
     }
     let owns = owns_stream(conn, machine, stream).await?;
@@ -397,6 +454,183 @@ mod tests {
             .unwrap();
         assert_eq!(recorded, sample);
         facts.rollback().await.unwrap();
+    }
+
+    /// A report transaction of a machine's source: its backend, and the reports it asked admission for.
+    struct Writer {
+        tx: sqlx::Transaction<'static, sqlx::Postgres>,
+        pid: i32,
+    }
+
+    impl Writer {
+        async fn begin(test: &TestDb) -> Self {
+            let mut tx = test.pool.begin().await.unwrap();
+            let pid = sqlx::query_scalar("SELECT pg_backend_pid()")
+                .fetch_one(&mut *tx)
+                .await
+                .unwrap();
+            Self { tx, pid }
+        }
+    }
+
+    /// Whether `waiter` waits, right now, for a lock that `holder` holds.
+    async fn waits_for(conn: &mut Conn, waiter: i32, holder: i32) -> bool {
+        sqlx::query_scalar("SELECT pg_blocking_pids($1) @> ARRAY[$2]::integer[]")
+            .bind(waiter)
+            .bind(holder)
+            .fetch_one(conn)
+            .await
+            .unwrap()
+    }
+
+    fn session() -> Stream {
+        Stream::Session {
+            thread_id: new_id(),
+            segment_id: new_id(),
+        }
+    }
+
+    #[tokio::test]
+    async fn the_reports_of_different_streams_of_one_machine_are_admitted_together() {
+        let test = TestDb::fresh().await;
+        let mut conn = test.pool.acquire().await.unwrap();
+        let machine = resources::testing::insert_machine(&mut conn, "host", "connected")
+            .await
+            .unwrap();
+        // The fixture's pool holds four connections: three reports of a machine are in flight at a time (the case of
+        // fifty threads reporting at once is the link's, in the API).
+        let streams = [
+            vec![session(), session(), session()],
+            vec![
+                session(),
+                Stream::Env {
+                    environment_id: new_id(),
+                },
+                Stream::Provider {
+                    provider_id: new_id(),
+                },
+            ],
+            vec![
+                Stream::Harness {
+                    provider_id: new_id(),
+                    agent_id: new_id(),
+                },
+                session(),
+                Stream::Env {
+                    environment_id: new_id(),
+                },
+            ],
+        ];
+        for group in streams {
+            let mut held = Vec::new();
+            for stream in group {
+                let mut writer = Writer::begin(&test).await;
+                // Whether each source is the machine's own does not matter here; the admission comes first.
+                tokio::time::timeout(
+                    std::time::Duration::from_secs(5),
+                    accepts(&mut writer.tx, machine, &stream, &[]),
+                )
+                .await
+                .expect("a report of another stream must not wait for the ones in flight")
+                .unwrap();
+                held.push(writer);
+            }
+            for writer in held {
+                writer.tx.rollback().await.unwrap();
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn the_reports_of_one_stream_are_admitted_one_at_a_time() {
+        let test = TestDb::fresh().await;
+        let mut conn = test.pool.acquire().await.unwrap();
+        let machine = resources::testing::insert_machine(&mut conn, "host", "connected")
+            .await
+            .unwrap();
+        let stream = session();
+        let mut first = Writer::begin(&test).await;
+        let mut second = Writer::begin(&test).await;
+        let (waiter, holder) = (second.pid, first.pid);
+        accepts(&mut first.tx, machine, &stream, &[]).await.unwrap();
+        let mut admission = Box::pin(accepts(&mut second.tx, machine, &stream, &[]));
+        let observed = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            while !waits_for(&mut conn, waiter, holder).await {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        });
+        tokio::select! {
+            result = &mut admission => panic!("a second report of the stream was admitted before the first ended: {result:?}"),
+            result = observed => result.expect("the second report of the stream must wait for the first"),
+        }
+        first.tx.commit().await.unwrap();
+        admission.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_source_of_the_machines_own_rows_and_the_other_sources_wait_for_each_other() {
+        let test = TestDb::fresh().await;
+        let mut conn = test.pool.acquire().await.unwrap();
+        let machine = resources::testing::insert_machine(&mut conn, "host", "connected")
+            .await
+            .unwrap();
+        let body = json!({});
+        let node = [("node.runtime", &body)];
+        for (alone, others) in [(Stream::Machine, session()), (Stream::Node, session())] {
+            for alone_first in [true, false] {
+                let mut first = Writer::begin(&test).await;
+                let mut second = Writer::begin(&test).await;
+                let (first_stream, second_stream) = if alone_first {
+                    (&alone, &others)
+                } else {
+                    (&others, &alone)
+                };
+                let (waiter, holder) = (second.pid, first.pid);
+                accepts(&mut first.tx, machine, first_stream, &node)
+                    .await
+                    .unwrap();
+                let mut admission =
+                    Box::pin(accepts(&mut second.tx, machine, second_stream, &node));
+                let observed = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+                    while !waits_for(&mut conn, waiter, holder).await {
+                        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+                    }
+                });
+                tokio::select! {
+                    result = &mut admission => panic!("{second_stream} was admitted beside {first_stream}: {result:?}"),
+                    result = observed => result.unwrap_or_else(|_| panic!("{second_stream} must wait for {first_stream}")),
+                }
+                first.tx.rollback().await.unwrap();
+                admission.await.unwrap();
+                second.tx.rollback().await.unwrap();
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_check_made_beside_the_writers_never_waits_for_them() {
+        let test = TestDb::fresh().await;
+        let mut conn = test.pool.acquire().await.unwrap();
+        let machine = resources::testing::insert_machine(&mut conn, "host", "connected")
+            .await
+            .unwrap();
+        let mut writer = Writer::begin(&test).await;
+        accepts(&mut writer.tx, machine, &Stream::Machine, &[])
+            .await
+            .unwrap();
+        // The machine's own rows are being written by a report that holds the machine alone: a frame being taken in
+        // is still checked at once, and so is a transient report.
+        let stream = session();
+        let within = std::time::Duration::from_secs(5);
+        tokio::time::timeout(within, owns_unadmitted(&mut conn, machine, &stream))
+            .await
+            .expect("the source of a frame is checked without waiting for the writers")
+            .unwrap();
+        tokio::time::timeout(within, accepts_unadmitted(&mut conn, machine, &stream, &[]))
+            .await
+            .expect("a report is checked without waiting for the writers")
+            .unwrap();
+        writer.tx.rollback().await.unwrap();
     }
 
     #[tokio::test]

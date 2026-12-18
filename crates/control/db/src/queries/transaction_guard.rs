@@ -324,6 +324,18 @@ pub async fn hold_change(conn: &mut Conn, place: &Place) -> Result<(), DbError> 
     Ok(())
 }
 
+/// Orders the births under one parent one after the other, from the first statement of each: every thread made in a
+/// topic writes the topic's page and the counters of the places above it, and two made together, each holding some
+/// of those rows and waiting for the others', ended in a deadlock that refused all but one of them. Held until the
+/// transaction ends (`pg_advisory_xact_lock`); no write of another kind waits for it.
+pub async fn hold_births(conn: &mut Conn, parent: Id) -> Result<(), DbError> {
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended('births:' || $1::text, 0))")
+        .bind(parent)
+        .execute(conn)
+        .await?;
+    Ok(())
+}
+
 /// Makes this transaction's commit refuse (retryably) when the cache epoch is no longer `epoch`:
 /// for background work that decided under it before its transaction began. Locks nothing now.
 pub async fn expect_cache_epoch(conn: &mut Conn, epoch: i64) -> Result<(), DbError> {

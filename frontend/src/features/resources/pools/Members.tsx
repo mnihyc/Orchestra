@@ -87,9 +87,9 @@ function Members({pool,reader}:{pool:Pool;reader:string}) {
     { id: 'priority', header: t('pools.priority'), from: 'md', cell: priority },
     { id: 'weight', header: t('pools.weight'), from: 'md', cell: weight },
     { id: 'acts', header: t('operation.actions'), hideHeader: true, align: 'end', cell: (row) => <div className="flex items-center justify-end gap-1">
-      <IconButton label={t('pools.removeMember')} icon={<X aria-hidden />} blocked={!manage} reason={refusal === false ? undefined : refusal}
+      <IconButton size="sm" label={t('pools.removeMember')} icon={<X aria-hidden />} blocked={!manage} reason={refusal === false ? undefined : refusal}
         pending={remove.isPending && remove.variables.id === row.id} onClick={() => remove.mutate(row)} />
-      <Menu label={memberWords(row, t).name} entries={entries(row)} trigger={<IconButton label={t('operation.actions')} icon={<MoreHorizontal aria-hidden />} />} />
+      <Menu label={memberWords(row, t).name} entries={entries(row)} trigger={<IconButton size="sm" label={t('operation.actions')} icon={<MoreHorizontal aria-hidden />} />} />
     </div> },
   ];
   const rows = query.data?.items ?? [];

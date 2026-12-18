@@ -671,10 +671,18 @@ orch_api_base::__api_bind_237170b96a!();
 
 /// One actual read snapshot carries the freshly admitted operands through the existing projection.
 pub(crate) async fn read_page(ctx: &Ctx) -> ApiResult<api::PermissionPage> {
-    let mut tx = ctx.app.db.begin_snapshot().await?;
-    let principal = ctx.operation_principal(&mut tx).await?;
-    let prepared = ctx.operation_data::<PreparedPage>()?;
-    let shown = project_page(&mut tx, &principal, &prepared).await?;
+    // The page is only read: its facts (the ancestors of each place, the roles, the people behind each audience, the
+    // reader's account) are read once on this snapshot and shared among the parts of the projection, as the reads of the
+    // organization's overview and of a thread's opening share theirs.
+    let mut tx = ctx.page_read_snapshot().await?;
+    let shown = orch_authz::read_facts::scope(&mut tx, |conn| {
+        Box::pin(async move {
+            let principal = ctx.operation_principal(conn).await?;
+            let prepared = ctx.operation_data::<PreparedPage>()?;
+            project_page(conn, &principal, &prepared).await
+        })
+    })
+    .await?;
     tx.commit().await.map_err(DbError::from)?;
     Ok(shown)
 }
