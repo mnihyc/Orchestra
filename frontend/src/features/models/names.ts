@@ -26,3 +26,9 @@ export function accessProgramDisplayName(value: string, t: TFunction = i18n.t): 
     default: return value;
   }
 }
+
+/** A model line of a turn that a model pool served says the pool before the member that served it. */
+export function viaPoolName(turn: { pool?: { name: string; model: string } | null | undefined; model: string; model_display: string }, name: string, t: TFunction = i18n.t): string {
+  const pool = turn.pool ?? null;
+  return pool !== null && (name === pool.model || name === turn.model || name === turn.model_display) ? t('composer.model.viaPool', { pool: pool.name, model: name }) : name;
+}

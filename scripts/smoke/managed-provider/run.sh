@@ -326,7 +326,7 @@ if [ -n "${ORCH_PROVIDER_REAL_ENV:-}" ]; then
   DEFAULT_ID="$(printf '%s' "$TEMPLATES" | jq -r '[.[] | select(.name == "Default")][0].id')"
   PROJECT_ID="$(call POST "/orgs/$ORG/projects" '{"name":"Web"}' | jq -r .id)"
   TOPIC="$(call POST "/projects/$PROJECT_ID/topics" '{"name":"Landing page"}' | jq -r .id)"
-  MADE="$(call POST /environments "$(jq -cn --arg home "$PROJECT_ID" --arg template "$DEFAULT_ID" --arg host "$HOST_ID" '{name:"Main",home_node_id:$home,template_id:$template,host_id:$host}')")"
+  MADE="$(call POST /environments "$(jq -cn --arg home "$PROJECT_ID" --arg template "$DEFAULT_ID" --arg host "$HOST_ID" '{name:"Main",home_node_id:$home,template_id:$template,host_id:{type:"single",resource:{kind:"host",id:$host}}}')")"
   ENV_ID="$(printf '%s' "$MADE" | jq -r .id)"
   ENV_JOB="$(printf '%s' "$MADE" | jq -r '.job.id // empty')"
   env_job_is_over() { case "$(call GET "/jobs/$ENV_JOB" | jq -r .state)" in succeeded | failed | cancelled) true ;; *) false ;; esac; }
@@ -404,4 +404,7 @@ expect "the shipped provider template was never replaced or edited by the scenar
   "$(call GET "/templates/$TEMPLATE" | jq -c '{id,kind,driver,spec,revision,enabled}')"
 
 step "what the system logged in all this"
-expect "the errors the API logged" "0" "$(compose logs --no-color api 2> /dev/null | sed 's/\x1b\[[0-9;]*m//g' | grep -c ' ERROR ' || true)"
+errors=$(compose logs --no-color api 2> /dev/null | sed 's/\x1b\[[0-9;]*m//g' | grep ' ERROR ' || true)
+# The errors themselves are shown, so that a red check says which.
+[ -z "$errors" ] || { printf '%s\n' "$errors" | head -20 || true; }
+expect "the errors the API logged" "0" "$(printf '%s' "$errors" | grep -c ' ERROR ' || true)"

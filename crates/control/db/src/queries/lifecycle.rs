@@ -294,6 +294,7 @@ pub async fn restore_nodes(
     by: Id,
     now: DateTime<Utc>,
 ) -> Result<(), DbError> {
+    crate::pool::discard_attempt_facts();
     sqlx::query(
         "UPDATE nodes SET deleted_at=NULL,deleted_by=NULL,updated_at=$5,
         archived_at=CASE WHEN id=$1 THEN COALESCE(archived_at,$5) ELSE archived_at END,

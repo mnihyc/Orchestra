@@ -153,6 +153,8 @@ pub enum ResourceApplicationWhen {
     BeforeNextTurn,
     /// A running unit still holds resource inputs that its Update plan must apply.
     Updated,
+    /// Only units made after the change take it; existing ones keep what they were made from.
+    WhenMade,
 }
 
 /// The existing plan that applies pending resource inputs to a unit.

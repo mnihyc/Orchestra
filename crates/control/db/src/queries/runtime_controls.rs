@@ -578,6 +578,7 @@ pub async fn bind_created(
     let opening: Id =
         serde_json::from_value(phase.operands.get("opening").cloned().ok_or_else(invalid)?)
             .map_err(|_| invalid())?;
+    let named_driver = body.get("driver").and_then(Json::as_str);
     if opening.is_nil()
         || result.source.incarnation != Some(opening)
         || result.unit.runtime_id != intent.runtime
@@ -591,7 +592,7 @@ pub async fn bind_created(
         || serde_json::to_value(result.unit.kind).map_err(|_| invalid())?
             != serde_json::json!(runtime.kind)
         || body.get("kind") != Some(&serde_json::to_value(result.unit.kind).map_err(|_| invalid())?)
-        || body.get("driver").and_then(Json::as_str) != Some(runtime.driver.as_str())
+        || named_driver != Some(runtime.driver.as_str())
     {
         return Err(invalid());
     }

@@ -287,8 +287,8 @@ impl Request {
             j.kind,j.created_by,j.plan->$2 origin,j.plan->>'export' planned_export,j.plan->>'node' planned_node,j.plan->>'user' planned_user
             FROM exports e JOIN jobs j ON j.id=$3 WHERE e.id=$1")
             .bind(self.export).bind(MEMBER).bind(self.job).fetch_optional(conn).await.map_err(DbError::from)?.ok_or_else(refused)?;
-        let retained: Self = serde_json::from_value(actual.origin.ok_or_else(refused)?)
-            .map_err(EngineError::from)?;
+        let retained: Self =
+            serde_json::from_value(actual.origin.ok_or_else(refused)?).map_err(|_| refused())?;
         if retained != *self
             || actual.export_job != Some(self.job)
             || actual.user_id != Some(self.user)

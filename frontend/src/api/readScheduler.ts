@@ -1,10 +1,14 @@
 /** Shared source cuts, single flights and native aggregate ownership. No request counters. */
+import { freshnessOf, readFreshness } from '@/api/freshness';
+
 export class ReadScheduler {
   private cut = 0;
   private flights = new Map<string, { cut: number; promise: Promise<unknown> }>();
   private supplied = new Map<string, { cut: number; owner: readonly unknown[]; ownerId: string; resource: string | null }>();
   private members = new Map<string, Set<string>>();
   private resources = new Map<string | null, number>();
+  /** The owners whose page has mounted: their reads stay known, as answers of the page's own opening. */
+  private handed = new Set<string>();
   private key(key: readonly unknown[]): string { return JSON.stringify(key); }
 
   /** A reader/source change retires prior suppliers, including transports that ignore abort. */
@@ -49,6 +53,12 @@ export class ReadScheduler {
     return held?.cut === this.cut && (ownerKind === undefined || held.owner[0] === ownerKind);
   }
   owner(key: readonly unknown[]): readonly unknown[] | undefined { return this.lookup(key)?.owner; }
+  /** The owner's page has mounted. What it supplied stays supplied until the owner is released, now as the answers of an opening that is over. */
+  hand(owner: readonly unknown[]): void { this.handed.add(this.key(owner)); }
+  handedOver(key: readonly unknown[]): boolean {
+    const held = this.lookup(key);
+    return held !== undefined && this.handed.has(held.ownerId);
+  }
   private remove(id: string): void {
     const held = this.supplied.get(id);
     if (held === undefined) return;
@@ -61,6 +71,7 @@ export class ReadScheduler {
     else this.resources.set(held.resource, count - 1);
   }
   release(owner: readonly unknown[]): void {
+    this.handed.delete(this.key(owner));
     const members = this.members.get(this.key(owner));
     if (members !== undefined) for (const id of members) this.remove(id);
   }
@@ -68,12 +79,29 @@ export class ReadScheduler {
 
 export const scheduledReads = new ReadScheduler();
 
-/** Automatic observers consume the aggregate; explicit refetch/next-page still calls the native reader. */
-export const suppliedRead = (key: readonly unknown[]) => scheduledReads.owns(key)
-  ? { refetchOnMount: false as const, retryOnMount: false, staleTime: Infinity }
-  : {};
+/**
+ * Once the page whose opening supplied a read has mounted, the answer is current for as long as the read's own window says, and
+ * at least as long as a status read: a part that mounts just after the page's frame takes it, and later the read ages as it
+ * always did (never held current for the rest of the page's life).
+ */
+const handedOverRead = (key: readonly unknown[]) => ({ staleTime: Math.max(readFreshness(key), freshnessOf('status')) });
 
-/** A tab's initial consumer takes over its already-started read without immediately starting it twice. */
-export const startingRead = (key: readonly unknown[]) => scheduledReads.owns(key, 'page-read')
-  ? { refetchOnMount: false as const, retryOnMount: false, staleTime: Infinity }
-  : undefined;
+/** Automatic observers consume the aggregate; explicit refetch/next-page still calls the native reader. */
+export const suppliedRead = (key: readonly unknown[]) => {
+  if (!scheduledReads.owns(key)) return {};
+  return scheduledReads.handedOver(key)
+    ? handedOverRead(key)
+    : { refetchOnMount: false as const, retryOnMount: false, staleTime: Infinity };
+};
+
+/**
+ * A tab's initial consumer takes over its already-started read without immediately starting it twice. A part of the page that
+ * mounts after the page's frame (a list that waits for the topic it belongs to) is still of the same opening: while the answer is
+ * as young as a status read is current, it is taken as it stands and not asked for again.
+ */
+export const startingRead = (key: readonly unknown[]) => {
+  if (!scheduledReads.owns(key, 'page-read')) return undefined;
+  return scheduledReads.handedOver(key)
+    ? handedOverRead(key)
+    : { refetchOnMount: false as const, retryOnMount: false, staleTime: Infinity };
+};

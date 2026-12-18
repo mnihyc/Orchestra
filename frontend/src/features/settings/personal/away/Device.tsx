@@ -31,8 +31,11 @@ export function DeviceReadiness({ channelId }: { channelId: string }) {
   const client = useQueryClient();
   const devices = useQuery(devicesQuery);
   const search = useCollectionSearch('push-devices');
-  const others = useInfiniteQuery(devicesPageQuery(search.q));
-  const rows = others.data?.pages.flatMap((page) => page.items) ?? [];
+  // The list of every device is read for this one's own row; that same list is the other devices until words are typed, and only then
+  // does the list ask the server for the pages that match.
+  const searching = search.q !== '';
+  const others = useInfiniteQuery({ ...devicesPageQuery(search.q), enabled: searching });
+  const rows = searching ? others.data?.pages.flatMap((page) => page.items) ?? [] : devices.data ?? [];
   const here = useQuery({ queryKey: hereKey, queryFn: inspectDevice, retry: false });
   const key = useQuery(metaQuery).data?.push_public_key;
   const [busy, setBusy] = useState<string | null>(null);

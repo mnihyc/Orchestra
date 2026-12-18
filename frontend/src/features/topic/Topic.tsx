@@ -6,8 +6,8 @@
  * files and documents, its Activity and its settings. The status and the tags are set by whoever may
  * start work in the topic; the bell and the star are each person's own and show at once.
  *
- * Which tab is open is in the address, so that a link reproduces it. A tab whose part is not built
- * yet says so in words and says what it will show.
+ * Which tab is open is in the address, so that a link reproduces it. The tabs wrap onto a second row where the pane is
+ * narrow, every one of them in view. A tab whose part is not built yet says so in words and says what it will show.
  */
 import { ResourceSummary } from '@/features/summaries/ResourceSummary';
 import { useContentFocused } from '@/features/workbench/instance';
@@ -21,6 +21,7 @@ import { client } from '@/api/client';
 import { topicQuery, unarchiveNode } from '@/api/nodes';
 import { PlaceReadme } from '@/features/documents/Readme';
 import { StarButton } from '@/features/navigation/favorites';
+import { NewThreadDialog } from '@/features/navigation/NodeDialogBody';
 import { openNodeDialog } from '@/features/navigation/NodeDialogs';
 import { placeOfNode } from '@/features/navigation/places';
 import { TopicActivity } from '@/features/topic/Activity';
@@ -34,13 +35,12 @@ import { TagPicker } from '@/features/topic/TagPicker';
 import { PlaceAnnouncements } from '@/features/announcements/Composer';
 import { TopicStatusChip } from '@/features/topic/Status';
 import { TopicHeaderMenu } from '@/features/topic/TopicMenu';
-import { TopicThreads, threadsOfTopic } from '@/features/topic/Threads';
+import { TopicThreads } from '@/features/topic/Threads';
 import { TopicDocuments } from '@/features/topic/Documents';
 import { TopicAgents } from '@/features/topic/Agents';
 import { SubscriptionBell } from '@/features/thread/SubscriptionBell';
 import { canCreateIn, holds } from '@/lib/permissions';
 import { useOrgTreeFeed } from '@/realtime/live';
-import { useOrgTree } from '@/realtime/stores/tree';
 import { selectOrg } from '@/shell/org';
 import { Page, PageHeader, PlaceMark } from '@/shell/Page';
 import { useScreenHeading } from '@/shell/screen';
@@ -91,12 +91,20 @@ export function Topic({ topicId, tab, onTab, section, onSection, q, onThreadQuer
   const usage = useUsageBoardParams(topicId);
   const query = useQuery({ ...topicQuery(topicId, tab === 'overview' ? usage : undefined), enabled: !opening.waiting });
   const topic = query.data;
-  const tree = useOrgTree(topic?.org_id ?? null);
 
   useEffect(() => {
     if (focusedContent && topic !== undefined) selectOrg(userId, topic.org_id);
   }, [topic, userId, focusedContent]);
   useOrgTreeFeed(tab === 'settings' ? null : topic?.org_id ?? null);
+  // A new thread is this page's main act: the dialog's code is fetched once the page stands and the browser is idle, so
+  // that the press finds it there. On a slow line that fetch was a round trip between the press and the dialog.
+  const mayStart = topic !== undefined && canCreateIn('topic', topic.access);
+  useEffect(() => {
+    if (!mayStart) return;
+    if (typeof requestIdleCallback !== 'function') { NewThreadDialog.preload(); return; }
+    const idle = requestIdleCallback(() => NewThreadDialog.preload());
+    return () => cancelIdleCallback(idle);
+  }, [mayStart]);
   useScreenHeading({ title: tab === 'settings' ? t('screens.sections.settings') : topic?.name ?? t('screens.topic.title'), tabTitle: tab === 'settings' ? t('screens.sections.settings') : undefined, icon: tab === 'settings' ? Settings : Diamond, nodeId: topic?.id, path: topic?.path, leaf: tab === 'settings', views: { ready: topic !== undefined } });
 
   const unarchive = useMutation({
@@ -116,7 +124,6 @@ export function Topic({ topicId, tab, onTab, section, onSection, q, onThreadQuer
   const mayInteract = holds(data.access, 'topic.interact');
   const mayManage = holds(data.access, 'topic.manage');
   const mayArchive = mayManage || holds(data.access, 'topic.archive');
-  const threadCount = threadsOfTopic(tree.nodes, data.id).length;
 
   if (tab === 'settings') return <TopicSettings topic={data} section={section} onSection={onSection} />;
 
@@ -180,7 +187,7 @@ export function Topic({ topicId, tab, onTab, section, onSection, q, onThreadQuer
           {
             value: 'threads',
             label: t('places.topic.tabs.threads'),
-            count: tree.loaded ? threadCount : undefined,
+            count: data.thread_count,
             panel: <TopicThreads orgId={data.org_id} topicId={data.id} topic={place} allowed={canCreateIn('topic', data.access)} owner={data.owner} q={q} onQuery={onThreadQuery} />,
           },
           { value: 'environments', label: t('places.topic.tabs.environments'), count: data.environments.length, panel: <TopicEnvironments topic={data} /> },
