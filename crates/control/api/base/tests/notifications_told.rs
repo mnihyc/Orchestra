@@ -426,6 +426,7 @@ async fn a_thread_made_over_http_is_followed_by_its_maker() {
                 agent_id: s.on.agent,
                 provider_id: s.on.provider,
                 arrangement: None,
+                pool_id: None,
             }),
             model: Some(rig::MODEL.to_owned()),
             environment: Some(orch_api_contract::binding::EnvironmentChoice::Use(

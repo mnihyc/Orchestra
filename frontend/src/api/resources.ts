@@ -48,6 +48,7 @@ import type {
   ProviderFactsOverridesSetBody,
   ProviderListScope,
   ProviderModel,
+  ProviderModelAdded,
   ProviderModelPage,
   ModelSuggestionPage,
   ProviderModelUpdateBody,
@@ -322,6 +323,11 @@ export function setProviderSecret(id: string, name: string, value: string): Prom
   return done(api.PUT('/providers/{id}/secrets/{name}', { params: { path: { id, name } }, body: { value } }));
 }
 
+/** The provider as the system holds it now, read again without asking its connector. */
+export function readProvider(id: string): Promise<Provider> {
+  return ok(api.GET('/providers/{id}', { params: { path: { id } } }));
+}
+
 /** Asks the provider's connector for its status and usage again. */
 export function refreshProvider(id: string): Promise<Provider> {
   return ok(api.POST('/providers/{id}/refresh', { params: { path: { id } }, body: {} }));
@@ -392,7 +398,7 @@ export function deleteModel(providerId: string, modelId: string, notify?: boolea
 }
 
 /** Adds the models a discovery named, each as it describes itself; the speeds, access programs and larger context it lists are kept as offered, and none of them is switched on. */
-export async function acceptSuggestions(providerId: string, modelNames: string[]): Promise<ProviderModel[]> {
+export async function acceptSuggestions(providerId: string, modelNames: string[]): Promise<ProviderModelAdded[]> {
   const answer=await ok(
     api.POST('/providers/{id}/models/suggestions/accept', {
       params: { path: { id: providerId } },
@@ -400,6 +406,12 @@ export async function acceptSuggestions(providerId: string, modelNames: string[]
     }),
   );
   return answer.added;
+}
+
+/** What the program behind a provider lists of models, those it names itself (the first page, as the Models tab's own list begins). */
+export async function listedSuggestions(providerId: string): Promise<ModelSuggestion[]> {
+  const page = await ok(api.GET('/providers/{id}/models/suggestions', { params: { path: { id: providerId }, query: { limit: RESOURCE_PAGE_SIZE } } }));
+  return page.items.filter((row) => row.listed);
 }
 
 /** The arrangement types ticked, which is all a provider's arrangements are written as. */

@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 
 /// How far a unit may reach outward.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[schemars(rename = "DriverEgressMode")]
 #[serde(rename_all = "snake_case")]
 pub enum EgressMode {
     /// Wherever its network lets it.

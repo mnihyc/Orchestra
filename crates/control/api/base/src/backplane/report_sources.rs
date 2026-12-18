@@ -9,19 +9,31 @@ use orch_link_contract::backplane::UpFrame;
 use orch_link_contract::streams::Stream;
 
 use orch_types::Id;
-/// Whether this machine is the recorded source of a session stream.
+/// Whether this machine is the recorded source of a session stream, as a writer of the stream's rows.
 pub(super) async fn owns(conn: &mut Conn, machine: Id, stream: &Stream) -> Result<bool, DbError> {
     orch_db::queries::machine_reports::owns(conn, machine, stream).await
 }
 
-/// Checks a frame before stream ordering or transient publication.
+/// Whether this machine is the recorded source of a stream, as a frame being taken in is asked: nothing is written,
+/// and the transaction that applies the frame asks again.
+pub(super) async fn owns_at_intake(
+    conn: &mut Conn,
+    machine: Id,
+    stream: &Stream,
+) -> Result<bool, DbError> {
+    orch_db::queries::machine_reports::owns_unadmitted(conn, machine, stream).await
+}
+
+/// Checks a frame before stream ordering or transient publication. Nothing is written, so the check is not admitted
+/// among the writers of the machine's reports and never waits for them; the transaction that applies the frame
+/// asks again.
 pub(super) async fn accepts_frame(
     conn: &mut Conn,
     machine: Id,
     stream: &Stream,
     frame: &UpFrame,
 ) -> Result<bool, DbError> {
-    use orch_db::queries::machine_reports::accepts;
+    use orch_db::queries::machine_reports::accepts_unadmitted as accepts;
     match frame {
         UpFrame::Ev(event) => {
             accepts(conn, machine, stream, &[(event.kind.as_str(), &event.body)]).await
@@ -48,7 +60,7 @@ pub(super) async fn accepts_frame(
             )
             .await
         }
-        _ => owns(conn, machine, stream).await,
+        _ => owns_at_intake(conn, machine, stream).await,
     }
 }
 

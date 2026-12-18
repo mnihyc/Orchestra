@@ -55,8 +55,8 @@ use orch_db::queries::threads::{
     self, InputChange, InputRow, ThreadRow, TurnRow, input_state, thread_state, turn_state,
 };
 use orch_link_contract::commands::{
-    ErrorCode, FsMkdir, SerialKey, SessionMode, SessionOpenResult, TurnInterrupt, TurnStart,
-    TurnSteer,
+    ErrorCode, FsMkdir, FsStat, SerialKey, SessionMode, SessionOpenResult, TurnInterrupt,
+    TurnStart, TurnSteer,
 };
 use orch_types::{Id, Json, Time};
 use serde_json::json;
@@ -1840,7 +1840,7 @@ impl Engine {
         }
         let old = orch_db::queries::link::command(&mut tx, command.id).await?;
         if old.is_none()
-            && !crate::calls::admit_recovery_turn(
+            && !(crate::calls::admit_recovery_turn(
                 &mut tx,
                 thread.node_id,
                 snap.input.id,
@@ -1850,6 +1850,15 @@ impl Engine {
                 self.inner.clock.now(),
             )
             .await?
+                && crate::binding::model_pool::admit_turn(
+                    &mut tx,
+                    thread.node_id,
+                    snap.turn.id,
+                    snap.provider.id,
+                    &snap.turn.model,
+                    self.inner.clock.now(),
+                )
+                .await?)
         {
             drop(tx);
             let message =
@@ -2067,7 +2076,8 @@ impl Engine {
 
     /// Makes the directory the thread works in, with those above it, in its environment: the harness is
     /// started in it (a process cannot start in a place that is not there), and the tools of a harness that
-    /// runs elsewhere run in it. A directory that is there is taken for done. A machine that does not let
+    /// runs elsewhere run in it. A directory that is there is taken for done, and nothing is sent to write it
+    /// (it is asked for first). A machine that does not let
     /// Orch write in its workspace says so, and the turn goes on: the directory may be there already, and
     /// where it is not the harness says so itself.
     async fn make_thread_directory(&self, snap: &StartSnapshot) -> Result<(), EngineError> {
@@ -2076,6 +2086,24 @@ impl Engine {
         };
         let path = sessions::workspace_path(&snap.thread.workspace_dir, &snap.settings.cwd);
         if path.is_empty() {
+            return Ok(());
+        }
+        // A directory that is there needs no write, so a machine that lets Orch write nothing still starts the
+        // thread. Only where it is not there (or the machine cannot say) is it made, as before.
+        let asked = Outgoing::new(
+            ids::thread_directory_stat(snap.turn.id),
+            machine,
+            SerialKey::Environment(snap.environment.id),
+            &FsStat {
+                access: orch_link_contract::commands::FsAccess::roots(),
+                environment_id: snap.environment.id,
+                mount: None,
+                path: path.clone(),
+            },
+        )?;
+        if let Ok(Outcome::Succeeded(found)) = self.run_noted(snap.thread.node_id, asked).await
+            && found.get("type").and_then(Json::as_str) == Some("dir")
+        {
             return Ok(());
         }
         let command = Outgoing::new(
@@ -3658,6 +3686,8 @@ impl Engine {
             .await?;
         self.reconciliation_phase(|| self.recheck_waiting(thread_id))
             .await?;
+        self.reconciliation_phase(|| self.drive_source(thread_id))
+            .await?;
         self.reconciliation_phase(|| self.drive_preparation(thread_id))
             .await?;
         // A start includes the whole session setup; reconciliation should not hold it inline on the worker stack.
@@ -3690,6 +3720,13 @@ impl Engine {
                     // is the thread's own (its binding, its place) and still there.
                     thread_state::BLOCKED => {
                         let may_clear = match row.blocked_reason.as_deref() {
+                            // A thread held only until the session it left is closed goes on when that is done.
+                            Some("error")
+                                if row.blocked_detail.as_deref()
+                                    == Some(crate::preflight::SESSION_CLOSING) =>
+                            {
+                                !orch_db::queries::lifecycle::closing(&mut conn, thread_id).await?
+                            }
                             // Cap waiters are admitted by the ordered pass. A late per-thread wake
                             // must not give a younger input the slot another turn just released.
                             Some("error" | "quota_exceeded") => false,

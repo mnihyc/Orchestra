@@ -6,7 +6,7 @@ import { mainArea, PEOPLE, signIn } from './support.ts';
 import english from '../../src/i18n/en.json' with { type: 'json' };
 import chinese from '../../src/i18n/zh-CN.json' with { type: 'json' };
 
-const DOUBLE = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '41871'}`;
+const DOUBLE = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '31871'}`;
 
 /** A request only the fake API has, which steers the chats of its world. */
 export async function chats(path: string, body: unknown = {}): Promise<Record<string, unknown>> {
@@ -29,7 +29,7 @@ export async function secondReader(
   path: string,
   person: { login: string; password: string } = SECOND,
 ): Promise<{ page: Page; context: BrowserContext }> {
-  const context = await browser.newContext({ baseURL: baseURL ?? 'http://127.0.0.1:41872', locale: 'en-US', timezoneId: 'UTC' });
+  const context = await browser.newContext({ baseURL: baseURL ?? 'http://127.0.0.1:31872', locale: 'en-US', timezoneId: 'UTC' });
   const page = await context.newPage();
   await signIn(page, person);
   await page.goto(path);

@@ -1,0 +1,4 @@
+test -p orch-connector-core --lib -- leases
+test -p orch-connector-core --test credentials --test forwarding --test provider_role
+test -p orch-stress
+clippy

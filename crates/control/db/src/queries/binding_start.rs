@@ -102,6 +102,23 @@ pub async fn found_subscription(
     .await?)
 }
 
+/// Whether a subscription of this program was ever registered from the machine, kept or deleted: a sign-in
+/// that was registered once is not registered again by itself.
+pub async fn sign_in_registered_before(
+    conn: &mut Conn,
+    machine: Id,
+    kind: &str,
+) -> Result<bool, DbError> {
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM providers p
+         WHERE p.key_machine_id = $1 AND p.harness_kind = $2 AND p.kind = 'subscription')",
+    )
+    .bind(machine)
+    .bind(kind)
+    .fetch_one(conn)
+    .await?)
+}
+
 /// Records a changed identity without restamping a repeated discovery.
 pub async fn set_identity(
     conn: &mut Conn,

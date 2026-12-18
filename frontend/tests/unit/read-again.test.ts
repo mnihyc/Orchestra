@@ -1,8 +1,10 @@
 /** A wait that only the live connection can end reads again by itself: often while the connection is down, seldom while it is up, never when the wait is over. */
+import { renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { deliverLiveValue, liveValue, LIVE_VALUE_PATIENCE_MS } from '@/api/liveValue';
 import { READ_AGAIN_DOWN_MS, READ_AGAIN_UP_MS, readAgain, readAgainAfter, readAgainFollows } from '@/api/readAgain';
+import { useReadWhenBack } from '@/lib/useReadAgain';
 
 beforeEach(() => { vi.useFakeTimers(); });
 afterEach(() => { vi.useRealTimers(); readAgainFollows(() => true); });
@@ -59,4 +61,29 @@ it('keeps its old behaviour without a read, and an aborted wait is rejected', as
   const waiting = liveValue(['job', 'plain'], controller.signal);
   controller.abort();
   await expect(waiting).rejects.toMatchObject({ name: 'AbortError' });
+});
+
+it('reads once when the connection comes back, and not for the first connection of a page', () => {
+  const read = vi.fn();
+  const page = renderHook(({ connected, shown }) => useReadWhenBack(connected, shown, read), { initialProps: { connected: false, shown: true } });
+  // The first connection is the page's own subscription, which catches up by itself.
+  page.rerender({ connected: true, shown: true });
+  expect(read).not.toHaveBeenCalled();
+  page.rerender({ connected: false, shown: true });
+  expect(read).not.toHaveBeenCalled();
+  page.rerender({ connected: true, shown: true });
+  expect(read).toHaveBeenCalledTimes(1);
+  // A page that is not shown leaves it to when it is looked at again.
+  page.rerender({ connected: false, shown: false });
+  page.rerender({ connected: true, shown: false });
+  expect(read).toHaveBeenCalledTimes(1);
+});
+
+it('reads when the connection returns to a page that opened with it up', () => {
+  const read = vi.fn();
+  const page = renderHook(({ connected }) => useReadWhenBack(connected, true, read), { initialProps: { connected: true } });
+  expect(read).not.toHaveBeenCalled();
+  page.rerender({ connected: false });
+  page.rerender({ connected: true });
+  expect(read).toHaveBeenCalledTimes(1);
 });

@@ -20,10 +20,11 @@ for (const width of [1100, 400]) for (const locale of ['en', 'zh-CN'] as const) 
     for (const path of ['/org/acme/settings/general', '/org/acme.research/settings/members', `/project/${ACME.web}/settings?section=tags`, `/topic/${ACME.fixLogin}?tab=settings&section=defaults`]) {
       await page.goto(path);
       const frame = page.locator('[data-settings-frame]');
-      const nav = frame.locator('[data-section-nav]');
+      // A section's own groups of settings stand in a strip of their own beside the page's one list of sections.
+      const nav = frame.locator('[data-section-nav]:not([data-section-strip])');
       await expect(nav).toBeVisible();
       await expect(nav.locator('[aria-current="page"]')).toHaveCount(1);
-      await expect(page.locator('[data-settings-frame] [data-section-nav]:visible')).toHaveCount(1);
+      await expect(page.locator('[data-settings-frame] [data-section-nav]:not([data-section-strip]):visible')).toHaveCount(1);
       if (width === 400) await toggle().press('Enter');
       const left = page.locator('[data-workbench-bar="left"]:visible');
       await expect(left.getByRole('tree')).toBeVisible();
@@ -66,7 +67,7 @@ for (const width of [1100, 400]) for (const locale of ['en', 'zh-CN'] as const) 
       // Hiding the global tree leaves the page's same section list available.
       if (width === 1100) await toggle().click();
       await expect(page.locator('[data-workbench-bar="left"]:visible')).toHaveCount(0);
-      await expect(page.locator('[data-settings-frame] [data-section-nav]:visible')).toHaveCount(1);
+      await expect(page.locator('[data-settings-frame] [data-section-nav]:not([data-section-strip]):visible')).toHaveCount(1);
       await choose('defaults');
       if (width === 1100) await toggle().click();
     }
@@ -117,8 +118,8 @@ test('the shown page offers Close and no Show, and layout toggles have short nam
   await page.setViewportSize({ width: 1440, height: 900 }); await signIn(page); await page.goto(`/thread/${ACME.mainThread}`);
   const title = page.locator('[data-screen-titlebar]');
   for (const name of ['Left bar', 'Bottom panel', 'Right bar']) await expect(title.getByRole('button', { name, exact: true })).toBeVisible();
-  // A thread's tab is named with the topic it is in.
-  await page.getByRole('tab', { name: /\bMain thread · Fix login$/ }).click({ button: 'right' });
+  // A thread's tab is named by its state and its name; the topic it is in joins the name only to tell two tabs of one name apart.
+  await page.getByRole('tab', { name: /\bMain thread$/ }).click({ button: 'right' });
   const menu = page.getByRole('menu');
   await expect(menu.getByRole('menuitem', { name: 'Show', exact: true })).toHaveCount(0);
   await expect(menu.getByRole('menuitem', { name: 'Close', exact: true })).toBeEnabled();

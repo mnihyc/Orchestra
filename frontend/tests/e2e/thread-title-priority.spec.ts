@@ -1,4 +1,4 @@
-/** The head of a thread is one row that never wraps: the title keeps its room, and the acts that do not fit leave the row, the last first, into the menu. */
+/** The acts of a thread's head are one row that never wraps: the title keeps its room, on two lines at most, and the acts that do not fit leave the row, the last first, into the menu. */
 import { expect, test } from '@playwright/test';
 import { caption } from '../../e2e/capture/open.ts';
 import { signInScreenRoute } from '../../e2e/layout-fixtures.ts';
@@ -6,7 +6,7 @@ import { turn } from '../doubles/thread-rows.ts';
 import { ACME, configureThread, emit, scenario } from './support.ts';
 
 for (const width of [400, 1440] as const) for (const theme of ['light', 'dark'] as const) for (const locale of ['en', 'zh-CN'] as const) {
-  test(`the thread head is one row, with the title cut and the rest in the menu ${width}/${theme}/${locale}`, async ({ page }, info) => {
+  test(`the thread head keeps its acts in one row, with the title on two lines at most and the rest in the menu ${width}/${theme}/${locale}`, async ({ page }, info) => {
     await scenario(); await configureThread(ACME.mainThread, { reset: true });
     await emit(ACME.mainThread, { thread: { name: 'A thread of the world', state: 'running', current_turn_id: 'header-turn' },
       turns: [turn('header-turn', { ordinal: 1, state: 'running', inputId: 'header-input', startedAt: '2026-11-06T10:00:00Z' })] });
@@ -16,10 +16,12 @@ for (const width of [400, 1440] as const) for (const theme of ['light', 'dark'] 
     const name = 'A thread of the world with the complete title kept before its controls';
     await emit(ACME.mainThread, { thread: { name } });
     await expect(heading).toHaveText(name);
-    // The whole name is under the pointer; the row stays one row, the height of a control, however long the name is.
+    // The whole name is under the pointer. A name that does not fit its row takes a second line and no third, however long
+    // it is: the head is as high as two lines of the title (28 px each) with the row's own margins, and no higher.
     await expect(heading).toHaveAttribute('title', name);
     const frame = await header.boundingBox();
-    expect(frame?.height ?? Infinity).toBeLessThanOrEqual(40);
+    expect((await heading.boundingBox())?.height ?? Infinity).toBeLessThanOrEqual(56);
+    expect(frame?.height ?? Infinity).toBeLessThanOrEqual(64);
     for (const part of await header.locator('[data-fold]:visible, [data-fold-fixed]').all()) {
       const box = await part.boundingBox();
       expect(box?.y ?? -1).toBeGreaterThanOrEqual((frame?.y ?? 0) - 1);

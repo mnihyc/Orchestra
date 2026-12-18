@@ -11,6 +11,7 @@ import { KnownNodeChip } from '@/features/people/NamedChip';
 import { ResourceChip } from '@/features/resource-facts/ResourceFacts';
 import { resourceSubjectOf } from '@/features/resource-facts/facts';
 import { PlacePicker, type PickedPlace } from '@/features/settings/PlacePicker';
+import { SettingLanding } from '@/features/settings/Reach';
 import type { Environment, McpServer, ResolvedSetting, VisibleDependent } from '@/generated/api-types';
 import { useFormatContext } from '@/lib/appearance';
 import { formatNumber } from '@/lib/format';
@@ -50,9 +51,14 @@ export function McpSwitchAt({ target, server, blocked }: { target: SettingsTarge
   const asked = change.variables;
   const thisAct = asked?.server === server.id && JSON.stringify(asked.target) === JSON.stringify(target) && sameLibraryReader(asked.reader);
   const readback = asked !== undefined && thisAct && change.data?.row === null && flag(setting.own?.value, server.id) !== flag(asked.write.value, server.id);
-  return <McpEnabledSwitch server={server} setting={setting} blocked={blocked} pending={change.isPending || readback}
-    pendingLabel={readback ? t('mcpSwitch.accepted') : undefined} error={thisAct ? change.error : null}
-    onApply={(write) => change.mutate({ target: { ...target }, server: server.id, write, reader: libraryReader() })} />;
+  return <div className="flex min-w-0 flex-col gap-1">
+    <McpEnabledSwitch server={server} setting={setting} blocked={blocked} pending={change.isPending || readback}
+      pendingLabel={readback ? t('mcpSwitch.accepted') : undefined} error={thisAct ? change.error : null}
+      onApply={(write) => change.mutate({ target: { ...target }, server: server.id, write, reader: libraryReader() })} />
+    {/* What the switch reaches below the place and when, once it is saved: the read "Where it applies" opens on the place's own row. */}
+    {asked !== undefined && thisAct && change.isSuccess && !readback && target.kind === 'node' && <div role="status" className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-text-muted">
+      <SettingLanding target={target} def={{ key: MCP_ENABLED }} snapshot={JSON.stringify([setting.value, setting.own])} off={flag(asked.write.value, server.id) === false} /></div>}
+  </div>;
 }
 
 export function EnvironmentMcpChoices({ environment }: { environment: Pick<Environment, 'id' | 'machine'> }) {

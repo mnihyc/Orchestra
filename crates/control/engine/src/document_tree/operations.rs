@@ -574,9 +574,10 @@ where
     }
     .await;
     if result.is_err()
-        && let Err(error) = sqlx::query("ROLLBACK TO SAVEPOINT document_folder_prepared")
-            .execute(&mut **tx)
-            .await
+        && let Err(error) =
+            orch_db::pool::rollback_query("ROLLBACK TO SAVEPOINT document_folder_prepared")
+                .execute(&mut **tx)
+                .await
     {
         return Ok(Err(error.into()));
     }
@@ -863,9 +864,10 @@ where
     }
     .await;
     if result.is_err()
-        && let Err(error) = sqlx::query("ROLLBACK TO SAVEPOINT document_copy_prepared")
-            .execute(&mut **tx)
-            .await
+        && let Err(error) =
+            orch_db::pool::rollback_query("ROLLBACK TO SAVEPOINT document_copy_prepared")
+                .execute(&mut **tx)
+                .await
     {
         return Ok(Err(error.into()));
     }
@@ -1077,9 +1079,10 @@ where
     }
     .await;
     if result.is_err()
-        && let Err(error) = sqlx::query("ROLLBACK TO SAVEPOINT document_move_prepared")
-            .execute(&mut **tx)
-            .await
+        && let Err(error) =
+            orch_db::pool::rollback_query("ROLLBACK TO SAVEPOINT document_move_prepared")
+                .execute(&mut **tx)
+                .await
     {
         return Ok(Err(error.into()));
     }
@@ -1221,9 +1224,10 @@ where
     }
     .await;
     if result.is_err()
-        && let Err(error) = sqlx::query("ROLLBACK TO SAVEPOINT document_restore_prepared")
-            .execute(&mut **tx)
-            .await
+        && let Err(error) =
+            orch_db::pool::rollback_query("ROLLBACK TO SAVEPOINT document_restore_prepared")
+                .execute(&mut **tx)
+                .await
     {
         return Ok(Err(error.into()));
     }
@@ -1631,7 +1635,7 @@ pub async fn execute_confirmed_in(
         .await?;
     let result = execute(tx, actor, request, deletion_plan, now, options, None).await;
     if result.is_err() {
-        sqlx::query("ROLLBACK TO SAVEPOINT document_tree_operation")
+        orch_db::pool::rollback_query("ROLLBACK TO SAVEPOINT document_tree_operation")
             .execute(&mut **tx)
             .await?;
     }
@@ -1667,7 +1671,7 @@ pub async fn copy_text_in(
     }
     .await;
     if result.is_err() {
-        sqlx::query("ROLLBACK TO SAVEPOINT document_tree_text_copy")
+        orch_db::pool::rollback_query("ROLLBACK TO SAVEPOINT document_tree_text_copy")
             .execute(&mut **tx)
             .await?;
     }
