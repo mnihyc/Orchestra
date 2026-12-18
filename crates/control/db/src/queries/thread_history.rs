@@ -153,16 +153,23 @@ pub(crate) fn damaged() -> DbError {
     .into()
 }
 
-/// Aggregate readers share the same selected membership and frozen payload as returned items.
-pub(crate) const SELECTED_ITEMS: &str = ",visible_items AS NOT MATERIALIZED (
+/// Aggregate readers share the same selected membership and frozen payload as returned items. They read the items whose
+/// sequence number is from the parameter `$lo` up to before `$hi`: a statement reads a window of a history, never the
+/// whole of a long one (see `exports::history_windows`).
+pub(crate) fn selected_items_between(lo: usize, hi: usize) -> String {
+    format!(
+        ",visible_items AS NOT MATERIALIZED (
     SELECT i.thread_id,i.kind,i.stream,i.created_at,i.seq_created,
       CASE WHEN o.frozen_at IS NULL OR i.seq_updated<=o.frozen_at THEN to_jsonb(i)
         ELSE (SELECT r.body FROM thread_item_revisions r WHERE r.item_id=i.id
           AND r.seq_updated<=o.frozen_at ORDER BY r.seq_updated DESC LIMIT 1) END AS body
     FROM owners o JOIN items i ON i.thread_id=o.thread_id AND i.continuation_id=o.owner
     WHERE i.seq_created BETWEEN o.first_seq AND o.last_seq
+      AND i.seq_created>=${lo} AND i.seq_created<${hi}
       AND (i.turn_id IS NULL OR EXISTS(SELECT 1 FROM turns t WHERE t.id=i.turn_id
-        AND t.ordinal BETWEEN o.first_turn AND o.last_turn)))";
+        AND t.ordinal BETWEEN o.first_turn AND o.last_turn)))"
+    )
+}
 
 /// Default shared readers measure only this frozen history's actual item timestamps.
 pub async fn last_item_at(
@@ -556,8 +563,10 @@ pub async fn catchup_counts(
         (SELECT count(*) FROM selected_turns WHERE state='completed' AND seq_updated>$3) AS turns_completed,
         (SELECT count(*) FROM selected_turns WHERE state='failed' AND seq_updated>$3) AS turns_failed,
         count(*) FILTER(WHERE kind='tool_call' AND body#>>'{{payload,tool,kind}}'='command')::bigint AS commands,
-        COALESCE(sum(CASE WHEN kind='tool_call' AND body#>>'{{payload,tool,kind}}'='file_change'
-          THEN jsonb_array_length(body#>'{{payload,tool,changes}}') ELSE 0 END),0)::bigint AS files_changed,
+        (SELECT count(DISTINCT c.change->>'path') FROM visible_items f
+          CROSS JOIN LATERAL jsonb_array_elements(f.body#>'{{payload,tool,changes}}') AS c(change)
+          WHERE f.seq_created>$3 AND f.kind='tool_call' AND f.body#>>'{{payload,tool,kind}}'='file_change'
+            AND jsonb_typeof(f.body#>'{{payload,tool,changes}}')='array')::bigint AS files_changed,
         count(*) FILTER(WHERE kind='error')::bigint AS errors,
         count(*) FILTER(WHERE body IS NULL)::bigint AS damaged FROM visible_items WHERE seq_created>$3");
     let row: Counted = sqlx::query_as(sqlx::AssertSqlSafe(sql))

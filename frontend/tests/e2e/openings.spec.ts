@@ -107,10 +107,15 @@ async function pageTreeReads(page: Page): Promise<() => Promise<TreeRead[]>> {
   return async () => await page.evaluate(() => (window as Window & { __orchTreeReads?: TreeRead[] }).__orchTreeReads ?? []);
 }
 
+/** The one request of an opening: the session with the shell's read (the landing, at the application's own address, unless the
+ * device was last in a place that is no conversation) and the page's reads. */
+const ONE_REQUEST = /^POST \/api\/v1\/auth\/session\/open\?read=%2Fme%2F(?:bootstrap|landing)/;
+
 const shown = (requests: readonly Sent[]) => requests.map((one) => `${one.method} ${one.path}${one.query}${one.failed === undefined ? '' : ` (${one.failed})`}`);
 
-const PAGES: { name: string; address: string; content: RegExp | null }[] = [
-  { name: 'Home', address: '/', content: null },
+/** `beside`: what the page asks for beside its content once its frame is up (Home's team chat), which a tab closed at its first heading may not have asked yet. */
+const PAGES: { name: string; address: string; content: RegExp | null; beside?: RegExp }[] = [
+  { name: 'Home', address: '/', content: null, beside: /^\/api\/v1\/nodes\/[^/]+\/chat-opening$/ },
   { name: 'Providers', address: '/resources/providers', content: /^\/resources\/providers$/ },
   { name: 'Machines', address: '/resources/machines', content: /^\/resources\/machines$/ },
   { name: 'Settings', address: '/settings', content: /^\/settings(?:\/|$)/ },
@@ -119,29 +124,35 @@ const PAGES: { name: string; address: string; content: RegExp | null }[] = [
 test.beforeEach(async () => { await scenario(); });
 
 /**
- * A page of the built application served over h2, closed with the test. The browser is one of its own that accepts the
- * test's certificate everywhere, the application's worker included (a context's own setting covers pages, not a worker's
- * script), so that the page is the one a person gets from the edge.
+ * A page of the built application served over h2, closed with the test. The browser is one of its own that trusts the
+ * test's certificate by its key everywhere, the application's worker included (a context's own setting covers pages, not a
+ * worker's script), so that the page is the one a person gets from the edge: one that only ignored the certificate's errors
+ * would keep none of the files in its cache (Chromium caches nothing from a connection with certificate errors), and a
+ * returning tab would fetch them all again.
  */
 async function overH2(run: (page: Page) => Promise<void>): Promise<void> {
   const origin = await h2Origin(resolve(process.cwd(), 'dist'), new URL(DOUBLE), test.info().outputPath('h2-origin'));
   let browser: Browser | undefined;
   try {
-    browser = await chromium.launch({ args: ['--disable-gpu', '--ignore-certificate-errors'] });
+    browser = await chromium.launch({ args: ['--disable-gpu', `--ignore-certificate-errors-spki-list=${origin.key}`] });
     const context = await browser.newContext({ baseURL: origin.origin, ignoreHTTPSErrors: true, locale: 'en-US', timezoneId: 'UTC',
       viewport: { width: 1440, height: 900 } });
     await run(await context.newPage());
   } finally { await browser?.close(); await origin.close(); }
 }
 
-for (const { name, address, content } of PAGES.filter((entry) => entry.name !== 'Settings')) {
+for (const { name, address, content, beside } of PAGES.filter((entry) => entry.name !== 'Settings')) {
   test(`${name} opens from one request after the previous tab was closed at its first heading`, async () => overH2(async (page) => {
     const login = await page.request.post('/api/v1/auth/login', { data: PEOPLE.ada });
     expect(login.status()).toBe(200);
     const context = page.context();
-    await longLine((await watch(page)).cdp);
+    const previous = await watch(page);
+    await longLine(previous.cdp);
     await page.goto(address, { waitUntil: 'commit' });
     await page.locator('main h1, main h2, [data-main-area] h1').first().waitFor();
+    // The plan a closed tab leaves is what it had asked when it went: a fast page draws its heading before it asks for what stands beside its
+    // content, so the tab is closed once that is asked, still before its content and its quiet timer.
+    if (beside !== undefined) await expect.poll(() => previous.sent.some((one) => beside.test(one.path)), { timeout: 30_000 }).toBe(true);
     await page.close();
 
     const returning = await context.newPage();
@@ -151,7 +162,7 @@ for (const { name, address, content } of PAGES.filter((entry) => entry.name !== 
     const drawn = await contentShown(returning, content ?? /^\/org\/[^/]+\/?$/);
     const before = sent.filter((one) => one.wall <= drawn.wall);
     process.stdout.write(`${name} after closing at the heading, ${ROUND_TRIP_MS} ms RTT: content ${Math.round(drawn.ms)} ms; requests ${JSON.stringify(shown(before))}\n`);
-    expect(shown(before)).toEqual([expect.stringMatching(/^POST \/api\/v1\/auth\/session\/open\?read=%2Fme%2Fbootstrap/)]);
+    expect(shown(before)).toEqual([expect.stringMatching(ONE_REQUEST)]);
     expect(drawn.ms).toBeLessThanOrEqual(BAR_MS);
   }));
 }
@@ -171,8 +182,11 @@ for (const { name, address, content } of PAGES) {
     const drawn = await contentShown(page, content);
     const before = sent.filter((one) => one.wall >= opened && one.wall <= drawn.wall);
     process.stdout.write(`${name} warm at ${ROUND_TRIP_MS} ms: content ${Math.round(drawn.ms)} ms at ${drawn.address}; requests before it: ${JSON.stringify(shown(before))}\n`);
-    expect(shown(before)).toEqual([expect.stringMatching(/^POST \/api\/v1\/auth\/session\/open\?read=%2Fme%2Fbootstrap/)]);
+    expect(shown(before)).toEqual([expect.stringMatching(ONE_REQUEST)]);
     expect(drawn.ms).toBeLessThanOrEqual(BAR_MS);
+    // The page's one request is read to its end, and the browser's own record says so (no request of its own let go).
+    await page.waitForLoadState('networkidle');
+    expect(shown(sent.filter((one) => one.wall >= opened && one.path === '/api/v1/auth/session/open'))).toEqual([expect.not.stringMatching(/\(canceled\)$|\(net::/)]);
   }));
 
   test(`${name} opens within a second at 200 ms with nothing of its code in the browser's cache`, async () => overH2(async (page) => {
@@ -203,7 +217,7 @@ for (const { name, address, content } of PAGES) {
         .map((entry) => entry as PerformanceResourceTiming)
         .map((entry) => `${Math.round(entry.startTime)}-${Math.round(entry.responseEnd)} ${Math.round(entry.encodedBodySize / 1024)}k ${new URL(entry.name).pathname}`) }));
     process.stdout.write(`${name} cold phases: ${JSON.stringify(phases)}\n`);
-    expect(shown(before)).toEqual([expect.stringMatching(/^POST \/api\/v1\/auth\/session\/open\?read=%2Fme%2Fbootstrap/)]);
+    expect(shown(before)).toEqual([expect.stringMatching(ONE_REQUEST)]);
     expect(drawn.ms).toBeLessThanOrEqual(BAR_MS);
   }));
 }

@@ -38,12 +38,20 @@ export interface CreationAccessContext { topicAccess?: NewNodeAccess; threadAcce
  */
 export type CreationPlacement = Pick<NewEnvironment, 'template_id' | 'host_id'>;
 
-export const startOptionsQuery = (nodeId: string, environmentId: string | null, context?: CreationAccessContext, placement?: CreationPlacement) => {
+/**
+ * How much of the answer is asked. The full form (the default) carries everything; `choice` what a picker draws, leaving out
+ * the declarations of each model, the arrangements of every agent but the default's and the previews of the page a thread
+ * would start with. `providerId` answers one provider only: what is read when that provider is chosen.
+ */
+export interface StartDetail { level: 'choice' | 'full'; providerId?: string }
+
+export const startOptionsQuery = (nodeId: string, environmentId: string | null, context?: CreationAccessContext, placement?: CreationPlacement, detail?: StartDetail) => {
   const audience = { ...(context?.topicAccess === undefined || context.topicAccess === 'defaults' ? {} : { topic_access: context.topicAccess }),
     ...(context?.threadAccess === undefined || context.threadAccess === 'defaults' ? {} : { thread_access: JSON.stringify(context.threadAccess) }) };
   const chosen = environmentId === 'new' ? { ...(typeof placement?.template_id !== 'string' ? {} : { template_id: placement.template_id }),
     ...(placement?.host_id === null ? { host_auto: true } : placement?.host_id?.type === 'single' && placement.host_id.resource.kind === 'host' ? { host_id: placement.host_id.resource.id } : {}) } : {};
-  const contextKey = { ...audience, ...chosen };
+  const asked = detail === undefined ? {} : { ...(detail.level === 'full' ? {} : { detail: detail.level }), ...(detail.providerId === undefined ? {} : { provider_id: detail.providerId }) };
+  const contextKey = { ...audience, ...chosen, ...asked };
   const flags = { environment_new: environmentId === 'new', host_auto: environmentId === 'new' && placement?.host_id === null };
   return queryOptions({
     queryKey: Object.keys(contextKey).length === 0 ? [...startOptionsKey, nodeId, environmentId ?? ''] as const : [...startOptionsKey, nodeId, environmentId ?? '', contextKey] as const,
@@ -55,8 +63,8 @@ export const startOptionsQuery = (nodeId: string, environmentId: string | null, 
           params: {
             path: { id: nodeId },
             query: environmentId === 'new'
-              ? { ...flags, ...audience, ...chosen }
-              : { ...flags, ...(environmentId === null ? {} : { environment_id: environmentId }), ...audience },
+              ? { ...flags, ...audience, ...chosen, ...asked }
+              : { ...flags, ...(environmentId === null ? {} : { environment_id: environmentId }), ...audience, ...asked },
           },
         }),
       ),

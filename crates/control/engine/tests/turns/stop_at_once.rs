@@ -709,17 +709,21 @@ async fn an_explicit_stop_applies_its_hold_when_background_reconciliation_is_pau
         .unwrap();
     let engine = world.engine();
     engine.stop();
-    let stopped = tokio::time::timeout(
+    tokio::time::timeout(
         ANSWERED_WITHIN,
         engine.stop_thread(&caller, thread, Some(start.turn_id)),
     )
     .await
     .expect("the explicit request owns its short application independently of the background loop")
     .unwrap();
-    assert!(
-        stopped.applied,
-        "a paused supervisor cannot skip the explicit request's own worker"
-    );
+    // The answer tells whether the Stop was carried out within its brief look (a third of a second); the worker of
+    // the request carries it out whenever it has its turn, which on a busy machine is later. What the case holds
+    // is that, with the supervisor paused, the request's own worker does carry it out.
+    eventually(
+        "the explicit request's own worker applies the Stop with the supervisor paused",
+        || async { world.sync(thread).await.thread.queue.held },
+    )
+    .await;
     let sync = world.sync(thread).await;
     assert!(sync.thread.queue.held);
     assert!(

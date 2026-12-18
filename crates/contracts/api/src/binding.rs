@@ -374,6 +374,40 @@ pub struct BindingProvider {
     pub agents: Vec<BindingAgent>,
 }
 
+/// A model pool a thread's Model choice offers beside the providers' models.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct BindingPool {
+    /// The pool.
+    pub pool: BindingPoolRef,
+    /// How it chooses among its members; absent while it has no policy.
+    pub policy: Option<orch_provider_contract::pools::Policy>,
+    /// How many members it expands to.
+    pub members: u32,
+    /// The members an agent program can run on this thread's environment, in the order the pool lists them: a
+    /// pool that has none is not offered.
+    pub fits: Vec<BindingPoolMember>,
+}
+
+/// A pool, named wherever another thing points at one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct BindingPoolRef {
+    /// The pool's identifier.
+    pub id: Id,
+    /// Its name.
+    pub name: String,
+}
+
+/// One model of a pool that the thread's agent program can run.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct BindingPoolMember {
+    /// The provider the model is served by.
+    pub provider_id: Id,
+    /// The model, by its routing name.
+    pub model_name: String,
+    /// The agent profiles that can run it there.
+    pub agent_ids: Vec<Id>,
+}
+
 /// Where an environment is used, seen from one topic.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -482,6 +516,10 @@ pub struct BindingOptions {
     pub defaults: BindingDefaults,
     /// The providers, each with its models and agents.
     pub providers: Vec<BindingProvider>,
+    /// The model pools given to this place, or one above it, that the caller may use and that hold at least one
+    /// member an agent program can run: offered beside the providers' models.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pools: Vec<BindingPool>,
     /// Every existing environment the caller manages. This topic's come first (its default, then
     /// those its threads use or that were made for it), and the rest follow.
     pub environments: Vec<BindingEnvironment>,
@@ -659,6 +697,10 @@ pub struct ThreadBindingSetBody {
     /// The effort.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effort: Option<String>,
+    /// A model pool the thread keeps instead of one model: the provider and the model above are what the pool's
+    /// policy chose to begin with, and it chooses again at each turn's start.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pool_id: Option<Id>,
 }
 
 /// Puts a thread that has no execution history into an environment.
@@ -755,6 +797,15 @@ pub struct NodeBindingOptionsGetQuery {
     /// Requires environment_new and cannot be combined with host_id.
     #[serde(default)]
     pub host_auto: bool,
+    /// How much is answered: `full` (when omitted) carries everything. `choice` carries what a picker draws and leaves out each
+    /// model's declarations (native tools, request options, what the endpoint offers, option schemas), the arrangements of every
+    /// agent but the one the defaults name, and the previews of the page a thread made here would start with
+    /// (`environment_readers`, `agent_access`). `access` is `choice` with those two previews.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+    /// Answer only this provider (with `detail` as asked): what is read when one provider is chosen.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider_id: Option<Id>,
 }
 
 // Form queries carry strings. Keep this one structured preview input typed in Rust,
@@ -795,7 +846,7 @@ crate::endpoints! {
         operation Op::facets(&[
             Facet::required(Read, &[Object(K::Topic), Object(K::Project)], Target::Path("id")),
             Facet::required(Read, &[Object(K::Environment), Object(K::Template)], Target::ResolvedCollection("binding_context")),
-            Facet::required(Read, &[Object(K::Agent), Object(K::Provider), Object(K::Environment), Object(K::Template), Object(K::Host), Object(K::Machine), Object(K::Mount)], Target::ResolvedCollection("binding_choices")),
+            Facet::required(Read, &[Object(K::Agent), Object(K::Provider), Object(K::Pool), Object(K::Environment), Object(K::Template), Object(K::Host), Object(K::Machine), Object(K::Mount)], Target::ResolvedCollection("binding_choices")),
             Facet::response_content(&[Object(K::Org)], Target::ResolvedCollection("binding_names_orgs")),
             Facet::response_content(&[Object(K::Project)], Target::ResolvedCollection("binding_names_projects")),
             Facet::response_content(&[Object(K::Topic)], Target::ResolvedCollection("binding_names_topics")),

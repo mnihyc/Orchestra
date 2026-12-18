@@ -1,0 +1,4 @@
+test -p orch-db --lib -- machine_reports
+test -p orch-stress
+test -p orch-engine --test foreign_machine_streams
+test -p orch-api-core --lib -- backplane::

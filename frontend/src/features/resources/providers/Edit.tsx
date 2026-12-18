@@ -54,6 +54,7 @@ export function EditProvider({ provider, only, onTab, onClose }: EditProviderPro
       title={only === 'name' ? t('resources.edit.renameTitle', { name: provider.name }) : t('resources.edit.title', { name: provider.name })}
       changed={changed}
       valid={name.trim() !== ''}
+      waits={t('resources.edit.waitsName')}
       pending={save.isPending}
       error={save.error}
       onSave={() => save.mutate()}

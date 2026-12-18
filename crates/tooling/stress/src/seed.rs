@@ -6,7 +6,7 @@
 //! machine is one whose connector enrolled; neither is made by a request.
 
 use crate::Figures;
-use crate::api::{Api, Person, query};
+use crate::api::{Api, Person, Reply, query};
 use crate::rng::Rng;
 use crate::state::{DocRec, OrgRec, PersonRec, ProjectRec, State, ThreadRec, TopicRec};
 use anyhow::{Context, Result, bail};
@@ -98,16 +98,27 @@ async fn share_with_members(
     };
     let change =
         json!({ "name": [{ "holders": [{ "kind": "members", "id": org }], "choice": choice }] });
-    let reply = api
-        .call(
-            admin,
-            reqwest::Method::PATCH,
-            "/{object}/{id}/permissions",
-            &[object, id],
-            "",
-            Some(&change),
-        )
-        .await;
+    // Two changes of one page at once end one of them `conflict.concurrent_change`: it is sent again, as a person does.
+    let mut reply = Reply {
+        status: 0,
+        body: Value::Null,
+    };
+    for attempt in 0..4u64 {
+        reply = api
+            .call(
+                admin,
+                reqwest::Method::PATCH,
+                "/{object}/{id}/permissions",
+                &[object, id],
+                "",
+                Some(&change),
+            )
+            .await;
+        if reply.status != 409 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(250 * (attempt + 1))).await;
+    }
     if reply.ok() {
         Ok(())
     } else {
@@ -115,6 +126,39 @@ async fn share_with_members(
             "{object} {id} could not be shared with the members of {org}: {}",
             reply.why()
         ))
+    }
+}
+
+/// Lets the members of each org use its environment, providers and agent profiles. Done again at every seed (the change is
+/// the same each time), so that what an earlier run could not share, or made after, is shared before threads are made.
+async fn share_what_the_orgs_have(api: &Api, admin: &Arc<Person>, state: &State, o: &SeedOptions) {
+    let mut items: Vec<(&'static str, String, String)> = Vec::new();
+    for org in &state.orgs {
+        if let Some(environment) = &org.environment {
+            items.push(("environments", environment.clone(), org.id.clone()));
+        }
+        items.extend(
+            org.providers
+                .iter()
+                .map(|id| ("providers", id.clone(), org.id.clone())),
+        );
+        items.extend(
+            org.agents
+                .iter()
+                .map(|id| ("agents", id.clone(), org.id.clone())),
+        );
+    }
+    let failed: Vec<String> = many(items, o.concurrency, |(object, id, org)| async move {
+        share_with_members(api, admin, object, &id, &org)
+            .await
+            .err()
+    })
+    .await
+    .into_iter()
+    .flatten()
+    .collect();
+    for e in failed {
+        api.rec.note(e);
     }
 }
 
@@ -156,6 +200,7 @@ pub async fn seed(
     state.save(path)?;
     make_agents(api, admin, state, figures).await;
     state.save(path)?;
+    share_what_the_orgs_have(api, admin, state, o).await;
     make_projects(api, admin, state, figures, o).await;
     state.save(path)?;
     make_topics(api, admin, state, o).await;
@@ -198,15 +243,22 @@ async fn find_machine(api: &Api, admin: &Person, state: &mut State, o: &SeedOpti
         bail!("the machines could not be listed: {}", reply.why());
     }
     let machines = reply.body.as_array().cloned().unwrap_or_default();
-    let chosen = machines.iter().find(|m| {
-        let named = o.machine.as_deref().is_none_or(|want| {
+    let usable = |m: &&Value, want: Option<&str>| {
+        want.is_none_or(|want| {
             m.get("name").and_then(Value::as_str) == Some(want)
                 || m.get("id").and_then(Value::as_str) == Some(want)
-        });
-        named
-            && m.get("online").and_then(Value::as_bool) == Some(true)
+        }) && m.get("online").and_then(Value::as_bool) == Some(true)
             && has_roles(m, &["agent", "environment", "provider"])
-    });
+    };
+    // The machine asked for; else the one an earlier run chose (its threads and environments are there), while it is
+    // usable; else the first usable one.
+    let kept = state.machine.as_ref().map(|(id, _)| id.as_str());
+    let chosen = match o.machine.as_deref() {
+        Some(want) => machines.iter().find(|m| usable(m, Some(want))),
+        None => kept
+            .and_then(|kept| machines.iter().find(|m| usable(m, Some(kept))))
+            .or_else(|| machines.iter().find(|m| usable(m, None))),
+    };
     let Some(machine) = chosen else {
         bail!(
             "no online machine of {} plays the agent, environment and provider roles{}: threads cannot run. Enroll a \
@@ -551,7 +603,9 @@ async fn make_environments(
             };
             let body = json!({ "home_id": orgs[i].id, "name": format!("Stress workspace {slug}"), "root": root });
             let reply = api.post(admin, "/machines/{id}/environments", &[machine], &body).await;
-            let Some(id) = reply.id() else {
+            // One an earlier run made and the machine attached after it stopped waiting exists: it is the org's.
+            let existing = if reply.status == 409 { reply.text("/existing_id") } else { None };
+            let Some(id) = reply.id().or(existing) else {
                 return Err(format!("{slug}: {}", reply.why()));
             };
             wait_running(api, admin, &id).await.map_err(|e| format!("{slug}: environment {id}: {e}"))?;
@@ -874,6 +928,19 @@ async fn make_threads(
     state.threads.extend(ok.into_iter().map(|(_, t)| t));
 }
 
+/// A document's blocks as its writer reads them. A read made while others write the same document is answered
+/// `conflict.stale_revision` (the revision it was asked at moved on): it is asked again, up to three times, as a page does.
+async fn document_sync(api: &Api, who: &Person, id: &str) -> Reply {
+    let mut reply = api.get(who, "/documents/{id}/sync", &[id], "").await;
+    for _ in 0..3 {
+        if reply.status != 409 {
+            break;
+        }
+        reply = api.get(who, "/documents/{id}/sync", &[id], "").await;
+    }
+    reply
+}
+
 /// Documents spread over the projects, written by members; every fifth rewritten twice (two versions), every fourth
 /// discussed (a discussion with two answers).
 async fn make_docs(
@@ -906,7 +973,7 @@ async fn make_docs(
             let mut doc = DocRec { id: id.clone(), title, project, org: projects[project].org, versions: 0, discussions: 0 };
             if j % 5 == 0 {
                 for round in 0..2 {
-                    let sync = api.get(writer, "/documents/{id}/sync", &[&id], "").await;
+                    let sync = document_sync(api, writer, &id).await;
                     let live: Vec<String> = sync
                         .body
                         .get("blocks")
@@ -930,7 +997,7 @@ async fn make_docs(
                 }
             }
             if j % 4 == 0 {
-                let sync = api.get(writer, "/documents/{id}/sync", &[&id], "").await;
+                let sync = document_sync(api, writer, &id).await;
                 let block = sync
                     .body
                     .pointer("/blocks/0/id")

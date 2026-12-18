@@ -1334,8 +1334,14 @@ pub struct Provider {
     pub last_reset: Option<ProviderLastReset>,
     /// How many models it lists. A row of a list carries this and no models: the page of the provider reads them.
     pub models_count: i64,
-    /// The models it lists.
+    /// The models it lists: all of them while there are no more than a page of them (`common::DEFAULT_LIMIT`), and for a
+    /// longer list its first page, the models that may be chosen first. `GET /providers/{id}/models` reads the whole
+    /// list a page at a time.
     pub models: Vec<ProviderModel>,
+    /// The groups its managers put its models in, with how many models each has, the largest first and then by name;
+    /// where `models` carries a page of a longer list, this says what the page does not.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub model_groups: Vec<ProviderModelGroup>,
     /// How many turns run on it now.
     pub running_threads: i64,
     /// For a managed one, its own runtime, when one exists.
@@ -1366,6 +1372,7 @@ impl Provider {
         self.service_catalogue = None;
         self.service_offerings.clear();
         self.model_group_options.clear();
+        self.model_groups.clear();
         self.runtime_changes = None;
         self.sources.facts.descriptor = None;
         self.sources.models.descriptor = None;
@@ -1376,6 +1383,15 @@ impl Provider {
         self.facts.available_resets = None;
         self.facts.extra_usage = None;
     }
+}
+
+/// A group of a provider's models and how many models are in it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ProviderModelGroup {
+    /// The group's name.
+    pub name: String,
+    /// How many of the provider's models are in it.
+    pub models: i64,
 }
 
 /// Safe service metadata and manager choices for the existing provider editor.
@@ -3002,10 +3018,24 @@ pub struct ProviderModelSuggestionAcceptBody {
 /// Accepted proposals and the provider's recomputed setup state from the same committed write.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct ProviderModelSuggestionAcceptReply {
-    /// Only the models newly added by this act, for its count and feedback.
-    pub added: Vec<ProviderModel>,
-    /// The authorized complete provider, including its model list and new standing.
+    /// Only the models newly added by this act, each by what names it, for its count and feedback: a model's whole
+    /// entry is read from the provider's own list.
+    pub added: Vec<ProviderModelAdded>,
+    /// The authorized provider with its new standing; its `models` are the page a provider's read carries.
     pub provider: Provider,
+}
+
+/// A model that an accepted suggestion added.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ProviderModelAdded {
+    /// The entry's identifier.
+    pub id: Id,
+    /// Its routing name.
+    pub model_name: String,
+    /// Its display name; empty when the routing name is shown.
+    pub display_name: String,
+    /// Whether it may be chosen.
+    pub enabled: bool,
 }
 
 /// The agent profiles the caller may view, use or manage, or administers.

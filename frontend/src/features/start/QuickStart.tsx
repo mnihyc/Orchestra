@@ -172,7 +172,7 @@ function Composer({ node }: { node: Topic | Project }) {
           )}
         </div>
       )}
-      {changing && <NewThreadDialog parent={place} open onClose={() => setChanging(false)} draft={{ picks, message: text, agentAccess: agentAccess.value, ...(agentAccess.reduced?{agentAccessPreset:agentAccess.preset}:{}), generalAccess: 'defaults', ...(viewers.value===undefined?{}:{letIntoEnvironment:viewers.value}) }} />}
+      {changing && <NewThreadDialog parent={place} open onClose={() => setChanging(false)} {...(node.kind === 'topic' ? { knownEnvironment: node.default_environment_id } : {})} draft={{ picks, message: text, agentAccess: agentAccess.value, ...(agentAccess.reduced?{agentAccessPreset:agentAccess.preset}:{}), generalAccess: 'defaults', ...(viewers.value===undefined?{}:{letIntoEnvironment:viewers.value}) }} />}
     </section>
   );
 }

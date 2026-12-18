@@ -89,9 +89,10 @@ async fn under_load<T>(
 
 /// The Argon2id hash a password change makes beyond what sign-in and token creation make (they each
 /// check one password; a change checks the current one and hashes the new one). Its parameters are
-/// `MEMORY_KIB` 19 MiB, `PASSES` 2 and `LANES` 1 in sign_in/passwords.rs, the OWASP minimum: 0.29 to
-/// 0.31 s in this unoptimized test build on the hosted runners (where a sign-in with its one hash took
-/// 0.36 to 0.70 s and a password change 0.67 to 0.73 s), tens of milliseconds in a release build.
+/// `MEMORY_KIB` 19 MiB, `PASSES` 2 and `LANES` 1 in sign_in/passwords.rs, the OWASP minimum: tens of
+/// milliseconds in a release build and in a test build, whose dependencies are optimized (Cargo.toml); 0.29 to
+/// 0.31 s on the hosted runners while they were not (a sign-in with its one hash took 0.36 to 0.70 s then, and a
+/// password change 0.67 to 0.73 s).
 /// Measured here, the fastest of three, before any client reads, so that the bound follows the
 /// machine the case runs on.
 async fn second_hash() -> Duration {

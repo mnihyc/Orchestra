@@ -14,6 +14,7 @@ axum.workspace = true
 clap.workspace = true
 orch-build-info.workspace = true
 orch-config.workspace = true
+orch-heap.workspace = true
 orch-db.workspace = true
 orch-notifier-contract.workspace = true
 orch-notifier-email.workspace = true

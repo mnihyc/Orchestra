@@ -35,7 +35,9 @@ import { ConnectionPart, ThreadStatusParts } from '@/features/workbench/StatusPa
 import { useWorkbench } from '@/features/workbench/store';
 import { type BarId, barHasViews } from '@/features/workbench/layout';
 import { Banners } from '@/shell/Banners';
+import { useRootStaysPut } from '@/shell/rootStaysPut';
 import { MobileNavigation } from '@/shell/MobileNavigation';
+import { noteWideLayout } from '@/features/workbench/phoneSheets';
 import { clearSelectedOrg } from '@/shell/org';
 import { Rail } from '@/shell/Rail';
 import { type KeyActionId, keysAct } from '@/shell/keyActions';
@@ -61,13 +63,20 @@ import { lazyPart } from '@/features/files/lazy';
 import { ContentBoundary } from '@/ui/ContentBoundary';
 import type { FrameServicesProps } from '@/shell/FrameServices';
 
-const FrameServices = lazyPart<FrameServicesProps>(() => import('@/shell/FrameServices'));
+const FrameServices = lazyPart<FrameServicesProps>(() => import(/* first-screen: all */ '@/shell/FrameServices'));
 
-const Sidebar = lazyPart<ViewProps>(() => import('@/features/navigation/Sidebar').then((module) => ({ default: module.Sidebar })));
+const Sidebar = lazyPart<ViewProps>(() => import(/* first-screen: all */ '@/features/navigation/Sidebar').then((module) => ({ default: module.Sidebar })));
 const SidebarActions = lazyPart<Partial<ViewMenuProps>>(() => import('@/features/navigation/Sidebar').then((module) => ({ default: module.NavigationActions })));
 
 function NavigationActions(props: Partial<ViewMenuProps>) {
   return <ContentBoundary><Suspense fallback={null}><SidebarActions {...props} /></Suspense></ContentBoundary>;
+}
+
+/** Fetches the parts the frame draws as it first draws (its services and the left bar) as soon as its own code is here: the document asks for their
+ * files with the first wave, so by the time the frame draws they are in hand and are drawn at once, with no fallback in their place. */
+export function preloadFrameParts(): void {
+  void FrameServices.preload();
+  void Sidebar.preload();
 }
 
 registerShippedViews(Sidebar, NavigationActions, NavigationActions);
@@ -135,6 +144,7 @@ function TitleBar({ beside }: { beside: boolean }) {
 }
 
 export function Shell({ leavingAdmin = false }: { children: ReactNode; leavingAdmin?: boolean }) {
+  useRootStaysPut();
   useEffect(() => {
     window.addEventListener('dragover', unclaimedFileDrop);
     window.addEventListener('drop', unclaimedFileDrop);
@@ -219,6 +229,7 @@ const ShellFrame = memo(function ShellFrame({ userId, leavingAdmin, ready }: { u
   useEffect(() => { if (admitted) viewAdmission.current?.admit(); }, [admitted, userId, readerVersion]);
   const shape = useShape();
   const beside = shape === 'wide';
+  useLayoutEffect(() => { if (shape !== 'small') noteWideLayout(); }, [shape]);
   const [shortcutList, setShortcutList] = useState(false);
   const showShortcuts = useCallback(() => setShortcutList(true), []);
   const focusMode = useWorkbench((state) => state.focusMode);

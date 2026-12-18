@@ -1383,6 +1383,7 @@ async fn an_image_sent_to_a_thread_is_served_to_whoever_may_read_it_and_nothing_
         .call(ThreadInputCreate, &[&site.thread])
         .token(&site.ada.token)
         .body(&ThreadInputCreateBody {
+            draft_sent: false,
             plan: false,
             content: vec![ContentPart::Image {
                 blob: uploaded.blob,
