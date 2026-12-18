@@ -59,9 +59,11 @@ The report's empty chart names the selected metric: ten turns with no cost say 0
 - `SystemRates.tsx`: The system's own pattern rate card and guarded catalogue replacement, using the same rate form.
 - `Visibility.tsx`: One ordinary Access button to the place's permission page; no audience sentence or eager permission-holder read.
 
-The header supplies scope and dates across all views. By thread stays visible in the shared wrapping
-tabs where access permits it. Records and requests lead with the short thread name, with differing
-place context once. A turn counts once within each queried group regardless of whether a meter reported
+The header supplies scope and dates across all views. By thread stays visible in the Breakdown's one row of
+names (a strip that scrolls sideways where they do not fit) where access permits it. Records and requests lead with
+the short thread name, with differing place context once. A record is one line of the figures it has (when, whose,
+model, tokens, credits; a figure that is not known or is zero is left out) and the rest (effort, speed, the parts of its
+input, the rate) is behind the button beside its credits. A turn counts once within each queried group regardless of whether a meter reported
 tokens; multiple requests, meters, days or models do not multiply the span's distinct-turn total.
 Tokens and credits still use only the counted meter. Standalone summaries add no turn.
 

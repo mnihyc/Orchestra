@@ -146,7 +146,27 @@ impl DockerDriver {
                 .await
                 .map_err(map_error)?;
             if state.running != Some(true) {
-                return Ok(state.exit_code);
+                // The daemon answers an attach before it marks the program as started, so for a moment a
+                // program that is about to run reads as not running and without a code. A program is over when
+                // it has its code (a start that failed has 126 or 127), or when its container is gone or
+                // stopped and no code will come.
+                if state.exit_code.is_some() {
+                    return Ok(state.exit_code);
+                }
+                let container_runs = match state.container_id.as_deref() {
+                    Some(container) => {
+                        self.daemon
+                            .container(container)
+                            .await?
+                            .and_then(|found| found.state)
+                            .and_then(|found| found.running)
+                            == Some(true)
+                    }
+                    None => false,
+                };
+                if !container_runs {
+                    return Ok(None);
+                }
             }
             tokio::time::sleep(crate::egress::program::POLL).await;
         }

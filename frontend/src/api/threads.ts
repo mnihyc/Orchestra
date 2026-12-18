@@ -419,6 +419,8 @@ export interface InputBody {
   bypass?: LimitBypassRequest;
   /** Worked in plan mode: the agent proposes a plan and changes nothing until somebody proceeds. */
   plan?: boolean;
+  /** The person's own saved draft held exactly this: the server drops it with the input. */
+  draftSent?: boolean;
 }
 
 /** Says something to the agent: queued, steered into the turn that runs, or sent over it. */
@@ -434,6 +436,7 @@ export function sendInput(target: ThreadReadTarget, body: InputBody): Promise<Th
         client_id: body.clientId,
         ...(body.bypass === undefined ? {} : { bypass: body.bypass }),
         ...(body.plan === true ? { plan: true } : {}),
+        ...(body.draftSent === true ? { draft_sent: true } : {}),
       },
     }),
   ), (reply) => [reply.input]);
@@ -625,6 +628,19 @@ export function resumeAutomatic(id: string, field: 'title' | 'tags', action: 're
 }
 
 // ---------------------------------------------------------------- making a thread
+
+/** The threads this page has just made, until the page that opens one takes it: what the answer to a creation says (the environment the thread
+ * runs in) is what the first reads of the new thread's page would otherwise learn only from the opening, a stage later. */
+const made = new Map<string, Thread>();
+
+export function rememberMadeThread(thread: Thread): void { made.set(thread.id, thread); }
+
+/** The thread made here with this id, once: the page that opens it asks the reads that its answer already lets it ask. */
+export function takeMadeThread(id: string): Thread | undefined {
+  const thread = made.get(id);
+  made.delete(id);
+  return thread;
+}
 
 /** Makes a thread in a topic. The key of the act is made once, when the person acts. */
 export function createThread(topicId: string, body: CreateThread, key: string): Promise<Thread> {

@@ -23,11 +23,13 @@ export function PlaceInbox({ filter, q='' }: { filter: InboxFilter; q?:string })
   const { t } = useTranslation();
   const client = useQueryClient();
   const seq = useUserStore((state) => state.lastSeq);
-  const before = useRef(seq);
+  const repairs = useUserStore((state) => state.repairs);
+  const before = useRef({ seq, repairs });
   const key = useMemo(() => [...groupedKey, filter,q], [filter,q]);
   const query = useInfiniteQuery({ queryKey: key, queryFn: ({ pageParam, signal }) => fetchPlacePage(filter, pageParam, signal,q), initialPageParam: null as string | null, getNextPageParam: (page) => page.next_cursor, retry: false });
   // An arrival or a complete access/decision repair starts again at a current cut; old pages cannot lend headings or counts.
-  useEffect(() => { if (before.current !== seq) { before.current = seq; void client.resetQueries({ queryKey: groupedKey }); } }, [seq, client]);
+  // A full resync of the feed (an access change among them) moves no number, yet the headings and counts of every page are stale.
+  useEffect(() => { if (before.current.seq !== seq || before.current.repairs !== repairs) { before.current = { seq, repairs }; void client.resetQueries({ queryKey: groupedKey }); } }, [seq, repairs, client]);
   const groups = useMemo(() => mergePlacePages(query.data?.pages ?? []), [query.data]);
   const rows = useMemo(() => groups.flatMap((group) => group.rows), [groups]);
   const labels = useNotificationLabels(rows);

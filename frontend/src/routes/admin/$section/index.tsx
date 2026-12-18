@@ -9,6 +9,7 @@ import { usePageParams, usePageSearch, usePageNavigate } from '@/features/workbe
 import { createFileRoute, notFound } from '@tanstack/react-router';
 
 import { Management } from '@/features/admin/Management';
+import { preloadSection } from '@/features/admin/sectionBodies';
 import { readManagementRouteSearch, readSearch, withSearch } from '@/features/admin/search';
 import { isSection } from '@/features/admin/sections';
 
@@ -17,6 +18,7 @@ export const Route = createFileRoute('/admin/$section/')({
   validateSearch: readManagementRouteSearch,
   beforeLoad: ({ params }) => {
     if (!isSection(params.section)) throw notFound();
+    void preloadSection(params.section);
   },
   component: AdminRoute,
 });

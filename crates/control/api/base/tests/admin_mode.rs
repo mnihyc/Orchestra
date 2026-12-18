@@ -221,6 +221,7 @@ async fn private_thread(
                 agent_id: scene.on.agent,
                 provider_id: scene.on.provider,
                 arrangement: None,
+                pool_id: None,
             }),
             model: Some(MODEL.to_owned()),
             environment: Some(EnvironmentChoice::Use(scene.on.environment)),

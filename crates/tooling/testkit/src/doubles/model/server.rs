@@ -238,6 +238,8 @@ enum Route {
     CountTokens,
     Chat,
     Models,
+    /// The workspace discovery that Codex makes of its ChatGPT base address when a copied sign-in is given to it.
+    AccountCheck,
     Unknown,
 }
 
@@ -258,6 +260,8 @@ impl Route {
             Self::Chat
         } else if method == Method::GET && ends("/models") {
             Self::Models
+        } else if method == Method::GET && ends("/accounts/check") {
+            Self::AccountCheck
         } else {
             Self::Unknown
         }
@@ -268,7 +272,7 @@ impl Route {
             Self::Responses | Self::Compact => Some(Format::Responses),
             Self::Messages | Self::CountTokens => Some(Format::Messages),
             Self::Chat => Some(Format::Chat),
-            Self::Models | Self::Unknown => None,
+            Self::Models | Self::AccountCheck | Self::Unknown => None,
         }
     }
 }
@@ -738,6 +742,19 @@ async fn serve_api(shared: Arc<Shared>, parts: http::request::Parts, bytes: Byte
                 StatusCode::OK.as_u16(),
                 &listing::list(&config, format, parts.uri.query()),
             ),
+            // What the service tells a ChatGPT sign-in about its accounts: the account the token names, with no
+            // regional constraint and the service's own backend origin (the program accepts only an HTTPS origin
+            // here, and the scripted server's traffic goes by the provider's address, not by this one).
+            Route::AccountCheck => Answer::document(
+                StatusCode::OK.as_u16(),
+                &serde_json::json!({"accounts":[{
+                    "id": parts.headers.get("chatgpt-account-id").and_then(|value| value.to_str().ok()).unwrap_or_default(),
+                    "structure": "workspace",
+                    "plan_type": "team",
+                    "workspace_backend_origin": "https://chatgpt.com",
+                    "account_routing_override": "NO_CONSTRAINT",
+                }]}),
+            ),
             Route::Unknown => plain_failure(
                 format,
                 super::script::ErrorKind::NotFound,
@@ -1001,6 +1018,12 @@ mod tests {
             ),
             (Method::GET, "/v1/models", Route::Models),
             (Method::GET, "/models", Route::Models),
+            (
+                Method::GET,
+                "/v1/api/codex/accounts/check",
+                Route::AccountCheck,
+            ),
+            (Method::POST, "/v1/accounts/check", Route::Unknown),
             (Method::GET, "/v1/responses", Route::Unknown),
             (Method::POST, "/v1/models", Route::Unknown),
             (Method::POST, "/v1/messages/batches", Route::Unknown),

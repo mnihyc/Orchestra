@@ -3,6 +3,7 @@ import { expect, type Page, type Request, test } from '@playwright/test';
 import { resourceFixtures } from '../../e2e/layout-fixtures';
 import english from '../../src/i18n/en.json' with { type: 'json' };
 import chinese from '../../src/i18n/zh-CN.json' with { type: 'json' };
+import { POOL_ID } from '../doubles/extra-resources';
 import { ACME, RUNS_ON, id } from '../doubles/fixtures';
 import { DOUBLE, PEOPLE, scenario, signIn } from './support';
 
@@ -46,7 +47,7 @@ for (const locale of ['en', 'zh-CN'] as const) for (const theme of ['light', 'da
     await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
     const words = locale === 'en' ? english : chinese;
     // Both HTTP and live reads must project the same native fixture records.
-    expect((await page.request.post(`http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '41871'}/__double/request-feeds/fixtures`)).ok()).toBe(true);
+    expect((await page.request.post(`http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '31871'}/__double/request-feeds/fixtures`)).ok()).toBe(true);
     let reads: string[] = [];
     const pending = new Set<Request>();
     page.on('request', (request) => { const url = new URL(request.url()); if (url.pathname.startsWith('/api/v1/')) { reads.push(`${request.method()} ${url.pathname}`); pending.add(request); } });
@@ -70,7 +71,10 @@ for (const locale of ['en', 'zh-CN'] as const) for (const theme of ['light', 'da
       expect(height, `${kind}: ordinary detail height`).toBeLessThanOrEqual(1800);
       await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
       await expect.poll(() => [...pending].map((request) => `${request.method()} ${new URL(request.url()).pathname}`)).toEqual([]);
-      expect(reads.length, `${kind}: first-load API budget\n${reads.join('\n')}`).toBeLessThanOrEqual(8);
+      // The left bar reads each open branch of the tree and the documents of a place as pages of their own; those are the
+      // navigation's reads, not the details'.
+      const own = reads.filter((read) => !/^GET \/api\/v1\/(?:orgs\/[^/]+\/tree|nodes\/[^/]+\/document-pages)$/.test(read));
+      expect(own.length, `${kind}: first-load API budget\n${own.join('\n')}`).toBeLessThanOrEqual(8);
       expect(reads.some((read) => /\/mounts\/[^/]+\/uses|\/machines\/[^/]+\/(policy|programs|mounts|environment-data)|\/environments\/[^/]+\/(mcp|agent-reach)|\/hosts\/[^/]+\/runtimes/.test(read)), `${kind}: unopened panels make no reads`).toBe(false);
       await info.attach(`${kind}-${locale}-${theme}-${width}.png`, { body: await page.screenshot({ fullPage: true }), contentType: 'image/png' });
     }
@@ -89,7 +93,7 @@ for (const locale of ['en', 'zh-CN'] as const) for (const theme of ['light', 'da
     await page.setViewportSize({ width, height: 900 });
     await page.emulateMedia({ colorScheme: theme });
     await signIn(page);
-    expect((await page.request.post(`http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '41871'}/__double/request-feeds/fixtures`)).ok()).toBe(true);
+    expect((await page.request.post(`http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '31871'}/__double/request-feeds/fixtures`)).ok()).toBe(true);
     if (locale === 'zh-CN') {
       await page.goto('/settings/interface');
       await page.getByRole('combobox', { name: 'Language', exact: true }).click();
@@ -114,6 +118,21 @@ for (const locale of ['en', 'zh-CN'] as const) for (const theme of ['light', 'da
     await expect(page).toHaveURL(/tab=policy/);
   });
 }
+
+test('the sections of a resource page take a second row on a phone: none waits out of sight and the strip does not scroll sideways', async ({ page }) => {
+  test.setTimeout(150_000);
+  await scenario();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await signIn(page);
+  await resourceFixtures(page);
+  await page.goto(`/resources/pools/${POOL_ID}`);
+  const sections = page.locator('[data-section-nav]').filter({ has: page.locator('a[data-section-id="details"]') });
+  await expect(sections).toBeVisible();
+  const links = await sections.getByRole('link').all();
+  expect(links.length).toBeGreaterThanOrEqual(5);
+  for (const link of links) await expect(link).toBeInViewport({ ratio: 1 });
+  expect(await sections.getByRole('list').evaluate((element) => element.scrollWidth <= element.clientWidth + 1), 'a strip that scrolls hides a name').toBe(true);
+});
 
 for (const [width, height] of [[400, 860], [1440, 900]] as const) {
   test(`resource tabs start in the top quarter of the main area at ${width} by ${height}`, async ({ page }) => {

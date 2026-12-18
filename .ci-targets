@@ -1,0 +1,3 @@
+test -p orch-api-core --test exports --test model_entries
+test -p orch-engine --test history_statements --test history_scale --test exports
+web test

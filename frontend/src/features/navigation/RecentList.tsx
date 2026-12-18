@@ -13,13 +13,13 @@ import { NavigationDropProvider, NodeRow } from './NodeTree';
 import { placeOfRow, type DocPlace } from './places';
 import type { Needs, NavItem } from './treeRows';
 import { groupedRecentsOnDay, recentAt, recentDay, recentGroupOnDay, type RecentGroup } from './recent';
-import { useListingRetired, useRecentUpdates } from './useRecentUpdates';
+import { recentListFreshness, useListingRetired, useRecentUpdates } from './useRecentUpdates';
 import type { EverythingRow, TreeNode } from '@/generated/api-types';
 import { useAppearance } from '@/lib/appearance';
 import { useDebounced } from '@/lib/debounce';
 import { formatExact, useNow } from '@/lib/time';
 import type { OrgTree } from '@/realtime/stores/tree';
-import { reloadOrgTree } from '@/realtime/live';
+import { reloadOrgTree, useFollowedPlaces } from '@/realtime/live';
 import { Button } from '@/ui/Button';
 import { ContextMenu } from '@/ui/ContextMenu';
 import { cx } from '@/ui/cx';
@@ -64,8 +64,11 @@ export function RecentList({ reader, parent, orgId, filter, tree, current, needs
   const q = useDebounced(filter.q.trim());
   const ask = { ...filter, q };
   const options = everythingQuery(reader, parent, ask);
-  const query = useInfiniteQuery({ ...options, enabled: shown && tree.loaded });
+  const query = useInfiniteQuery({ ...options, staleTime: recentListFreshness, enabled: shown && tree.loaded });
   const retired = useListingRetired(options.queryKey, query.error);
+  // A thread listed here is in the tree only where its place is followed: the places of the listed threads are followed, so that their states keep current as the tree's own rows do.
+  const places = useMemo(() => [...new Set((query.data?.pages.flatMap((page) => page.items) ?? []).flatMap((row) => row.kind === 'thread' && row.my_access !== 'path_only' && row.parent_id !== null ? [row.parent_id] : []))].sort().join(','), [query.data]);
+  useFollowedPlaces(shown && tree.loaded ? orgId : null, places);
   const client = useQueryClient();
   const seq = useRef(tree.lastSeq);
   useEffect(() => {

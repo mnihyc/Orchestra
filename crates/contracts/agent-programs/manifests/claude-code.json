@@ -82,6 +82,9 @@
           "name": "--input-format"
         },
         {
+          "name": "--json-schema"
+        },
+        {
           "name": "--mcp-config"
         },
         {

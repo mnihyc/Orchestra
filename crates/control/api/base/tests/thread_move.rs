@@ -404,3 +404,97 @@ async fn a_review_cannot_be_reused_by_another_actor_or_after_it_expires() {
     assert_eq!(expired.code, ErrorCode::PreflightExpired);
     assert_eq!(sync(&s, id).await.thread.topic_id, s.tree.topic.base.id);
 }
+
+/// A thread whose first message could not be delivered: its start was refused, the message waits, and the engine
+/// tries the start again by itself.
+async fn undelivered(s: &Scene) -> Id {
+    use orch_link_contract::commands::{CommandError, CommandKind, ErrorCode as Code};
+    let id = s.thread().await.base.id;
+    s.rig.seen.refuse(
+        CommandKind::TurnStart,
+        CommandError::new(Code::Timeout, "the start was not taken").retryable(),
+    );
+    s.say(&s.ada, id, "Keep this", Delivery::Queue, "first")
+        .await
+        .ok();
+    let turn = s.rig.turn_start(id, 0).await;
+    s.rig.wait_turn(turn.turn_id, "failed").await;
+    id
+}
+
+#[tokio::test]
+async fn bringing_back_what_an_archive_ended_is_not_stopped_by_what_the_thread_wrote_after_it() {
+    use orch_api_contract::nodes::{
+        NodeArchive, NodeArchiveBody, NodeArchivePreview, NodeUnarchive,
+    };
+    use support::FullArchiveReply as _;
+    let s = Scene::new().await;
+    let id = undelivered(&s).await;
+    let plan = s
+        .rig
+        .world
+        .app
+        .call(NodeArchivePreview, &[&id])
+        .token(&s.ada.token)
+        .send()
+        .await
+        .ok();
+    let archived = s
+        .rig
+        .world
+        .app
+        .call(NodeArchive, &[&id])
+        .token(&s.ada.token)
+        .body(&NodeArchiveBody {
+            preflight_id: plan.preflight_id,
+            stamp: plan.stamp.clone(),
+            expected_revision: plan.revision,
+        })
+        .send()
+        .await
+        .full_archive();
+    assert!(archived.status.is_success(), "{:?}", archived.status);
+    let undo = archived
+        .body
+        .unwrap()
+        .undo
+        .expect("an archive offers its Undo");
+    // The start of the message that was not delivered was still under way when the thread was archived: when it ends,
+    // it writes what became of it to the thread's row, as every start does.
+    sqlx::query(
+        "UPDATE threads SET state='blocked', blocked_reason='error', seq_state=seq_state+7 WHERE node_id=$1",
+    )
+    .bind(id)
+    .execute(s.rig.db.pool())
+    .await
+    .unwrap();
+    let undone = s
+        .rig
+        .world
+        .app
+        .call(NodeUnarchive, &[&id])
+        .token(&s.ada.token)
+        .body(&NodeArchiveBody {
+            preflight_id: undo.preflight_id,
+            stamp: undo.stamp.clone(),
+            expected_revision: undo.revision,
+        })
+        .send()
+        .await;
+    assert!(
+        undone.status.is_success(),
+        "Undo of the archive answered {}: {}",
+        undone.status,
+        String::from_utf8_lossy(&undone.raw)
+            .chars()
+            .take(300)
+            .collect::<String>()
+    );
+    let archived_at: Option<chrono::DateTime<chrono::Utc>> =
+        sqlx::query_scalar("SELECT archived_at FROM nodes WHERE id=$1")
+            .bind(id)
+            .fetch_one(s.rig.db.pool())
+            .await
+            .unwrap();
+    assert!(archived_at.is_none(), "the thread is back");
+}

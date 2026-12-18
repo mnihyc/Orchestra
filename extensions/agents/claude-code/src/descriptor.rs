@@ -367,6 +367,7 @@ pub fn descriptor_where(version: &str, as_root: bool, sandbox: &SandboxSupport) 
             entry(ArrangementType::KeySeparated),
             entry(ArrangementType::CredentialShared),
             entry(ArrangementType::HandedOver),
+            entry(ArrangementType::Together),
             ArrangementEntry {
                 kind: ArrangementType::Separated,
                 executor: Some(EXECUTOR.to_owned()),
@@ -377,7 +378,6 @@ pub fn descriptor_where(version: &str, as_root: bool, sandbox: &SandboxSupport) 
                     tool_set::CUSTOM.to_owned(),
                 ]),
             },
-            entry(ArrangementType::Together),
         ],
         native_provider: Some(NativeProvider {
             harness_kind: KIND.to_owned(),
@@ -529,8 +529,8 @@ mod tests {
                 ArrangementType::KeySeparated,
                 ArrangementType::CredentialShared,
                 ArrangementType::HandedOver,
-                ArrangementType::Separated,
-                ArrangementType::Together
+                ArrangementType::Together,
+                ArrangementType::Separated
             ]
         );
         let separated = declared.separated().next().unwrap();
