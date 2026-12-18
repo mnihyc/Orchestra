@@ -27,6 +27,12 @@ export function skillChoices(value: unknown): [string, Choice][] {
   return Object.entries(value).flatMap(([skill, choice]) => typeof choice === 'string' ? [[skill, choice] as [string, Choice]] : []);
 }
 
+/** What a skill that has no published version gives a thread when it is switched on at Latest: nothing. */
+function NoPublishedVersion() {
+  const { t } = useTranslation();
+  return <span data-no-published-version className="block min-w-0 text-sm wrap-anywhere text-warning-text">{t('settings.skills.noPublishedVersion')}</span>;
+}
+
 function ChoiceRow({ skill, entry, choice, name, disabled, label, onChoose, onRemove }: {
   skill: string; entry: Skill | undefined; choice: Choice; name: string; disabled: boolean; label: string; onChoose: (choice: Choice) => void; onRemove: () => void;
 }) {
@@ -41,7 +47,10 @@ function ChoiceRow({ skill, entry, choice, name, disabled, label, onChoose, onRe
     ...(pinned && versions.data?.items.some((version) => version.id === choice) !== true ? [{ value: choice, label: t('settings.skills.pinned') }] : []),
   ];
   return <li className="flex min-w-0 flex-wrap items-center gap-2">
-    <span className="min-w-0 flex-1">{entry === undefined ? name : <ResourceChip subject={{ kind: 'skill', skill: entry }} hint={false} />}</span>
+    <span className="flex min-w-0 flex-1 flex-col gap-1">
+      <span className="min-w-0">{entry === undefined ? name : <ResourceChip subject={{ kind: 'skill', skill: entry }} hint={false} />}</span>
+      {choice === LATEST && entry?.latest === null && <NoPublishedVersion />}
+    </span>
     <Select size="sm" label={`${label}: ${name}`} hideLabel value={choice} disabled={disabled} open={open} onOpenChange={setOpen} options={options} onValueChange={onChoose} />
     <IconButton size="sm" label={t('settings.skills.remove', { name })} icon={<X aria-hidden />} disabled={disabled} onClick={onRemove} />
   </li>;
@@ -65,21 +74,28 @@ export function SkillsSettingChoice({ value, label, onChange, onEdited, disabled
     </ul>}
     <ResourcePicker pickerKey="settings.SkillsChoice.settings.skills.add" size="sm" label={t('settings.skills.add')} hideLabel value="" open={open} onOpenChange={setOpen} disabled={disabled} error={error}
       placeholder={t(open && skills.isPending ? 'common.loading' : 'settings.skills.add')}
-      options={offered.map((skill) => ({ value: skill.id, label: skill.name, ...resourceChoice({ kind: 'skill', skill }) }))}
+      options={offered.map((skill) => ({ value: skill.id, label: skill.name, ...resourceChoice({ kind: 'skill', skill }), ...(skill.latest === null ? { description: <NoPublishedVersion /> } : {}) }))}
       onValueChange={(skill) => write([...chosen, [skill, LATEST]])} />
     {skills.isError && <ErrorState compact error={skills.error} retrying={skills.isRefetching} onRetry={() => void skills.refetch()} />}
   </div>;
 }
 
-/** How many skills a value switches on and off, for a compact row. */
+/** How many skills a value switches on and off, for a compact row; and which of those at Latest have no published version. */
 export function SkillsSummary({ value }: { value: unknown }) {
   const { t } = useTranslation();
   const chosen = skillChoices(value);
+  const atLatest = chosen.filter(([, choice]) => choice === LATEST);
+  // The skills are read, as the choice does, only where a skill is switched on at Latest: the one place a missing version matters.
+  const skills = useQuery({ ...skillsQuery, enabled: atLatest.length > 0 });
   if (chosen.length === 0) return <span>{t('screenReview.emptyObject')}</span>;
   const off = chosen.filter(([, choice]) => choice === OFF).length;
   const on = chosen.length - off;
-  return <span className="inline-flex flex-wrap gap-x-3 gap-y-1">
-    {on > 0 && <span>{t('settings.compact.enabledCount', { count: on })}</span>}
-    {off > 0 && <span>{t('settings.compact.disabledCount', { count: off })}</span>}
+  const waiting = atLatest.flatMap(([id]) => (skills.data ?? []).filter((skill) => skill.id === id && skill.latest === null));
+  return <span className="inline-flex flex-col gap-1">
+    <span className="inline-flex flex-wrap gap-x-3 gap-y-1">
+      {on > 0 && <span>{t('settings.compact.enabledCount', { count: on })}</span>}
+      {off > 0 && <span>{t('settings.compact.disabledCount', { count: off })}</span>}
+    </span>
+    {waiting.map((skill) => <span key={skill.id} className="block min-w-0 text-sm wrap-anywhere text-warning-text">{skill.name}{t('resourceFacts.separator')}<span data-no-published-version>{t('settings.skills.noPublishedVersion')}</span></span>)}
   </span>;
 }

@@ -13,13 +13,24 @@
  */
 import { create } from 'zustand';
 
-import type { TreeNode } from '@/generated/api-types';
+import type { NodeRef, TreeNode } from '@/generated/api-types';
+import { readViewChoice } from '@/lib/viewChoices';
 import { type OrgTree, pathTo } from '@/realtime/stores/tree';
 
 // ---------------------------------------------------------------- what the device keeps
 
 const openKey = (userId: string, orgId: string) => `orch.${userId}.tree.${orgId}`;
 const beginningKey = (userId: string, orgId: string) => `orch.${userId}.tree.${orgId}.begins`;
+
+/** What a first visit opens of a small tree (`firstExpanded`): asked with the tree's first read, so that it comes at once. */
+export const FIRST_VISIT_KINDS: readonly string[] = ['org', 'project'];
+
+/** What the tree's first read of an org brings beside its root: the places this device keeps open there, or on a first
+ * visit the kinds a small tree opens. */
+export function openAheadOf(userId: string | null, orgId: string): { places: readonly string[]; kinds: readonly string[] } {
+  const kept = readOpen(userId, orgId);
+  return kept === null ? { places: [], kinds: FIRST_VISIT_KINDS } : { places: [...kept].filter((id) => id !== orgId), kinds: [] };
+}
 
 /** The rows a person left open in the tree of an org, on this device; `null` where it keeps none. */
 export function readOpen(userId: string | null, orgId: string): Set<string> | null {
@@ -62,6 +73,20 @@ export function writeBeginning(userId: string | null, orgId: string, nodeId: str
   }
 }
 
+/**
+ * The places on the way to the thing an address names, outermost first, that its screen opens in the tree to show it: not the org and not the
+ * thing itself, and as far down as no place was folded on purpose or is one the reader may not see. The left bar reads them for the screen in
+ * view; the page that names them to the tree's first read of the org (a thread's) has them come in that read.
+ */
+export function addressedWay(userId: string | null, orgId: string, path: readonly NodeRef[]): string[] {
+  const way: string[] = [];
+  for (const place of path.slice(0, -1)) {
+    if (place.redacted || !readViewChoice<boolean>(userId, 'navigation', 'treeExpanded', true, `${orgId}:${place.id}`)) break;
+    if (place.id !== orgId) way.push(place.id);
+  }
+  return way;
+}
+
 // ---------------------------------------------------------------- the place a tree begins at
 
 /** The kinds of place a tree can begin at: a thread holds nothing a tree could show. */
@@ -96,6 +121,17 @@ export function canBeginAt(tree: Pick<OrgTree, 'nodes'>, orgId: string, nodeId: 
 /** The place the tree begins at: the one that was asked for where it still can be, else `null`, which is the root org and shows everything. */
 export function beginningOf(tree: Pick<OrgTree, 'nodes'>, orgId: string, wanted: string | null, showArchived = false): string | null {
   return wanted !== null && canBeginAt(tree, orgId, wanted, showArchived) ? wanted : null;
+}
+
+/**
+ * Whether the place a tree was narrowed to is known to be gone: its row has been read, and a tree cannot begin there (it was deleted, the way to it
+ * is archived out of view, or it is no place a tree begins at). A place whose row, or a place on the way to it, has not been read yet is not gone:
+ * the tree shows everything until it has, and begins there then.
+ */
+export function beginningGone(tree: Pick<OrgTree, 'nodes'>, orgId: string, wanted: string, showArchived = false): boolean {
+  const node = tree.nodes.get(wanted);
+  if (node === undefined || canBeginAt(tree, orgId, wanted, showArchived)) return false;
+  return node.deleted || placesTo(tree, wanted)[0]?.id === orgId;
 }
 
 /**

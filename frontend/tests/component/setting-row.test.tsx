@@ -63,6 +63,37 @@ it.each(['en', 'zh-CN'] as const)('shows one description line and reserves its q
   expect(screen.getByText(description)).toBeVisible();
 });
 
+it('reads a description whole: it wraps instead of being cut to one line', () => {
+  const description = 'Keep the image fixed even if its tag changes. Leave unset to follow the image reference, and say here what else a person needs to read before changing it.';
+  show(<ul><SettingRow name="Image" value="Current image" description={description} /></ul>);
+  const line = screen.getByText(description);
+  expect(line).not.toHaveClass('truncate');
+  expect(line).toHaveClass('wrap-anywhere', 'line-clamp-3');
+  expect(screen.queryByRole('button', { name: i18n.t('ui.preview.showAll') })).not.toBeInTheDocument();
+});
+
+it('cuts a description at three lines only where it is longer, and the row reads the rest and puts it back', async () => {
+  // A harness has no layout: the words are made taller than the three lines that hold them.
+  const height = vi.spyOn(Element.prototype, 'scrollHeight', 'get').mockReturnValue(120);
+  const room = vi.spyOn(Element.prototype, 'clientHeight', 'get').mockReturnValue(60);
+  try {
+    const description = 'A long description that takes more than three lines of a narrow row.';
+    const user = userEvent.setup();
+    show(<ul><SettingRow name="Image" value="Current image" description={description} /></ul>);
+    const line = screen.getByText(description);
+    const more = await screen.findByRole('button', { name: i18n.t('ui.preview.showAll') });
+    expect(more).toHaveAttribute('aria-expanded', 'false');
+    expect(line).toHaveClass('line-clamp-3');
+    await user.click(more);
+    expect(line).not.toHaveClass('line-clamp-3');
+    const less = screen.getByRole('button', { name: i18n.t('ui.preview.showLess') });
+    expect(less).toHaveAttribute('aria-expanded', 'true');
+    await user.click(less);
+    expect(line).toHaveClass('line-clamp-3');
+    expect(screen.getByRole('button', { name: i18n.t('ui.preview.showAll') })).toBeVisible();
+  } finally { height.mockRestore(); room.mockRestore(); }
+});
+
 it('shows a reader the effective value and the actual source link rather than a disabled editing form', () => {
   show(<ul><SettingRow name="Memory" value="8 GiB" readOnly
     reason={<a href="/resources/machines/world-box?section=settings">Set on world-box</a>} /></ul>);

@@ -27,6 +27,13 @@ pub struct Work {
 /// number: that is given at commit, so the inverse plan an archive answers with, made in the
 /// archive's own transaction, would never match the state the archive leaves.
 pub async fn snapshot(conn: &mut Conn, root: Id) -> Result<Json, DbError> {
+    snapshot_for(conn, root, true).await
+}
+
+/// The identity reviewed before bringing the subtree back (`archiving` false): the places and what they hold. Archiving
+/// settles the work of the threads in it, so its review fences that work as well; bringing back settles none, and what
+/// a thread's start or a late answer writes to its row in the meantime is no change of what the review shows.
+pub async fn snapshot_for(conn: &mut Conn, root: Id, archiving: bool) -> Result<Json, DbError> {
     Ok(sqlx::query_scalar(
         "WITH scope AS (SELECT id FROM nodes WHERE $1=ANY(path) AND deleted_at IS NULL),
           docs AS (SELECT id FROM documents WHERE node_id IN (SELECT id FROM scope) AND deleted_at IS NULL),
@@ -35,14 +42,14 @@ pub async fn snapshot(conn: &mut Conn, root: Id) -> Result<Json, DbError> {
            'nodes', (SELECT jsonb_agg(jsonb_build_array(n.id,n.revision,n.archived_at,n.parent_id,n.path) ORDER BY n.id)
              FROM nodes n WHERE n.id IN (SELECT id FROM scope) OR n.id IN (SELECT unnest(path) FROM nodes WHERE id=$1)),
            'documents', (SELECT jsonb_agg(jsonb_build_array(d.id,d.node_id,d.seq_updated) ORDER BY d.id) FROM documents d WHERE d.id IN (SELECT id FROM docs)),
-           'threads', (SELECT jsonb_agg(jsonb_build_array(t.node_id,t.seq_state,t.state,t.current_turn_id,t.current_segment_id,t.environment_id,t.side_of,t.links) ORDER BY t.node_id)
-             FROM threads t WHERE t.node_id IN (SELECT id FROM scope)),
-           'segments', (SELECT jsonb_agg(jsonb_build_array(s.id,s.thread_id,s.ended_at) ORDER BY s.id) FROM segments s
-             WHERE s.id IN (SELECT current_segment_id FROM threads WHERE node_id IN (SELECT id FROM scope))),
-           'turns', (SELECT jsonb_agg(jsonb_build_array(t.id,t.thread_id,t.state) ORDER BY t.id) FROM turns t WHERE t.thread_id IN (SELECT id FROM scope) AND t.state IN ('starting','running')),
-           'inputs', (SELECT jsonb_agg(jsonb_build_array(i.id,i.thread_id,i.state) ORDER BY i.id) FROM thread_inputs i WHERE i.thread_id IN (SELECT id FROM scope) AND i.state IN ('pending','delivering')),
-           'approvals', (SELECT jsonb_agg(jsonb_build_array(a.id,a.thread_id,a.state) ORDER BY a.id) FROM approvals a WHERE a.thread_id IN (SELECT id FROM scope) AND a.state='pending'),
-           'leases', (SELECT jsonb_agg(jsonb_build_array(l.id,l.thread_id,l.mode,l.copy_expires_at) ORDER BY l.id) FROM leases l WHERE l.thread_id IN (SELECT id FROM scope) AND l.closed_at IS NULL),
+           'threads', CASE WHEN $2 THEN (SELECT jsonb_agg(jsonb_build_array(t.node_id,t.seq_state,t.state,t.current_turn_id,t.current_segment_id,t.environment_id,t.side_of,t.links) ORDER BY t.node_id)
+             FROM threads t WHERE t.node_id IN (SELECT id FROM scope)) END,
+           'segments', CASE WHEN $2 THEN (SELECT jsonb_agg(jsonb_build_array(s.id,s.thread_id,s.ended_at) ORDER BY s.id) FROM segments s
+             WHERE s.id IN (SELECT current_segment_id FROM threads WHERE node_id IN (SELECT id FROM scope))) END,
+           'turns', CASE WHEN $2 THEN (SELECT jsonb_agg(jsonb_build_array(t.id,t.thread_id,t.state) ORDER BY t.id) FROM turns t WHERE t.thread_id IN (SELECT id FROM scope) AND t.state IN ('starting','running')) END,
+           'inputs', CASE WHEN $2 THEN (SELECT jsonb_agg(jsonb_build_array(i.id,i.thread_id,i.state) ORDER BY i.id) FROM thread_inputs i WHERE i.thread_id IN (SELECT id FROM scope) AND i.state IN ('pending','delivering')) END,
+           'approvals', CASE WHEN $2 THEN (SELECT jsonb_agg(jsonb_build_array(a.id,a.thread_id,a.state) ORDER BY a.id) FROM approvals a WHERE a.thread_id IN (SELECT id FROM scope) AND a.state='pending') END,
+           'leases', CASE WHEN $2 THEN (SELECT jsonb_agg(jsonb_build_array(l.id,l.thread_id,l.mode,l.copy_expires_at) ORDER BY l.id) FROM leases l WHERE l.thread_id IN (SELECT id FROM scope) AND l.closed_at IS NULL) END,
            'environments', (SELECT jsonb_agg(jsonb_build_array(e.id,e.revision,e.home_node_id) ORDER BY e.id) FROM environments e WHERE e.deleted_at IS NULL AND
              (e.home_node_id IN (SELECT id FROM scope) OR e.id IN (SELECT environment_id FROM threads WHERE node_id IN (SELECT id FROM scope)))),
            'copies', (SELECT jsonb_agg(jsonb_build_array(s.id,s.thread_id,s.object_kind,s.object_id,s.state) ORDER BY s.id) FROM agent_shares s WHERE s.state<>'revoked' AND
@@ -50,7 +57,7 @@ pub async fn snapshot(conn: &mut Conn, root: Id) -> Result<Json, DbError> {
            'entries', (SELECT jsonb_agg(jsonb_build_array(e.id,e.revision,e.expires_at) ORDER BY e.id) FROM permission_entries e WHERE e.removed_at IS NULL AND (
              e.object_id IN (SELECT id FROM scope UNION SELECT id FROM docs UNION SELECT id FROM talks) OR (e.holder_kind IN ('agents','node') AND e.holder_id IN (SELECT id FROM scope)))),
            'chats', (SELECT jsonb_agg(id ORDER BY id) FROM talks))",
-    ).bind(root).fetch_one(conn).await?)
+    ).bind(root).bind(archiving).fetch_one(conn).await?)
 }
 
 /// Work whose identity the snapshot fences, under the archive writer's thread locks.

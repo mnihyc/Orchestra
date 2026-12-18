@@ -22,7 +22,7 @@ import { parametersQuery, setThreadSetting } from '@/api/threads';
 import { clearThreadSetting } from '@/api/workspace';
 import { type Chooser, chooserOf, droppedFor, type State, statesOf, withChoice, withoutDropped } from '@/features/composer/modelState';
 import type { Item, ModelChoiceSettings, ModelOption, ResolvedSetting, Thread, ThreadParameters } from '@/generated/api-types';
-import { useThreadPart } from '@/realtime/stores/thread';
+import { useOpeningTaken, useThreadPart } from '@/realtime/stores/thread';
 import { refreshThread } from '@/realtime/live';
 
 /** How many of the newest items are looked through for a line that says a setting changed. */
@@ -142,7 +142,9 @@ export function useRunsWith(thread: Thread, withOwn: boolean): RunsWith {
   // A thread that is not bound to anything yet runs with nothing to choose.
   const bound = thread.binding !== null;
   const parametersOptions = parametersQuery(thread.id, withOwn), settingsOptions = settingsQuery(thread.id);
-  const parameters = useQuery({ ...parametersOptions, enabled: bound && shown });
+  // The thread's opening carries its model choices: until it has come they are not asked beside it.
+  const opened = useOpeningTaken(thread.id);
+  const parameters = useQuery({ ...parametersOptions, enabled: bound && shown && opened });
   const settings = useQuery({ ...settingsOptions, enabled: withOwn && bound && shown });
   useReadRecovery(parameters, withOwn && bound && shown, parametersOptions.queryKey);
   useReadRecovery(settings, withOwn && bound && shown, settingsOptions.queryKey);

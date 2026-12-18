@@ -1,7 +1,7 @@
 /** Every mark the page makes has the one prefix, and a page that cannot make marks works as it did. */
 import { afterEach, expect, it, vi } from 'vitest';
 
-import { mark, whenContentShown } from '@/lib/marks';
+import { contentShownFor, mark, whenContentShown } from '@/lib/marks';
 import { compareRuns, pageOutcome, RequestLedger } from '../e2e/page-measurement';
 
 afterEach(() => { vi.unstubAllGlobals(); });
@@ -31,6 +31,18 @@ it('releases background work only for the reader whose actual page content was s
   mark('page/content', { user: 'reader', reader: '2' });
   await waiting;
   expect(done).toHaveBeenCalledWith(true);
+});
+
+it('says at once whether the content of a page was shown for a reader, for what is drawn after it', () => {
+  mark('start/script');
+  expect(contentShownFor('reader', 2)).toBe(false);
+  mark('page/content', { user: 'reader', reader: '2' });
+  expect(contentShownFor('reader', 2)).toBe(true);
+  expect(contentShownFor('reader', 1)).toBe(false);
+  expect(contentShownFor('someone-else', 2)).toBe(false);
+  // A new document starts again.
+  mark('start/script');
+  expect(contentShownFor('reader', 2)).toBe(false);
 });
 
 it('lets go of a background wait when its reader leaves before content arrives', async () => {

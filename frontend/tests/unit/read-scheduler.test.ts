@@ -1,6 +1,7 @@
 /** Admission/aggregate ownership controls, independent of HTTP timing and screen counts. */
 import { expect, it, vi } from 'vitest';
-import { scheduledReads, ReadScheduler } from '@/api/readScheduler';
+import { scheduledReads, ReadScheduler, startingRead, suppliedRead } from '@/api/readScheduler';
+import { freshnessOf, readFreshness } from '@/api/freshness';
 import { LiveQueryClient } from '@/api/query';
 import { publishInRead, supersededRead } from '@/api/reads';
 import { QueryObserver } from '@tanstack/react-query';
@@ -218,4 +219,43 @@ it('lets an authority refresh follow a retained cache lookup without making the 
     expect(read).toHaveBeenCalledTimes(2);
     expect(cache.getQueryData(key)).toBe('Current authority');
   } finally { stop(); pending.resolve('Previous authority'); cache.clear(); }
+});
+
+it('keeps what a page asked when it opened as current for the parts of the same opening that mount after its frame', async () => {
+  const cache = new LiveQueryClient({ defaultOptions: { queries: { retry: false } } });
+  const key = ['everything', 'reader', 'topic'], owner = ['page-read', 'late-parts'];
+  const read = vi.fn(() => Promise.resolve('rows'));
+  try {
+    scheduledReads.supply(owner, [key]);
+    await cache.query({ queryKey: key, queryFn: read, staleTime: 0 });
+    // Before the page takes its reads over, a consumer takes the answer as it is and never asks again.
+    expect(cache.defaultQueryOptions({ queryKey: key, queryFn: read })).toMatchObject({ staleTime: Infinity, refetchOnMount: false });
+    scheduledReads.hand(owner);
+    // After it has, a part that mounts later (a list that waited for its topic) finds the answer as young as a status read is current.
+    expect(cache.defaultQueryOptions({ queryKey: key, queryFn: read })).toMatchObject({ staleTime: 5_000 });
+    const mounted = new QueryObserver(cache, cache.defaultQueryOptions({ queryKey: key, queryFn: read }));
+    const stop = mounted.subscribe(() => undefined);
+    await Promise.resolve();
+    expect(read).toHaveBeenCalledOnce();
+    stop();
+    // What was read before the opening is not held as current once the page lets go of its reads.
+    scheduledReads.release(owner);
+    expect(cache.defaultQueryOptions({ queryKey: key, queryFn: read }).staleTime).not.toBe(5_000);
+    expect(scheduledReads.handedOver(key)).toBe(false);
+  } finally { scheduledReads.release(owner); cache.clear(); }
+});
+
+it('lets a supplied read age by its own window once the page that supplied it has mounted', () => {
+  const owner = ['page-read', 'aging'];
+  const node = ['node', 'aging-place'], schedules = ['topic-schedules', 'aging-topic'];
+  try {
+    scheduledReads.supply(owner, [node, schedules]);
+    expect(suppliedRead(node)).toMatchObject({ staleTime: Infinity, refetchOnMount: false });
+    scheduledReads.hand(owner);
+    // A place's read keeps the directory window it always had; a read with no window of its own is current as long as a status read.
+    expect(suppliedRead(node)).toEqual({ staleTime: readFreshness(node) });
+    expect(suppliedRead(schedules)).toEqual({ staleTime: freshnessOf('status') });
+    expect(startingRead(node)).toEqual({ staleTime: readFreshness(node) });
+  } finally { scheduledReads.release(owner); }
+  expect(suppliedRead(node)).toEqual({});
 });

@@ -16,7 +16,7 @@ import { threadSwitchRecovery } from './switchRecovery';
 import { changeModelChoice, isSettingConflict, useRunsWith } from '@/features/composer/runsWith';
 import { goneExplains } from '@/features/composer/GoneLine';
 import { SettingConflict } from '@/features/composer/SettingConflict';
-import { useThreadPart } from '@/realtime/stores/thread';
+import { useOpeningTaken, useThreadPart } from '@/realtime/stores/thread';
 import { ErrorAlert } from '@/ui/ErrorState';
 import { ResourcePicker } from '@/ui/ResourcePicker';
 import { openChange } from '@/features/change/target';
@@ -110,7 +110,9 @@ export function BlockedBanner({ thread, onProceed }: { thread: Thread; onProceed
   const blocked = thread.state === 'blocked' && thread.blocked !== null && thread.lock === null ? thread.blocked : null;
   const secondStep = blocked?.reason === 'binding_invalid' && blocked.detail === 'second_step_required';
   const limited = blocked?.reason === 'quota_exceeded';
-  const limits = useQuery({ ...limitsQuery(thread.id), enabled: limited && holds(thread.access, 'thread.interact') });
+  // The thread's opening carries its limits: until it has come they are not asked beside it.
+  const opened = useOpeningTaken(thread.id);
+  const limits = useQuery({ ...limitsQuery(thread.id), enabled: limited && opened && holds(thread.access, 'thread.interact') });
   const providerId = thread.binding?.provider.id ?? '';
   const provider = useQuery({ ...providerQuery(providerId),enabled:blocked?.reason === 'provider_exhausted' && providerId !== '',retry:false });
   const permitted = !(provider.error instanceof ApiError && [403,404].includes(provider.error.status)) && provider.data !== undefined && holds(provider.data.access,'provider.view');

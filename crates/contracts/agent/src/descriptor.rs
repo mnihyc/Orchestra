@@ -66,8 +66,9 @@ pub enum ArrangementType {
     CredentialShared,
     /// The harness runs in the environment on the credential itself, moved there until it is returned.
     HandedOver,
-    /// One machine is both places: a person's own, with harness, login and tools. Never chosen: it is what
-    /// any arrangement amounts to when the provider's runtime and the environment are one machine.
+    /// One machine is both places: a person's own, with harness, login and tools; the harness runs in the
+    /// workspace. It is a candidate only where the provider's runtime and the environment are one machine, and
+    /// an adapter declares it before `separated`, so a thread that names nothing takes it there.
     Together,
 }
 

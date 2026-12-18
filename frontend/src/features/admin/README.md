@@ -24,6 +24,7 @@ catalogue panel of the usage screens). Until each is joined it is not listed and
 screen. Not served by the server: the preview of a change to the system's defaults. An identity
 provider's Test asks the server, which reads the provider's description of itself and its keys.
 
+- `sectionBodies.ts`: The code of each section of Management, one chunk each, and the means to start fetching one as its address is entered.
 - `Management.tsx`: The frame of Management: who may be here, the list of its sections, and the section in view with its name and what it is for.
 - `sections.ts`: The sections of Management: the address of each, its mark, the group it is listed under, and whether the part it shows is built in this tree.
 - `search.ts`: What the address of a Management section says besides which section it is: the search and filters of a list and the span of the charts, each read with everything it may not say left out.

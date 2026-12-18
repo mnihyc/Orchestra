@@ -166,6 +166,11 @@ pub struct SandboxReadiness {
     pub agent_modes: Vec<SandboxMode>,
     /// A reported executor refusal or missing-facts explanation, without guessed capability.
     pub reason: Option<String>,
+    /// The level a thread runs with instead, where the request is the built-in default (nobody set a level)
+    /// and cannot be enforced: the strictest level that can be, within what the machine's policy allows.
+    /// `ready` then holds; a level somebody set is never replaced.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fitted: Option<SandboxMode>,
 }
 
 /// Readiness before creating a thread, and the same explanation on a blocked thread.

@@ -19,7 +19,7 @@ import { DocumentsContext, FolderContext } from '@/features/documents/FolderCont
 import { nodeQuery, orgBySlugQuery } from '@/api/nodes';
 import type { UsageParams } from '@/api/usage';
 import { isFolderPath } from '@/features/navigation/places';
-import { isThreadForScreen } from '@/features/thread/cached';
+import { useScreenThread } from '@/features/thread/screenThread';
 import { allTabs } from '@/features/workbench/layout';
 import { useTabName, useWorkbench } from '@/features/workbench/store';
 import { holds } from '@/lib/permissions';
@@ -44,7 +44,9 @@ function ThreadContext({ id, continuation }: { id: string; continuation: string 
   // The frame needs live identity and permissions, but does not claim its conversation was read.
   useThreadFeed(id, false);
   const view = useThreadView(id);
-  const thread = view.closed === null && isThreadForScreen(view.thread, id) ? view.thread : null;
+  // Until the opening has come, the frame names the thread from the row the places hold of one just made.
+  const { thread: known } = useScreenThread(id, view);
+  const thread = view.closed === null ? known : null;
   useRouteHeading({ title: view.closed === null ? thread?.name ?? t('thread.screen.title') : t('craft.threadUnavailable'),
     icon: MessageSquareText, thread: threadIconFacts(thread), nodeId: thread?.id, path: thread?.path,
     target: thread === null ? undefined : { kind: 'thread', id },

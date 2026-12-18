@@ -263,7 +263,11 @@ pub(super) async fn materialize(
             body.prepare_source,
             worktree.is_some(),
             source.repository_url.is_some(),
-            env.status == "running",
+            orch_engine::jobs::source::directory_there(
+                &env.status,
+                &env.placement,
+                body.directory.as_deref().unwrap_or_default(),
+            ),
         );
     orch_engine::operation_scope::creator_files::bind(
         conn,
@@ -366,6 +370,17 @@ pub(super) async fn materialize(
     if let Some(cwd) = &body.cwd {
         settings.push((keys::THREAD_CWD.to_owned(), serde_json::json!(cwd)));
     }
+    let pooled = super::make::begin_on_pool(
+        &ctx.app,
+        conn,
+        topic,
+        caller,
+        body.binding.as_ref(),
+        &chosen,
+        environment,
+        body.effort.as_deref(),
+    )
+    .await?;
     let new = NewThread {
         topic,
         name: name
@@ -380,7 +395,10 @@ pub(super) async fn materialize(
             .or_else(|| body.directory.clone())
             .unwrap_or_default(),
         arrangement: chosen.arrangement,
-        model: body.model.clone(),
+        model: pooled
+            .as_ref()
+            .map(|(_, model)| model.clone())
+            .or_else(|| body.model.clone()),
         effort: body.effort.clone(),
     };
     let birth = Birth {
@@ -396,7 +414,9 @@ pub(super) async fn materialize(
         worktree,
         titled_by_automation: name.is_none(),
         settings,
+        own_settings: super::make::own_settings_of(body)?,
         page: super::make::page_of(body.access.as_ref())?,
+        model_pool: pooled.map(|(pool, _)| pool),
     };
     let hashes = body
         .first_input

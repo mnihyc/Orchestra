@@ -938,6 +938,126 @@ async fn provider_inputs(
     })
 }
 
+/// The model pools given to this place, or one above it, that the caller may use; a scoped key's bounds narrow them
+/// as they narrow every other list of the read.
+async fn pool_candidates(
+    conn: &mut Conn,
+    principal: &Principal,
+    work: &Principal,
+    thread: Id,
+    bounds: Option<&dyn choice_window::Bounds>,
+) -> ApiResult<resources::Listing<usable::Usables>> {
+    let seen = choice_window::select(
+        conn,
+        &choice_window::Visible {
+            principal,
+            kind: ResourceKind::Pool,
+        },
+        bounds,
+    )
+    .await?;
+    if seen.items.is_empty() {
+        return Ok(resources::Listing {
+            items: Vec::new(),
+            next: None,
+        });
+    }
+    let homes: Vec<Id> = seen
+        .items
+        .iter()
+        .filter_map(|each| each.resource.home)
+        .collect();
+    let policies = policies_for(conn, &homes).await?;
+    choice_window::select(
+        conn,
+        &choice_window::Usable {
+            principal: work,
+            kind: ResourceKind::Pool,
+            thread,
+            policies: &policies,
+            manage_environments: false,
+        },
+        bounds,
+    )
+    .await
+}
+
+/// The pools among `candidates`, each with the members the providers' own lists say an agent program can run: a
+/// pool with none is not offered. The same lists decide, so a pool never offers a model that the providers' models
+/// do not.
+async fn pools_of(
+    conn: &mut Conn,
+    principal: &Principal,
+    providers: &[BindingProvider],
+    candidates: &resources::Listing<usable::Usables>,
+) -> ApiResult<Vec<orch_api_contract::binding::BindingPool>> {
+    use orch_api_contract::binding::{BindingPool, BindingPoolMember, BindingPoolRef};
+    use orch_api_contract::resources::ProviderStatus;
+    use orch_engine::binding::model_pool;
+    if candidates.items.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut offered = model_pool::Offered::new();
+    for entry in providers {
+        if !entry.usable
+            || !matches!(
+                entry.provider.status,
+                ProviderStatus::Ready | ProviderStatus::Exhausted
+            )
+        {
+            continue;
+        }
+        let agents: Vec<Id> = entry
+            .agents
+            .iter()
+            .filter(|agent| agent.usable)
+            .map(|agent| agent.agent.id)
+            .collect();
+        if agents.is_empty() {
+            continue;
+        }
+        for model in entry.models.iter().filter(|model| model.allowed) {
+            offered.insert(
+                (entry.provider.id, model.model_name.clone()),
+                agents.clone(),
+            );
+        }
+    }
+    let mut pools = Vec::new();
+    for row in &candidates.items {
+        let Some(offer) = model_pool::offer(conn, principal, row.resource.id, &offered)
+            .await
+            .map_err(ApiError::engine)?
+        else {
+            continue;
+        };
+        if offer.fits.is_empty() {
+            continue;
+        }
+        pools.push(BindingPool {
+            pool: BindingPoolRef {
+                id: row.resource.id,
+                name: row.resource.name.clone(),
+            },
+            policy: offer.policy,
+            members: offer.members,
+            fits: offer
+                .fits
+                .into_iter()
+                .map(|(provider_id, model_name)| BindingPoolMember {
+                    agent_ids: offered
+                        .get(&(provider_id, model_name.clone()))
+                        .cloned()
+                        .unwrap_or_default(),
+                    provider_id,
+                    model_name,
+                })
+                .collect(),
+        });
+    }
+    Ok(pools)
+}
+
 async fn providers_of(
     conn: &mut Conn,
     principal: &Principal,
@@ -1274,10 +1394,14 @@ async fn providers_from(
             let compatible = arrangements
                 .iter()
                 .any(|choice| choice.available && choice.permitted);
+            // The reason closest to success, as a thread's own choice takes it (`choose_placed`): a way that could run and
+            // is not allowed is what a person can change; only where none could run is it the first way's reason.
             let reason = agent_reason.map(str::to_owned).or_else(|| {
                 (!compatible).then(|| {
                     arrangements
-                        .first()
+                        .iter()
+                        .find(|choice| choice.available && !choice.permitted)
+                        .or_else(|| arrangements.first())
                         .and_then(|choice| choice.reason.clone())
                         .unwrap_or_else(|| "binding_incompatible".to_owned())
                 })
@@ -2005,6 +2129,9 @@ async fn options(ctx: Ctx, (): (), (): ()) -> ApiResult<BindingOptions> {
     )
     .await?;
     timing.phase("providers");
+    let candidates = pool_candidates(&mut conn, &principal, &principal, thread, None).await?;
+    let pools = pools_of(&mut conn, &principal, &providers, &candidates).await?;
+    timing.phase("pools");
     let environments = environments_of(
         &mut conn,
         &principal,
@@ -2036,6 +2163,7 @@ async fn options(ctx: Ctx, (): (), (): ()) -> ApiResult<BindingOptions> {
         environment_readers: None,
         defaults,
         providers,
+        pools,
         environments,
         environment_default,
         default_environment: None,

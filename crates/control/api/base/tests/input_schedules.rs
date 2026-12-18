@@ -635,6 +635,7 @@ async fn new_thread_choices_are_resolved_when_due_and_creation_is_atomic_with_it
             agent_id: scene.on.agent,
             provider_id: scene.on.provider,
             arrangement: None,
+            pool_id: None,
         }),
         model: Some(rig::MODEL.to_owned()),
         environment: Some(EnvironmentChoice::Use(scene.on.environment)),

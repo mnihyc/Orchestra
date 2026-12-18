@@ -6,6 +6,7 @@ import { captureThreadRead, isCurrentThreadRead } from '@/api/threadRead';
 import { draftQuery } from '@/api/threads';
 import type { ContentPart, Draft, Thread } from '@/generated/api-types';
 import { composerWriter, useComposerStore } from '@/features/composer/Draft';
+import { useOpeningTaken } from '@/realtime/stores/thread';
 import { useThreadReadRef } from '@/realtime/threadReadContext';
 import { lazyPart } from '@/features/files/lazy';
 import { Dialog } from '@/ui/Dialog';
@@ -19,7 +20,9 @@ export function useScheduleComposer(thread: Thread, enabled: boolean, unavailabl
   const { t } = useTranslation();
   const cache = useQueryClient();
   const read = useThreadReadRef(thread.id);
-  const stored = useQuery({ ...draftQuery(thread.id), enabled });
+  // The thread's opening carries its draft: until it has come the draft is not asked beside it.
+  const opened = useOpeningTaken(thread.id);
+  const stored = useQuery({ ...draftQuery(thread.id), enabled: enabled && opened });
   const [frozen, setFrozen] = useState<Frozen | null>(null);
   const currentChoices = useRef(choices);
   useEffect(() => { currentChoices.current = choices; }, [choices]);

@@ -24,7 +24,13 @@ export async function prepareWords(part: string, language?: string): Promise<voi
   let waiting = held.get(key);
   if (waiting === undefined) {
     const version = epoch;
-    waiting = readWords(locale, part).then((words) => { if (version === epoch) i18next.addResourceBundle(locale, 'translation', words, true, true); })
+    waiting = readWords(locale, part).then((words) => {
+      if (version !== epoch) return;
+      // The first part of a language is the whole bundle (nothing to merge into), and a part read from its file is the store's own: i18next
+      // would otherwise copy it through JSON before it stores it. A part imported as a module (the development server) is shared, so it is copied.
+      const first = !i18next.hasResourceBundle(locale, 'translation');
+      i18next.addResourceBundle(locale, 'translation', words, !first, true, { skipCopy: import.meta.env.PROD });
+    })
       .catch((error: unknown) => { held.delete(key); throw error; });
     held.set(key, waiting);
   }

@@ -5,7 +5,9 @@ import { describe, expect, it } from 'vitest';
 import type { DocumentRef } from '@/api/documents';
 import { type Attention, follows, isUnread } from '@/features/navigation/attention';
 import {
+  addressedWay,
   beginningFor,
+  beginningGone,
   beginningOf,
   canBeginAt,
   othersFolded,
@@ -50,6 +52,7 @@ import {
 import type { ResourceKind } from '@/features/resources/trail';
 import type { ChatState, SubscriptionLevel, TreeNode } from '@/generated/api-types';
 import { i18n } from '@/i18n';
+import { writeViewChoice } from '@/lib/viewChoices';
 import type { OrgTree } from '@/realtime/stores/tree';
 import type { MenuEntry } from '@/ui/Menu';
 import { identityColor } from '@/lib/grapheme';
@@ -517,6 +520,21 @@ describe('what a folded section says of its rows', () => {
   });
 });
 
+describe('the way an address opens in the tree', () => {
+  const ref = (id: string, redacted = false) => ({ id, kind: 'project' as const, name: redacted ? null : id, redacted });
+  const way = [ref('acme'), ref('web'), ref('checkout'), ref('main')];
+
+  it('lists the places above the thing, outermost first, without the org and the thing itself', () => {
+    expect(addressedWay('ada', 'acme', way)).toEqual(['web', 'checkout']);
+  });
+
+  it('ends at a place the reader may not see, and at one they folded on purpose', () => {
+    expect(addressedWay('ada', 'acme', [ref('acme'), ref('web', true), ref('checkout'), ref('main')])).toEqual([]);
+    writeViewChoice('ada', 'navigation', 'treeExpanded', false, 'acme:checkout');
+    try { expect(addressedWay('ada', 'acme', way)).toEqual(['web']); } finally { writeViewChoice('ada', 'navigation', 'treeExpanded', true, 'acme:checkout'); }
+  });
+});
+
 describe('what the left bar keeps for a person', () => {
   it('begins with Recent folded, threads and documents in the tree, no chats, and done topics in view', () => {
     expect(SHIPPED_CHOICES).toEqual({ folded: ['recent'], show: { threads: true, documents: true, chats: false }, hideDone: false });
@@ -850,6 +868,20 @@ describe('where the tree begins', () => {
     expect(beginningOf(changed(...deep.nodes.values(), { ...node('shop', 'project', 'web'), deleted: true }), 'acme', 'shop')).toBeNull();
     // A place under one that is gone is not reached from the root either.
     expect(beginningOf(changed(...deep.nodes.values(), { ...node('shop', 'project', 'web'), deleted: true }), 'acme', 'checkout')).toBeNull();
+  });
+
+  it('takes a place for gone only once it is known to be: a place not read yet is not', () => {
+    // Read: its row and the way to it, and they say no tree can begin there.
+    expect(beginningGone(changed(...deep.nodes.values(), { ...node('shop', 'project', 'web'), deleted: true }), 'acme', 'shop')).toBe(true);
+    expect(beginningGone(deep, 'acme', 'old')).toBe(true);
+    expect(beginningGone(deep, 'acme', 'checkout-main')).toBe(true);
+    // Archived out of view is gone, and is not once archived places are shown.
+    expect(beginningGone(deep, 'acme', 'old', true)).toBe(false);
+    // Not read yet: no row, or a row whose way up to the org has a place missing (a first read brings the places this device keeps open a moment after the root).
+    expect(beginningGone(deep, 'acme', 'nowhere')).toBe(false);
+    expect(beginningGone(changed(node('checkout', 'topic', 'shop')), 'acme', 'checkout')).toBe(false);
+    // Where it can be begun at, it is not gone.
+    expect(beginningGone(deep, 'acme', 'checkout')).toBe(false);
   });
 
   it('lays out what lies in the place, at the tree\'s own level, with what stands beside the place after it', () => {
