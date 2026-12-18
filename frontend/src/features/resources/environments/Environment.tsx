@@ -16,7 +16,7 @@ import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tansta
 import { ENVIRONMENT_TABS, type EnvironmentTab } from '@/features/resources/tabs';
 import { Link, useNavigate } from '@tanstack/react-router';
 import { ArrowRightLeft, Ban, Boxes, CirclePlay, Hourglass } from 'lucide-react';
-import { useMemo, type ReactNode } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { environmentKey, environmentQuery, environmentThreadsPageQuery, updateEnvironment } from '@/api/environments';
@@ -54,6 +54,7 @@ import { ResourceAccess } from '@/features/resources/ResourceAccess';
 import { useResourceHeading } from '@/features/resources/trail';
 import type { Environment as EnvironmentRow } from '@/generated/api-types';
 import { useAppearance } from '@/lib/appearance';
+import { ShutDoorNote, shutToOrch } from '@/features/files/machineDoors';
 import { holds } from '@/lib/permissions';
 import { formatDateTime, useNow } from '@/lib/time';
 import { Page, PageHeader, PlaceMark, Section } from '@/shell/Page';
@@ -110,21 +111,24 @@ function Switches({ environment, manage }: { environment: EnvironmentRow; manage
   const asked = change.isPending ? change.variables : {};
   const write = asked.remote_write ?? environment.remote_write;
   const shell = asked.terminal ?? environment.terminal;
+  // A door the machine's own policy keeps shut, and did not hand to Orch, cannot be opened by a switch: the reason and the machine's command stand in its place.
+  const shutWrite = shutToOrch(environment, 'files');
+  const shutShell = shutToOrch(environment, 'terminal');
   return (
     <ul className="min-w-0 divide-y divide-border rounded-lg border border-border">
-      <SettingRow name={t('environments.overview.remoteWrite')} help={<Hint id="env-remote-write" />} readOnly={!manage} value={
+      <SettingRow name={t('environments.overview.remoteWrite')} help={<Hint id="env-remote-write" />} readOnly={!manage} {...(shutWrite ? { reason: <ShutDoorNote environment={environment} door="files" /> } : {})} value={
       <Switch
         label={<span className="sr-only">{t('environments.overview.remoteWrite')}</span>}
         checked={write}
-        disabled={!manage}
+        disabled={!manage || shutWrite}
         onCheckedChange={(next) => !change.isPending && change.mutate({ remote_write: next })}
       />
       } />
-      <SettingRow name={t('environments.overview.terminal')} help={<Hint id="env-terminal" />} readOnly={!manage} value={
+      <SettingRow name={t('environments.overview.terminal')} help={<Hint id="env-terminal" />} readOnly={!manage} {...(shutShell ? { reason: <ShutDoorNote environment={environment} door="terminal" /> } : {})} value={
       <Switch
         label={<span className="sr-only">{t('environments.overview.terminal')}</span>}
         checked={shell}
-        disabled={!manage}
+        disabled={!manage || shutShell}
         onCheckedChange={(next) => !change.isPending && change.mutate({ terminal: next })}
       />
       } />
@@ -169,7 +173,7 @@ function Overview({ environment }: { environment: EnvironmentRow }) {
       {indexing !== null && <InlineAlert tone="info">{t('largeTree.indexing', { files: new Intl.NumberFormat().format(indexing.total), percent: indexing.percent })}</InlineAlert>}
       {exclusions !== null && <p role="alert" className="text-xs text-danger-text">{exclusions}</p>}
       {exclusions === null && environment.index === 'live' && <p className="text-sm text-text-muted">{liveIndexReason(t, environment.index_reason, environment.facts)} · {t('largeTree.openFolders')}</p>}
-      <RecordingNotice environmentId={environment.id} reason={exclusions === null ? recordingReason(environment.facts) ?? (environment.index === 'live' ? 'live_tree' : null) : null} />
+      <RecordingNotice environmentId={environment.id} reason={exclusions === null ? recordingReason(environment.facts) : null} />
       <p className="text-xs text-text-muted">{t('source.restore.gitignore')}</p>
       <EnvironmentPrograms id={environment.id} machineId={environment.machine?.id} generation={environment.generation} />
       <Section id="environment-about" title={t('environments.overview.about')}>
@@ -313,11 +317,18 @@ export function EnvironmentScreen({ environmentId, initialPort, tab, onTab, want
   const { t } = useTranslation();
   const navigate = useNavigate();
   const query = useQuery(environmentQuery(environmentId));
+  // The name this screen last read: an environment that was read here and is then not found is one that was deleted.
+  const [read, setRead] = useState<string | null>(null);
+  if (query.data !== undefined && read !== query.data.name) setRead(query.data.name);
+  const deleted = query.data === undefined && query.error instanceof ApiError && query.error.is('not_found');
   // The canonical environment query shares one native feed with all visible workspace panes.
-  const back = useResourceHeading('environments', Boxes, query.data?.name ?? t('common.loading'), query.data?.id);
+  const back = useResourceHeading('environments', Boxes, query.data?.name ?? read ?? t('common.loading'), query.data?.id);
   const acts = useEnvironmentActs({ onTab: (_environment, next) => onTab(next), afterDelete: () => void navigate({ to: '/resources/environments' }) });
 
   if (query.isPending) return <Skeletons read={query} />;
+  // Not found is said as what it is, with the way back to the list, where the page cannot read the environment again.
+  if (deleted) return <EmptyState className="h-full" icon={<Boxes aria-hidden />} title={read === null ? t('environments.gone') : t('environments.deleted', { name: read })}
+    action={<Link to="/resources/environments" className="text-sm text-accent-text hover:underline">{t('screens.heading.back', { place: t('screens.environments.title') })}</Link>} />;
   // A refresh that failed keeps the environment on screen with one line and Try again; only a first read that failed has nothing to show.
   if (query.data === undefined) return <ErrorState className="h-full" title={t('environments.readFailed')} error={query.error} retrying={query.isRefetching} onRetry={() => void query.refetch()} />;
   const environment = query.data;

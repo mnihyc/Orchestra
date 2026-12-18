@@ -929,7 +929,7 @@ impl Forwarder {
             let upstream = translator::UpstreamSide {
                 base_url: endpoint.base_url().to_string(),
                 options: serde_json::to_value(endpoint.options()).unwrap_or_default(),
-                model: lease.model_parameters(&model).cloned(),
+                model: lease.model_parameters(&model),
                 output_tokens: provider.translation_output_tokens(),
                 session: Some(orch_types::Hash::of(lease.thread_id().as_bytes()).to_string()),
                 credential: (presenter == translator::Presenter::Translator
@@ -1060,7 +1060,7 @@ impl Forwarder {
             );
         };
         let model_parameters =
-            self.declared_parameters(endpoint_protocol, endpoint, &model, model_parameters);
+            self.declared_parameters(endpoint_protocol, endpoint, &model, &model_parameters);
         let endpoint_entry = self.protocols.get(endpoint_protocol);
         if public_request_limit.is_some() {
             let checked = (|| {
@@ -1371,13 +1371,13 @@ impl Forwarder {
                         endpoint_protocol,
                         endpoint,
                         candidate,
-                        parameters,
+                        &parameters,
                         &final_json,
                     )?;
                     orch_model_contract::parameters::outgoing_at(
                         endpoint_protocol,
                         &sent_path,
-                        parameters,
+                        &parameters,
                         &sent_body,
                     )
                 })

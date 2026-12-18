@@ -3,7 +3,8 @@ import { Agent, createServer, request } from 'node:http';
 import { connect, type Socket } from 'node:net';
 import { createGzip } from 'node:zlib';
 
-export async function slowEdge(upstream: string, roundTripMs: number) {
+/** `held`: extra milliseconds before the answer to a request goes on (a read that takes the server long), by exact path or by a function of it. */
+export async function slowEdge(upstream: string, roundTripMs: number, held: Readonly<Record<string, number>> | ((path: string) => number) = {}) {
   const target = new URL(upstream);
   if (target.protocol !== 'http:') throw new Error('The isolated latency edge forwards the HTTP test server.');
   const agent = new Agent({ keepAlive: true });
@@ -25,7 +26,7 @@ export async function slowEdge(upstream: string, roundTripMs: number) {
         response.writeHead(answer.statusCode ?? 502, headers);
         if (compressed) answer.pipe(createGzip({ level: 1 }).on('error', () => response.destroy())).pipe(response);
         else answer.pipe(response);
-      }, roundTripMs);
+      }, roundTripMs + (typeof held === 'function' ? held(path) : held[path] ?? 0));
       timers.add(timer);
     });
     outgoing.on('error', () => { if (!response.headersSent) response.writeHead(502); response.end(); });

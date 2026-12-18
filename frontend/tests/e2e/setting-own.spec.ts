@@ -18,7 +18,13 @@ const instructionRow = (page: Page) => page.locator('[data-setting="agent.instru
 const editInstructions = (page: Page) => instructionRow(page).getByRole('button', { name: 'Edit Instructions', exact: true });
 const instructionPath = `/api/v1/nodes/${ACME.web}/settings/agent.instructions`;
 
+/** The settings of a section are drawn as they come into view: the row is brought there first, as a person scrolls to it. */
+async function reachInstructions(page: Page) {
+  await instructionRow(page).scrollIntoViewIfNeeded();
+}
+
 async function openInstructions(page: Page) {
+  await reachInstructions(page);
   await editInstructions(page).click();
   const field = instructionRow(page).getByRole('textbox', { name: 'Instructions', exact: true });
   await expect(field).toBeVisible();
@@ -35,6 +41,7 @@ test('a blank own field never sends ancestors on first or repeated saves, and Re
     if (route.request().method() === 'PUT') values.push((route.request().postDataJSON() as { value?: unknown } | null)?.value);
     await route.continue();
   });
+  await reachInstructions(page);
   await expect(editInstructions(page)).toHaveAccessibleDescription(/Team instruction\s+Department instruction/);
   let field = await openInstructions(page);
   await expect(field).toHaveValue('');
@@ -66,6 +73,7 @@ test('a higher lock shows the effective value and source while retaining the ign
   await signIn(page, PEOPLE.ada);
   await page.goto(`/project/${ACME.web}/settings?section=defaults`);
   const row = instructionRow(page);
+  await reachInstructions(page);
   // The compact readout deliberately omits ignored drafts and links directly to the locking setting.
   await expect(row).toContainText('Locked team instruction');
   await expect(row).not.toContainText('Old local instruction');
@@ -99,6 +107,7 @@ test('late loss of permission preserves the failed own draft, and a reader never
     await signIn(other, PEOPLE.vera);
     await other.goto(`/project/${ACME.web}/settings?section=defaults`);
     const otherRow = other.locator('[data-setting="agent.instructions"]');
+    await reachInstructions(other);
     await expect(otherRow).toContainText('Team instruction');
     await expect(otherRow.getByRole('button', { name: 'Edit Instructions', exact: true })).toHaveCount(0);
     await expect(otherRow.getByRole('textbox', { name: 'Instructions', exact: true })).toHaveCount(0);

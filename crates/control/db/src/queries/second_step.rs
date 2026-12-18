@@ -32,12 +32,19 @@ pub async fn session_given_at(
 /// Whether any place, the system or an org, sets `auth.second_step` to `required`. Where none
 /// does, nobody's sign-in needs a second step and nothing more is read.
 pub async fn required_anywhere(conn: &mut Conn) -> Result<bool, DbError> {
+    // One read-only snapshot sees one answer: it is asked once for every check of a person or a place in the read.
+    if let Some(Some(known)) =
+        super::read_facts::with_opening(conn, |facts| facts.second_step_anywhere)
+    {
+        return Ok(known);
+    }
     let (any,): (bool,) = sqlx::query_as(
         "SELECT EXISTS (SELECT 1 FROM settings
                          WHERE key = 'auth.second_step' AND value = '\"required\"'::jsonb)",
     )
-    .fetch_one(conn)
+    .fetch_one(&mut *conn)
     .await?;
+    let _ = super::read_facts::with_opening(conn, |facts| facts.second_step_anywhere = Some(any));
     Ok(any)
 }
 

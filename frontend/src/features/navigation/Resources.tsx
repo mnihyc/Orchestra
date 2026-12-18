@@ -25,6 +25,7 @@ import { INVENTORY_KINDS } from '@/features/resources/inventory';
 import type { ResourceCounts } from '@/generated/api-types';
 import { KINDS } from '@/features/resources/ResourceNav';
 import { listAsLeft, type ResourceKind } from '@/features/resources/trail';
+import { followContentLink } from '@/features/workbench/contentNavigation';
 import { registerView } from '@/features/workbench/views';
 import { useViewShown } from '@/features/workbench/viewOpening';
 import { useAppearance } from '@/lib/appearance';
@@ -137,7 +138,10 @@ const ROW_LINK = 'flex min-w-0 flex-1 items-center gap-2 self-stretch outline-no
 
 /**
  * The link of a kind's row: to the list of that kind as it was last left, with what was typed and chosen there still in
- * it. It follows the address, since a list says how it was left whenever its own address changes.
+ * it. It follows the address, since a list says how it was left whenever its own address changes. A press on a row is the act of
+ * every content link (`followContentLink`): the tab is opened and the page's first reads start at the press, beside the fetch of
+ * the screen's code. Through the router's own link alone they started only once the router had the code and settled on the
+ * address, a round trip later on a first visit to the list.
  */
 function KindLink({ kind }: { kind: (typeof KINDS)[number] }) {
   const { t } = useTranslation();
@@ -145,7 +149,7 @@ function KindLink({ kind }: { kind: (typeof KINDS)[number] }) {
   const search = listAsLeft(kind.name);
   const Icon = kind.icon;
   return (
-    <Link to={kind.to} {...(search === undefined ? {} : { search })} tabIndex={-1} className={ROW_LINK}>
+    <Link to={kind.to} {...(search === undefined ? {} : { search })} tabIndex={-1} className={ROW_LINK} onClick={(event) => { followContentLink(event.nativeEvent); }}>
       <span className="flex size-4 shrink-0 items-center justify-center text-text-subtle">
         <Icon aria-hidden />
       </span>
@@ -214,7 +218,7 @@ function ReaderResources({ userId }: { userId: string | null }) {
         return (
           // Resource kinds share this address shape.
           // Its name begins under the name of its kind.
-          <Link to={`/resources/${item.kind}/$id` as '/resources/providers/$id'} params={{ id: item.id }} tabIndex={-1} className={cx(ROW_LINK, 'pl-2')}>
+          <Link to={`/resources/${item.kind}/$id` as '/resources/providers/$id'} params={{ id: item.id }} tabIndex={-1} className={cx(ROW_LINK, 'pl-2')} onClick={(event) => { followContentLink(event.nativeEvent); }}>
             <span className="truncate">{item.name}</span>
           </Link>
         );

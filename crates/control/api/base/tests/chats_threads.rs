@@ -281,6 +281,12 @@ async fn deleting_while_an_edit_adds_a_quote_preserves_the_reference_until_a_fre
     });
     // The delete reaches the chat lock after observing the message. A background thread-row
     // waiter does not prove that this request has reached its own mutation boundary.
+    // The look uses a connection of its own: the four of the fixture's pool are shared by the held edit, the
+    // request and the engine's background work, and a look that queues for one of them under load is not the
+    // delete's wait for the lock.
+    let mut probe = <sqlx::PgConnection as sqlx::Connection>::connect(&s.rig.world.db.url)
+        .await
+        .unwrap();
     tokio::time::timeout(Duration::from_secs(10), async {
         loop {
             let waiting: bool = sqlx::query_scalar(
@@ -288,7 +294,7 @@ async fn deleting_while_an_edit_adds_a_quote_preserves_the_reference_until_a_fre
                  AND $1 = ANY(pg_blocking_pids(pid)) AND query LIKE '%FROM chats WHERE id = $1 FOR UPDATE%')",
             )
             .bind(pid)
-            .fetch_one(&s.rig.world.db.pool)
+            .fetch_one(&mut probe)
             .await
             .unwrap();
             if waiting {

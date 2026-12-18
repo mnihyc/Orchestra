@@ -88,6 +88,27 @@ pub enum StartError {
     Roles(#[from] crate::dispatch::DuplicateKind),
 }
 
+impl StartError {
+    /// Whether the connector could not start because the disk it keeps its data on has no room: a file it needs could
+    /// not be made or written for want of space or of quota, however deep the error lies.
+    #[must_use]
+    pub fn lacks_room(&self) -> bool {
+        let mut at: Option<&(dyn std::error::Error + 'static)> = Some(self);
+        while let Some(error) = at {
+            if error.downcast_ref::<std::io::Error>().is_some_and(|io| {
+                matches!(
+                    io.kind(),
+                    std::io::ErrorKind::StorageFull | std::io::ErrorKind::QuotaExceeded
+                )
+            }) {
+                return true;
+            }
+            at = error.source();
+        }
+        false
+    }
+}
+
 /// What a program has chosen for the connector.
 pub struct ConnectorParams {
     /// Whether authenticated server defaults may refresh this machine's list.
@@ -746,6 +767,12 @@ impl Connector {
             Arc::clone(&facts_now),
             stop.clone(),
         )));
+        // A program renews its own sign-in in the background: what the machine reports of it follows.
+        tasks.push(tokio::spawn({
+            let discovery = Arc::clone(&services.local_harnesses);
+            let stop = stop.clone();
+            async move { discovery.watch_sign_ins(stop).await }
+        }));
         tasks.push(tokio::spawn(
             Arc::clone(&data_directory).observe(stop.clone()),
         ));
@@ -980,7 +1007,8 @@ pub type MakeConnector<'a> =
 pub struct Supervision {
     /// How often the certificate is looked at.
     pub look_every: Duration,
-    /// How often a restart that waits for the harnesses to have nothing running looks again.
+    /// How often a restart that has to wait looks again: for the harnesses to have nothing running, or for room on the
+    /// disk the connector keeps its data on.
     pub idle_every: Duration,
 }
 
@@ -1093,9 +1121,32 @@ pub async fn run_until_with_updates(
                 tracing::warn!(%error, "the certificate is due and could not be renewed; starting with the old one")
             }
         }
-        let mut builder = make(identity)?.verified_updates(updates.is_some());
-        builder.supervised_roles = true;
-        let connector = builder.start().await?;
+        let started = match make(identity) {
+            Ok(builder) => {
+                let mut builder = builder.verified_updates(updates.is_some());
+                builder.supervised_roles = true;
+                builder.start().await
+            }
+            Err(error) => Err(error),
+        };
+        let connector = match started {
+            Ok(connector) => connector,
+            // A disk with no room is no reason to end: the connector says what is full and tries again, as the
+            // connection it keeps waits for the system to be reachable. Whatever else fails to start ends it.
+            Err(error) if error.lacks_room() => {
+                tracing::error!(
+                    %error,
+                    "the connector cannot start: there is no room on the disk it keeps its data on; it tries again in {} s",
+                    supervision.idle_every.as_secs().max(1)
+                );
+                tokio::select! {
+                    () = &mut shutdown => return Ok(()),
+                    () = tokio::time::sleep(supervision.idle_every) => {},
+                }
+                continue;
+            }
+            Err(error) => return Err(error),
+        };
         let renewal_link = connector.link().clone();
         let renewed = renew_when_due_using(
             data_dir,

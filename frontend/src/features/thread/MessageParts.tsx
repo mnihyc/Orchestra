@@ -38,7 +38,7 @@ export function StickyPrompt({ nav }: { nav: MessageNav }) {
   const message = nav.pinned;
   if (message === null) return null;
   return (
-    <div data-sticky-prompt className="absolute inset-x-0 top-0 z-(--layer-sticky) flex min-h-(--control-sm) items-center gap-1 border-b border-border bg-surface px-4 text-sm text-text-muted">
+    <div data-sticky-prompt className="absolute inset-x-0 top-0 z-(--layer-sticky) flex min-h-(--control-sm) max-sm:in-[[data-screen=thread]:has([data-pinned-approvals])]:hidden items-center gap-1 border-b border-border bg-surface px-4 text-sm text-text-muted">
       <button type="button" aria-label={t('thread.messages.goTo', { line: message.line })} onClick={() => nav.go(message.id)}
         className="focus-inset flex min-w-0 flex-1 items-center gap-2 rounded-md py-0.5 text-left hover:text-text">
         <UserChip user={message.author} size={24} card={false} nameClassName="text-text-muted" />

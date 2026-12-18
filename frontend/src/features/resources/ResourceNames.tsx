@@ -1,21 +1,24 @@
 import { useQuery } from '@tanstack/react-query';
 import { mcpQuery, mountQuery } from '@/api/resource-tools';
 import { currentResourceDetail, ResourceReadDialog, useCurrentResourceDetail } from './ReadDialog';
-import { homeMoveEntries } from '@/features/duplicate/move';
-import { resourceDuplicateEntries } from '@/features/duplicate/target';
-import { mcpCopySetup } from '@/features/duplicate/CopySetup';
 /** MCP and mount lists keep readable records and private permission-page names apart. */
 import { Link, useNavigate } from '@tanstack/react-router';
-import { ArrowRight, Box, Pencil, Plug, Plus } from 'lucide-react';
+import { ArrowRight, Box, Plug, Plus } from 'lucide-react';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { resourceReaders } from './inventory';
 import type { McpServerListRow as McpServer, MountListRow as Mount } from '@/generated/api-types';
-import { holds } from '@/lib/permissions';
 import { Button } from '@/ui/Button';
+import { holds } from '@/lib/permissions';
 import { adminSpec } from '@/ui/AdminAct';
-import { entriesOf, managedAct, shareAct, type Act, type RowActs } from './acts';
+import { type Act, type RowActs } from './acts';
+import { useResourceCleanup } from '@/features/storage/acts';
+import { Cleanup } from '@/features/storage/Cleanup';
+import { mcpActs, mcpManagePermission } from './mcp/acts';
+import { DeleteMcpDialog } from './mcp/Preset';
+import { mountActs } from './mounts/acts';
+import { CopyMountDataLoader } from './mounts/Copy';
 import { ResourceList } from './ResourceList';
 import { EditMcp } from './mcp/Edit';
 import { EditMount } from './mounts/Edit';
@@ -35,7 +38,10 @@ export function ResourceNames({ kind }: { kind: 'mcp' | 'mounts' }) {
   const [text, setText] = useState('');
   const [adding, setAdding] = useState(false);
   const [importing, setImporting] = useState(false);
-  const [requested, setEditing] = useState<NameRow | null>(null);
+  const [asked, setAsked] = useState<{ what: 'edit' | 'copy' | 'delete'; row: NameRow } | null>(null);
+  const cleanup = useResourceCleanup();
+  const requested = asked?.what === 'edit' ? asked.row : null;
+  const setEditing = (row: NameRow | null) => setAsked(row === null ? null : { what: 'edit', row });
   const mcp = useQuery({ ...mcpQuery(requested?.id ?? ''), staleTime: (query) => currentResourceDetail(query.state.data, requested) === undefined ? 0 : Infinity, enabled: requested !== null && 'spec' in requested });
   const mount = useQuery({ ...mountQuery(requested?.id ?? ''), staleTime: (query) => currentResourceDetail(query.state.data, requested) === undefined ? 0 : Infinity, enabled: requested !== null && !('spec' in requested) });
   const mcpDetail = useCurrentResourceDetail(mcp, requested !== null && 'spec' in requested ? requested : null);
@@ -44,13 +50,13 @@ export function ResourceNames({ kind }: { kind: 'mcp' | 'mounts' }) {
   const title = t(`screens.${kind}.title`);
   const Icon = kind === 'mcp' ? Plug : Box;
   const words = kind === 'mcp' ? 'resourceDetails.mcp.list' : 'resourceDetails.mount.list';
+  // The acts of the server's or the mount's own page, through the same entries.
   const actsFor = (row: NameRow): RowActs => {
-    const environment = 'spec' in row ? row.environment : null;
-    const target = environment === null ? { kind: kind === 'mcp' ? 'mcp_server' as const : 'mount' as const, id: row.id, name: row.name } : { kind: 'environment' as const, id: environment.id, name: environment.name };
-    const permission = environment !== null ? 'environment.manage' : kind === 'mcp' ? 'mcp.manage' : 'mount.manage';
     const open: Act = { id: 'open', label: t('resources.act.open'), icon: <ArrowRight aria-hidden />, run: () => void navigate({ to: kind === 'mcp' ? '/resources/mcp/$id' : '/resources/mounts/$id', params: { id: row.id } }) };
-    const edit = managedAct({ id: 'edit', admin: adminSpec(row, permission), label: t('resources.act.editButton'), icon: <Pencil aria-hidden />, run: () => setEditing(row) }, holds(row.access, permission), t('resources.act.manageRequired'));
-    return { busy: false, primary: holds(row.access, permission) ? edit ?? open : open, keys: {}, entries: [...homeMoveEntries(t, kind === 'mcp' ? 'mcp_server' : 'mount', row), ...resourceDuplicateEntries(t, kind === 'mcp' ? 'mcp_server' : 'mount', row, 'spec' in row ? { imported: row.imported !== null, setup: mcpCopySetup(row), ...(row.environment === null ? {} : { sourceView: 'environment.view' }) } : {}), ...entriesOf([shareAct(t, target, row.access), edit])] };
+    const handlers = { open, edit: () => setAsked({ what: 'edit', row }), copyData: () => setAsked({ what: 'copy', row }), remove: () => setAsked({ what: 'delete', row }) };
+    const acts = 'spec' in row ? mcpActs(t, row, handlers) : mountActs(t, row, handlers, cleanup);
+    const manages = holds(row.access, 'spec' in row ? mcpManagePermission(row) : 'mount.manage');
+    return { busy: false, primary: manages ? acts.edit ?? open : open, keys: {}, entries: acts.entries };
   };
   const columns: Column<NameRow>[] = [
     { id: 'name', header: t('resources.listName'), cell: (row) => <div className="flex min-w-0 flex-col gap-1">
@@ -87,6 +93,10 @@ export function ResourceNames({ kind }: { kind: 'mcp' | 'mounts' }) {
         acts={{ name: (row) => row.name, of: actsFor }}
       />
       {importing && <ImportFromMachine onClose={() => setImporting(false)} />}
+      {cleanup.dialogs}
+      {asked?.what === 'copy' && <CopyMountDataLoader mountId={asked.row.id} onClose={() => setAsked(null)} />}
+      {asked?.what === 'delete' && ('spec' in asked.row ? <DeleteMcpDialog server={asked.row} onClose={() => setAsked(null)} onRemoved={() => setAsked(null)} />
+        : <Cleanup intent="delete-mount" admin={adminSpec(asked.row, 'mount.manage')} request={{ scope: 'me', resource: { kind: 'mount', id: asked.row.id }, items: [] }} onClose={() => setAsked(null)} />)}
       {adding && (kind === 'mcp' ? <EditMcp onClose={() => setAdding(false)} onCreated={(row) => void navigate({ to: '/resources/mcp/$id', params: { id: row.id } })} /> : <EditMount onClose={() => setAdding(false)} onCreated={(row) => void navigate({ to: '/resources/mounts/$id', params: { id: row.id } })} />)}
       {requested !== null && editing === null && <ResourceReadDialog name={requested.name} read={'spec' in requested ? mcp : mount} onClose={() => setEditing(null)} />}
       {editing !== null && ('spec' in editing ? <EditMcp server={editing} onClose={() => setEditing(null)} /> : <EditMount mount={editing} onClose={() => setEditing(null)} />)}

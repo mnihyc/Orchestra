@@ -389,11 +389,42 @@ async fn confirm(w: &Forks, source: Id, preflight: Id, token: &str, notify: bool
 type NoticeRow = (Option<Id>, Option<Id>, Option<Id>, Json);
 
 async fn over(w: &Forks, id: Id) -> orch_db::queries::jobs::JobRow {
-    eventually("native Thread Move finishes", || async {
-        orch_db::queries::jobs::job(&mut w.s.rig.db.acquire().await.unwrap(), id)
+    over_within(w, id, crate::rig::PATIENCE).await
+}
+
+/// As `over`, for a move that runs a phase again after each failure: this one fails its last phase three times
+/// (the first try and the two the runner makes) and then undoes the work, which is more than one ordinary move.
+async fn over_within(
+    w: &Forks,
+    id: Id,
+    patience: std::time::Duration,
+) -> orch_db::queries::jobs::JobRow {
+    // Each pause is passed once, by exactly its length: a second looked at before the runner has seen the
+    // clock move would be passed again, and enough of them run the job's lease out on the held clock.
+    let passed = std::sync::Mutex::new(None::<String>);
+    crate::rig::eventually_within("native Thread Move finishes", patience, || async {
+        let row = orch_db::queries::jobs::job(&mut w.s.rig.db.acquire().await.unwrap(), id)
             .await
-            .unwrap()
-            .is_some_and(|row| !row.is_open())
+            .unwrap();
+        // A phase that failed on the system under it is asked again after a pause counted on the engine's
+        // clock, which this world holds still: let that pause pass, as it does on a running server.
+        if let Some(row) = &row
+            && row.is_open()
+            && row.plan.pointer("/lifecycle_wait/waiting") == Some(&Json::Bool(true))
+            && let Some(until) = row
+                .plan
+                .pointer("/lifecycle_wait/retry_eligible_at")
+                .and_then(Json::as_str)
+                .map(str::to_owned)
+            && passed.lock().unwrap().replace(until.clone()).as_deref() != Some(until.as_str())
+            && let Ok(until) = chrono::DateTime::parse_from_rfc3339(&until)
+        {
+            let wait = until.to_utc() - w.s.rig.world.now();
+            if wait > chrono::Duration::zero() {
+                w.s.rig.world.advance(wait);
+            }
+        }
+        row.is_some_and(|row| !row.is_open())
     })
     .await;
     orch_db::queries::jobs::job(&mut w.s.rig.db.acquire().await.unwrap(), id)
@@ -707,7 +738,12 @@ async fn a_late_native_thread_delete_failure_rolls_back_the_copy_ready_and_expor
     assert_eq!(reply.status, 202);
     let id: Id =
         serde_json::from_value(serde_json::from_slice::<Json>(&reply.raw)?["job_id"].clone())?;
-    assert_eq!(over(&w, id).await.state, "failed");
+    assert_eq!(
+        over_within(&w, id, crate::rig::ARCHIVE_PATIENCE)
+            .await
+            .state,
+        "failed"
+    );
     let alive: bool = sqlx::query_scalar("SELECT deleted_at IS NULL FROM nodes WHERE id=$1")
         .bind(source)
         .fetch_one(w.s.rig.db.pool())

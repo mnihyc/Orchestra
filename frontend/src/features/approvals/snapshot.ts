@@ -15,6 +15,8 @@ function option(value: unknown): boolean {
   switch (rule.type) {
     case 'command_prefix': return words(rule.cwd) && strings(rule.argv);
     case 'command_exact': return words(rule.cwd) && words(rule.command);
+    case 'command_parts': return words(rule.cwd) && Array.isArray(rule.prefixes) && rule.prefixes.every((prefix: unknown) => strings(prefix));
+    case 'file_changes': return words(rule.root);
     case 'host': return words(rule.host) && words(rule.protocol) && typeof rule.port === 'number';
     default: return false;
   }
