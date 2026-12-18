@@ -15,7 +15,7 @@ import { AccessRequest } from '@/features/access/AccessRequest';
 import { type ProviderChoice, providerAccess, providerChoicesOf, providerWhy, missingUse } from '@/features/composer/BindingLists';
 import { modelDetail, optionName } from '@/features/composer/modelRows';
 import { ChoiceChip, type PickGroup, type PickRow } from '@/features/composer/PickList';
-import type { BindingOptions, ModelOption } from '@/generated/api-types';
+import type { BindingOptions, BindingPool, ModelOption } from '@/generated/api-types';
 import { useAppearance } from '@/lib/appearance';
 import { modelPurpose, modelsForPurpose } from '@/features/models/purpose';
 import { splitRecent, useModelHistory } from '@/features/models/history';
@@ -37,6 +37,9 @@ const fold = (text: string): string => text.normalize('NFKC').toLocaleLowerCase(
 const modelId = (provider: string, model: string): string => JSON.stringify(['model', provider, model]);
 const askId = (provider: string): string => JSON.stringify(['ask', provider]);
 const askModelId = (provider: string, model: string): string => JSON.stringify(['ask-model', provider, model]);
+const poolId = (pool: string): string => JSON.stringify(['pool', pool]);
+/** How many of a pool's members the thread's agent program can run (any program where none is chosen yet). */
+export const poolFits = (pool: BindingPool, agent: string | undefined): number => pool.fits.filter((member) => agent === undefined || member.agent_ids.includes(agent)).length;
 const asksForModel = (entry: ProviderModels, option: ModelOption): boolean => entry.provider.owner !== null && !option.allowed && option.reason === 'excluded_by_entry';
 
 export interface ProviderModelChipProps {
@@ -51,6 +54,14 @@ export interface ProviderModelChipProps {
   reason?: string | undefined;
   /** The models cannot be chosen now: they are shown, off. */
   locked?: boolean;
+  /** The model pools given to this place that the person may use, offered beside the models; one that fits none is left out. */
+  pools?: readonly BindingPool[];
+  /** The agent program the thread runs: a pool fits as many of its members as that program can run. */
+  agent?: string | undefined;
+  /** The pool the thread keeps, when it is bound to one. */
+  currentPool?: string | null;
+  /** A pool of the list was pressed; `close` shuts the list. */
+  onPool?: (pool: BindingPool, close: () => void) => void;
   /** A surrounding setting can fix one part of a combined choice independently. */
   unavailable?: (provider: ProviderChoice, model?: ModelOption) => string | undefined;
   open?: boolean;
@@ -67,7 +78,7 @@ export interface ProviderModelChipProps {
 }
 
 /** The model list of a thread, a dialog or a switch, grouped under the providers' names. */
-export function ProviderModelChip({ providers, current, name, onModel, disabled, reason, locked = false, unavailable, open, onOpenChange, above, below, pending = false, failed = false, what, searchLabel }: ProviderModelChipProps) {
+export function ProviderModelChip({ providers, current, name, onModel, disabled, reason, locked = false, pools = [], agent, currentPool = null, onPool, unavailable, open, onOpenChange, above, below, pending = false, failed = false, what, searchLabel }: ProviderModelChipProps) {
   const { t } = useTranslation();
   const locale = useAppearance((state) => state.locale);
   const [asking, setAsking] = useState<{ provider: ProviderChoice; model?: string } | null>(null);
@@ -81,7 +92,7 @@ export function ProviderModelChip({ providers, current, name, onModel, disabled,
     id: `provider:${entry.provider.id}`,
     label: heading(entry.provider),
     rows: entry.models.filter((option) => option.allowed).map((option): PickRow => ({ id: modelId(entry.provider.id, option.model_name), name: optionName(option), keywords: `${option.model_name} ${entry.provider.name}`,
-      checked: entry.provider.id === current.provider && option.model_name === current.model, disabled: locked || unavailable?.(entry.provider, option) !== undefined,
+      checked: currentPool === null && entry.provider.id === current.provider && option.model_name === current.model, disabled: locked || unavailable?.(entry.provider, option) !== undefined,
       detail: unavailable?.(entry.provider, option) ?? modelDetail(option, '', locale, t) })),
   }));
   const identities = new Map<string, ModelRecent>();
@@ -91,10 +102,14 @@ export function ProviderModelChip({ providers, current, name, onModel, disabled,
   const recent = splitRecent(groups.flatMap((group) => group.rows), history.history, (row) => identities.get(row.id) ?? null).recent;
   const promoted = new Set(recent.map((row) => row.id));
   for (const group of groups) group.rows = group.rows.filter((row) => !promoted.has(row.id));
+  const offeredPools = onPool === undefined ? [] : pools.filter((pool) => poolFits(pool, agent) > 0);
+  const poolRows = offeredPools.map((pool): PickRow => ({ id: poolId(pool.pool.id), name: pool.pool.name, keywords: `${pool.pool.name} pool`, checked: currentPool === pool.pool.id, disabled: locked,
+    detail: t('modelPicker.poolFits', { policy: pool.policy === null ? '' : t(`pools.policy.${pool.policy.type}`), fits: poolFits(pool, agent), members: pool.members }) }));
   if (recent.length > 0) groups.unshift({ id: 'recent', label: t('modelPicker.recent'), always: true, rows: recent.map((row) => {
     const entry = providers.find((entry) => entry.provider.id === identities.get(row.id)?.provider_id);
     return { ...row, place: entry === undefined ? undefined : heading(entry.provider) };
   }) });
+  if (poolRows.length > 0) groups.splice(recent.length > 0 ? 1 : 0, 0, { id: 'pools', label: t('modelPicker.pools'), rows: poolRows });
   const aside = (access: 'ask' | 'off'): PickRow[] => providers.filter((entry) => providerAccess(entry.provider) === access && (entry.models.length === 0 || modelsForPurpose(entry.models, 'generation').length > 0)).map((entry): PickRow => ({
     id: askId(entry.provider.id), name: entry.provider.name, disabled: access === 'off' || unavailable?.(entry.provider) !== undefined, keywords: entry.provider.address,
     action: entry.provider.setup?.reason === 'sign_in_lapsed' && entry.provider.setup.can_sign_in
@@ -113,7 +128,7 @@ export function ProviderModelChip({ providers, current, name, onModel, disabled,
     checked: entry.provider.id === current.provider && option.model_name === current.model,
     keywords: `${option.model_name} ${entry.provider.name}`, detail: `${entry.provider.name}${t('startFlow.separator')}${t(`composer.model.reason.${option.reason ?? 'disabled'}`, { provider: entry.provider.name })}`,
   })));
-  const represented = [...groups.flatMap((group) => group.rows), ...modelsToAsk, ...modelsOff].some((row) => row.checked === true);
+  const represented = currentPool !== null || [...groups.flatMap((group) => group.rows), ...modelsToAsk, ...modelsOff].some((row) => row.checked === true);
   if (!represented && current.model !== null && name !== '') {
     const entry = providers.find((entry) => entry.provider.id === current.provider);
     const provider = entry?.provider;
@@ -127,9 +142,14 @@ export function ProviderModelChip({ providers, current, name, onModel, disabled,
     else modelsOff.push(kept);
   }
   groups.push({ id: 'ask', label: t('composer.pick.provider.ask'), always: true, rows: [...aside('ask'), ...modelsToAsk] }, { id: 'off', label: t('composer.pick.provider.off'), always: true, rows: [...aside('off'), ...modelsOff] });
+  // A model name that stands in more than one row is told apart by its provider, in the row's own words; a name that stands once stays as it is.
+  const times = new Map<string, number>();
+  for (const group of groups) for (const row of group.rows) times.set(row.name, (times.get(row.name) ?? 0) + 1);
+  const told: PickGroup[] = groups.map((group) => ({ ...group, rows: group.rows.map((row) => (row.place ?? '') === '' || (times.get(row.name) ?? 0) < 2 ? row
+    : { ...row, name: `${row.name}${t('resourceFacts.separator')}${row.place}`, place: undefined }) }));
   return <ChoiceChip what={what} value={name} control="model" disabled={disabled === true} reason={reason} title={name} searchLabel={searchLabel}
     {...(open === undefined ? {} : { open })} onOpenChange={(next) => { setHistoryOpen(next); onOpenChange?.(next); }}
-    groups={groups} above={above}
+    groups={told} above={above}
     below={<>
       <ReadFeedback reads={[history.read]} pending={history.read.isFetching && history.history === undefined} />
       {asking !== null && <AccessRequest key={JSON.stringify([asking.provider.id, asking.model])} fixed peopleAsChips objectId={asking.provider.id}
@@ -140,6 +160,11 @@ export function ProviderModelChip({ providers, current, name, onModel, disabled,
     onChoose={(row, close) => {
       const parts: unknown = JSON.parse(row.id);
       if (!Array.isArray(parts)) return;
+      if (parts[0] === 'pool') {
+        const pool = offeredPools.find((candidate) => candidate.pool.id === parts[1]);
+        if (pool !== undefined && !locked) { setAsking(null); onPool?.(pool, close); }
+        return;
+      }
       const provider = providers.find((entry) => entry.provider.id === parts[1]);
       if (provider === undefined) return;
       if (parts[0] === 'ask') { if (unavailable?.(provider.provider) !== undefined) return; setAsking({ provider: provider.provider }); return; }

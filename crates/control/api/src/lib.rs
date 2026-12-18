@@ -13,6 +13,8 @@ pub use orch_api_base::test_observers;
 
 pub use orch_api_base::public_addresses;
 
+pub mod first_screens;
+
 pub mod archives {
     pub use orch_api_base::archives::{ArchiveRead, ArchiveReads};
 
@@ -428,6 +430,12 @@ pub mod backplane {
         async fn an_owner_without_a_personal_home_keeps_a_registration_current_and_gets_no_new_one()
         {
             orch_api_base::backplane::binding_tests::__api_run_an_owner_without_a_personal_home_keeps_a_registration_current_and_gets_no_new_one().await
+        }
+        #[cfg(test)]
+        #[tokio::test]
+        async fn a_signed_in_program_is_registered_once_named_for_its_machine_and_not_again_once_deleted()
+         {
+            orch_api_base::backplane::binding_tests::__api_run_a_signed_in_program_is_registered_once_named_for_its_machine_and_not_again_once_deleted().await
         }
         #[cfg(test)]
         #[tokio::test]

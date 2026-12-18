@@ -49,6 +49,7 @@ members = [
     "crates/foundation/types",
     "crates/platform/config",
     "crates/platform/conformance",
+    "crates/platform/heap",
     "crates/platform/link",
     "crates/platform/pki",
     "crates/platform/plugin",
@@ -101,6 +102,7 @@ publish = false
 [workspace.dependencies]
 memmap2 = { version = "=0.9.11", default-features = false } # immutable process-private file views; 0.9.11 fixes RUSTSEC-2026-0186
 orch-private-file = { path = "crates/platform/private-file" }
+orch-heap = { path = "crates/platform/heap" }
 # Workspace crates.
 orch-access-contract = { path = "crates/contracts/access" }
 orch-adapter-acp = { path = "extensions/agents/acp" }
@@ -211,7 +213,7 @@ webpki-roots = "1"                                         # the public roots a 
 
 # Data.
 serde = { version = "1.0.229", features = ["derive"] }
-serde_json = { version = "1.0.151", features = ["preserve_order", "raw_value"] }
+serde_json = { version = "1.0.157", features = ["preserve_order", "raw_value"] }
 form_urlencoded = "1"                                      # the pairs of a query string
 ipnet = { version = "2", features = ["serde"] }            # address ranges of trusted proxies
 inventory = "0.3.24"                                       # linked registrations at production audit emission sites
@@ -285,6 +287,9 @@ flate2 = "1"                                               # looking into a tar.
 bzip2 = "0.6"                                              # looking into a tar.bz2
 liblzma = "0.4"                                            # looking into a tar.xz
 
+# The allocator of the static Linux programs: musl's own is slow under many threads and large heaps.
+mimalloc = "0.1.52"
+
 # Services.
 lettre = { version = "0.11", default-features = false, features = ["builder", "smtp-transport", "tokio1", "tokio1-rustls", "ring", "rustls-native-certs", "hostname"] }  # mail
 ece = "2.4"                                                # RFC 8291 browser push encryption, without a signing or HTTP stack
@@ -332,8 +337,14 @@ result_large_err = "allow"
 # information every test binary is hundreds of megabytes, and there are many.
 debug = "line-tables-only"
 
+# Every dependency (serde, sqlx, tokio, axum, the database driver's codecs, the password hash) is built optimized, as
+# the shipped server builds it: a test of how long the server takes to answer would otherwise measure these libraries
+# unoptimized (the processor time of the API's own process falls by about a third in a page's first visit, and a
+# password's hash from about 0.3 s to about 20 ms). Our own crates stay as they are, with their debug assertions and
+# line tables, so that a test still stops at the line that broke.
 [profile.dev.package."*"]
 debug = false
+opt-level = 2
 
 [profile.release]
 strip = "symbols"

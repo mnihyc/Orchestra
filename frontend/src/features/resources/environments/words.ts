@@ -88,5 +88,8 @@ export function environmentChangesVisible(environment: Pick<Environment, 'status
   return status !== 'removed' && !isBusy(status) && environmentRemovalPhase(environment) === undefined;
 }
 
-/** How often a screen asks again while a job works on an environment: often enough to see it finish, seldom enough to cost nothing. */
-export const BUSY_POLL_MS = 2_000;
+/** Whether a job is working on the environment that ends by itself, as its start or move or as its deletion: a list that shows it follows its feed until it is done. */
+export function isSettling(environment: Pick<Environment, 'status'> & Partial<Pick<Environment, 'removal' | 'job'>>): boolean {
+  const phase = environmentRemovalPhase(environment);
+  return isBusy(environmentDisplayStatus(environment)) || phase === 'scheduled' || phase === 'removing';
+}

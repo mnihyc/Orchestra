@@ -225,6 +225,11 @@ impl Engine {
             self.stored_model_blocks(&mut conn, blocks).await?
         };
         let mut tx = self.inner.db.begin().await?;
+        // The thread's row first, then the node's, as every writer of a thread takes them (a change of state stamps
+        // the tree, which locks the node after the thread's own row): taken the other way round, this met a change
+        // of state that held the thread's row and waited for the node's, and PostgreSQL ended the one of the two
+        // that it chose after a second as a deadlock.
+        let thread_seq = orch_db::sequences::next(&mut tx, node).await?;
         let exists: Option<Id> = sqlx::query_scalar(
             "SELECT id FROM nodes WHERE id=$1 AND deleted_at IS NULL FOR UPDATE",
         )
@@ -237,7 +242,6 @@ impl Engine {
                 "the node is gone: its prompt was not sent",
             ));
         }
-        let thread_seq = orch_db::sequences::next(&mut tx, node).await?;
         let seq=match thread_seq {Some(seq)=>seq,None=>sqlx::query_scalar::<_,i64>("SELECT GREATEST(COALESCE(max(seq_created),0),COALESCE(max(seq_updated),0))+1 FROM model_inputs WHERE node_id=$1").bind(node).fetch_one(&mut *tx).await.map_err(orch_db::DbError::from)?};
         let id = rows::prepare(
             &mut tx,
@@ -502,5 +506,65 @@ mod tests {
                 { "key": "input", "source": "input", "text": "Fix the login" },
             ])
         );
+    }
+
+    /// Every writer of a thread takes the thread's own row first and the node's row after it (a change of state
+    /// stamps the tree, which locks the node). A record of an auxiliary prompt that took the node's row first and
+    /// then waited for the thread's, while a change of state held the thread's row and waited for the node's, was
+    /// a deadlock that PostgreSQL ended after a second by failing one of them (a switch's history phase, once).
+    #[tokio::test]
+    async fn an_auxiliary_prompt_waiting_for_its_threads_row_holds_nothing_of_the_nodes() {
+        use sqlx::Connection as _;
+        let world = crate::test_common::World::new().await;
+        let thread = world.thread("Recorded").await;
+        let mut own = sqlx::PgConnection::connect(&world.db.url).await.unwrap();
+        let mut holder = sqlx::PgConnection::connect(&world.db.url).await.unwrap();
+        let mut held = holder.begin().await.unwrap();
+        sqlx::query("SELECT node_id FROM threads WHERE node_id=$1 FOR UPDATE")
+            .bind(thread)
+            .execute(&mut *held)
+            .await
+            .unwrap();
+        let engine = world.engine();
+        let recording = tokio::spawn(async move {
+            engine
+                .record_node_model_input(
+                    thread,
+                    "summary",
+                    "waits-for-the-thread",
+                    &[ModelBlock::new("input", "input", "Summarise")],
+                )
+                .await
+        });
+        // The record is queued for the thread's row, which the holder keeps.
+        let mut waited = false;
+        for _ in 0..500 {
+            waited = sqlx::query_scalar(
+                "SELECT EXISTS(SELECT 1 FROM pg_stat_activity
+                  WHERE datname=current_database() AND wait_event_type='Lock' AND query LIKE 'UPDATE threads SET next_seq%')",
+            )
+            .fetch_one(&mut own)
+            .await
+            .unwrap();
+            if waited {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        assert!(waited, "the record never queued for the thread's row");
+        // Meanwhile the node's row is free: a writer that holds the thread's row and comes for the node's is not made to wait.
+        let node: Option<Id> =
+            sqlx::query_scalar("SELECT id FROM nodes WHERE id=$1 FOR UPDATE NOWAIT")
+                .bind(thread)
+                .fetch_optional(&mut own)
+                .await
+                .unwrap_or_else(|error| {
+                    panic!(
+                        "the record holds the node's row while it waits for the thread's: {error}"
+                    )
+                });
+        assert_eq!(node, Some(thread));
+        held.commit().await.unwrap();
+        recording.await.unwrap().unwrap();
     }
 }

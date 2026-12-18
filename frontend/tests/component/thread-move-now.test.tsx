@@ -3,6 +3,7 @@ import { cleanup, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { ApiError } from '@/api/client';
 import type * as NodeApi from '@/api/nodes';
 import { MoveToTopic } from '@/features/thread-move/MoveToTopic';
 import type { PickedPlace } from '@/features/settings/PlacePicker';
@@ -60,6 +61,41 @@ for (const locale of ['en', 'zh-CN'] as const) {
     await waitFor(() => expect(calls.move).toHaveBeenCalledTimes(2));
   });
 }
+
+it('an Undo the thread cannot take yet says why, and is offered again', async () => {
+  const user = userEvent.setup();
+  show(<Host onClose={vi.fn()} />);
+  await user.click(screen.getByRole('button', { name: 'docs' }));
+  const move = await screen.findByRole('button', { name: i18n.t('threadMove.confirm', { topic: 'Docs' }) });
+  await waitFor(() => expect(move).toBeEnabled());
+  await user.click(move);
+  await waitFor(() => expect(calls.move).toHaveBeenCalledTimes(1));
+  // The message that was not delivered is tried again by itself: the thread is starting just now.
+  calls.preview.mockImplementation((_id: string, to: string) => Promise.resolve(plan(to, 0, [{ code: 'thread.not_idle', message: 'a main or side lane is starting; wait for it before moving', missing: [] }])));
+  await user.click((await screen.findAllByRole('button', { name: i18n.t('places.toast.undo') }))[0]!);
+  expect((await screen.findAllByText(i18n.t('errors.thread.not_idle'))).length).toBeGreaterThan(0);
+  expect(screen.queryByText(i18n.t('placeReview.undoChanged'))).not.toBeInTheDocument();
+  expect(calls.move).toHaveBeenCalledTimes(1);
+  // The thread is idle again: the same Undo, once more, moves it back.
+  calls.preview.mockImplementation((_id: string, to: string) => Promise.resolve(plan(to, 0)));
+  await user.click((await screen.findAllByRole('button', { name: i18n.t('places.toast.undo') })).at(-1)!);
+  await waitFor(() => expect(calls.move).toHaveBeenCalledTimes(2));
+  expect(calls.preview).toHaveBeenLastCalledWith('thread', 'landing');
+});
+
+it('an Undo of a move that is stale is still said as a newer revision', async () => {
+  const user = userEvent.setup();
+  const stale = new ApiError({ type: 'orch:error:conflict.stale_revision', code: 'conflict.stale_revision', title: '', detail: '', status: 409, request_id: 'stale' }, null);
+  show(<Host onClose={vi.fn()} />);
+  await user.click(screen.getByRole('button', { name: 'docs' }));
+  const move = await screen.findByRole('button', { name: i18n.t('threadMove.confirm', { topic: 'Docs' }) });
+  await waitFor(() => expect(move).toBeEnabled());
+  await user.click(move);
+  await waitFor(() => expect(calls.move).toHaveBeenCalledTimes(1));
+  calls.move.mockRejectedValueOnce(stale);
+  await user.click((await screen.findAllByRole('button', { name: i18n.t('places.toast.undo') }))[0]!);
+  expect((await screen.findAllByText(i18n.t('placeReview.undoChanged'))).length).toBeGreaterThan(0);
+});
 
 it('a refusal in the stored plan is said in the dialog and nothing moves', async () => {
   const user = userEvent.setup();

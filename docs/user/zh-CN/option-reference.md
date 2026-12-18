@@ -388,7 +388,7 @@ heading_id.实时文件读取: live-file-reads
 | `state:ServerUpdateAvailability.no_bundled_node` | 没有活动节点被标记为随服务端安装；可使用显示的 shell 命令。 |
 | `state:ServerUpdateAvailability.ambiguous_bundled_nodes` | 有多个活动节点声称随服务端安装，因此不会猜测要更新哪个主机。 |
 | `state:ServerUpdateAvailability.node_offline` | 随服务端安装节点须重新连接，才能接收更新作业。 |
-| `state:ServerUpdateAvailability.docker_unavailable` | 随服务端安装节点缺少此安装的本地 Docker 更新路径；运维命令仍然可用。 |
+| `state:ServerUpdateAvailability.updater_unavailable` | 随服务端安装节点缺少此安装的本地 Docker 更新路径；运维命令仍然可用。 |
 | `state:ServerUpdateStage.queued` | 作业已获准，尚未开始获取发布。 |
 | `state:ServerUpdateStage.fetching` | 现有更新器正在获取清单和文件。 |
 | `state:ServerUpdateStage.verifying` | 获取的发布已进入原生验证步骤。 |
@@ -959,6 +959,7 @@ heading_id.实时文件读取: live-file-reads
 | `option:BindingOptions.environment_readers` | 选定已有环境对预期会话查看者的开放情况；新环境在创建事务中检查。 |
 | `option:BindingOptions.defaults` | 设置决定的默认值。 |
 | `option:BindingOptions.providers` | 每个提供方及其模型和智能体。 |
+| `option:BindingOptions.pools` | 授予此位置或其上层位置、当前读者可使用且至少有一个成员可由智能体程序运行的模型池，与各提供方的模型一并提供。 |
 | `option:BindingOptions.environments` | 当前读者可管理的已有环境，当前话题的环境优先。 |
 | `option:BindingOptions.environment_default` | 未另行选择时，新会话如何选择环境。 |
 | `option:BindingOptions.default_environment` | 最近一层设置指定的默认环境（无论设在哪一层），以及当前读者无法使用它时的原因；没有设置指定默认环境、或重新绑定现有会话时缺省。 |
@@ -1165,6 +1166,8 @@ heading_id.实时文件读取: live-file-reads
 | `option:StartingWork.behind` | 实际占据前方执行通道的工作；已完成捕获后的上传不会占住后续启动。 |
 | `option:Turn.files_changed` | 从完整前后状态或原生变更日志得到的本轮更改路径数量；省略表示未知。 |
 | `option:Turn.files_changed_paths` | 本轮已知的相对更改路径，也包括没有文件工具补丁的更改。 |
+| `option:Turn.files_added` | 本轮工具报告的新增行数，按每个文件的每次编辑累加；本轮结束前不显示。 |
+| `option:Turn.files_removed` | 本轮工具报告的删除行数。 |
 | `option:Turn.files_changed_complete` | true 表示完整改动覆盖；false 表示范围内的已知改动，并保留工具另外报告的编辑。 |
 | `option:WorkspaceObserveResult.changed_paths_complete` | 原生监视是否完整覆盖该观测区间；覆盖降级时仍返回实际观察到的路径。 |
 | `option:WorkspaceObserve.sealed` | 省略时冻结已准备的结束元数据与观测路径；传入该确切结果后发布，且不读取更新的实时文件。 |

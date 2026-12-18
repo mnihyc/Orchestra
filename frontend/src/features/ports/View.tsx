@@ -1,7 +1,7 @@
 /** The Ports workbench entry, registered only from the environment permission served beside a thread. */
 import { useQuery } from '@tanstack/react-query';
 import { ACTIONS } from '@/ui/actions';
-import { useEffect } from 'react';
+import { type ComponentProps, Suspense, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { environmentQuery } from '@/api/environments';
@@ -12,7 +12,11 @@ import { ErrorState } from '@/ui/ErrorState';
 import { SkeletonRows } from '@/ui/Skeleton';
 import { StateLine } from '@/ui/StateLine';
 import { refreshThread } from '@/realtime/live';
-import { PortsPanel } from './Ports';
+import { lazyPart } from '@/features/files/lazy';
+import type { PortsPanel as Panel } from './Ports';
+
+/** The panel (and what it brings: the guide's links, the network settings) is fetched when the view is first shown. */
+const PortsPanel = lazyPart<ComponentProps<typeof Panel>>(() => import('./Ports').then((module) => ({ default: module.PortsPanel })));
 
 export function PortsView() {
   const { t } = useTranslation();
@@ -27,7 +31,7 @@ export function PortsView() {
   if (!allowed) return <StateLine compact role="status" className="px-3" title={t('ports.view.denied')} />;
   if (query.isPending) return <SkeletonRows read={query} rows={4} />;
   if (query.isError) return <ErrorState compact error={query.error} onRetry={() => void query.refetch()} />;
-  return <div className="h-full overflow-auto"><PortsPanel environment={query.data} browser={portsBrowser(query.data, showBrowserBeside)} /></div>;
+  return <div className="h-full overflow-auto"><Suspense fallback={<SkeletonRows read={query} rows={4} />}><PortsPanel environment={query.data} browser={portsBrowser(query.data, showBrowserBeside)} /></Suspense></div>;
 }
 
 /** Removing the served door removes its entry without granting anything from Thread View. */

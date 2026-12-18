@@ -1,4 +1,5 @@
 /** A lazily read tree grid: safe paths, aligned optional columns, a sticky header and the tree's keyboard. */
+import { AsAdminMark } from '@/ui/AsAdminMark';
 import { PathLink } from '@/shell/TrailLink';
 import { linkTo } from '@/lib/links';
 import { ContainedThreadStateIcon, ThreadStateIcon } from '@/ui/ThreadState';
@@ -10,7 +11,7 @@ import { useTranslation } from 'react-i18next';
 import { ApiError } from '@/api/client';
 import { type EverythingFilter } from '@/api/everything';
 import { openAccess } from '@/features/access/AccessDialog';
-import { COLUMN_SORT, type Column } from '@/features/everything/columns';
+import { COLUMN_SORT, DEFAULT_COLUMNS, type Column } from '@/features/everything/columns';
 import { groupedRecents, recentAt, recentGroup } from '@/features/navigation/recent';
 import { showInTree } from '@/features/navigation/showInTree';
 import { useAppearance } from '@/lib/appearance';
@@ -209,18 +210,19 @@ const Row = memo(function Row({ row, parentKey, parentPosition, position, depth,
         <span className={`flex min-w-0 items-start gap-2 ${!flat && tree.selection !== undefined ? 'pl-8 group-data-[wide]/inventory:pl-0' : ''}`}>
           {!flat && (expandable ? <IconButton size="sm" label={t(open ? 'everything.collapse' : 'everything.expand', { name: label })} icon={open ? <ChevronDown aria-hidden /> : <ChevronRight aria-hidden />} aria-expanded={open} onClick={() => tree.toggle(key, !open)} /> : <span className="size-(--control-sm) shrink-0" aria-hidden />)}
           <span className="flex h-(--control-sm) shrink-0 items-center"><KindIcon row={row} activity={!flat || !tree.columns.includes('state')} /></span>
-          <span className={`flex min-w-0 flex-1 flex-col gap-1 ${flat ? '' : 'wrap-anywhere group-data-[wide]/inventory:min-w-[12ch] group-data-[wide]/inventory:wrap-normal'}`}>
+          <span data-row-text className={`flex min-w-0 flex-1 flex-col gap-1 group-data-[wide]/inventory:flex-row group-data-[wide]/inventory:flex-wrap group-data-[wide]/inventory:items-center group-data-[wide]/inventory:gap-x-2 ${flat ? '' : 'wrap-anywhere group-data-[wide]/inventory:min-w-[12ch] group-data-[wide]/inventory:wrap-normal'}`}>
             <Tooltip content={name}>{row.href === null
               ? <span title={name} tabIndex={0} className={`${flat ? 'truncate ' : ''}font-medium leading-(--control-sm) text-text`}>{name}</span>
               : <PathLink data-open title={name} aria-label={label} href={row.href} className={`${flat ? 'truncate ' : ''}rounded-md font-medium leading-(--control-sm) text-text underline-offset-2 hover:underline`}>{name}</PathLink>}</Tooltip>
             {row.place_label !== null && !tree.columns.includes('where') && <RowPlace value={place} />}
+            <AsAdminMark of={row.admin_access?.place} responsive />
           </span>
           {!pathOnly && (row.kind === 'org' || row.kind === 'project' || row.kind === 'topic') && <ContainedThreadStateIcon id={row.id} />}
           {pathOnly && !tree.columns.includes('my_access') && <span className="flex shrink-0 items-center gap-1 text-xs text-text-subtle"><LockKeyhole className="size-4" aria-hidden />{t('everything.access.path_only')}</span>}
         </span>
       </td>
       {flat && recent === 'opened' && actor !== null && <td role="gridcell" className={`${CELL} flat-by flat-phone-by`}><span className="text-xs text-text-subtle">{t('everything.columns.activity_by')}</span><UserChip className="max-w-full" user={actor} {...(row.kind === 'group' || pathOnly ? {} : { thing: { kind: row.kind, id: row.id } })} /></td>}
-      {tree.columns.filter((column) => column !== 'name').map((column) => <td role="gridcell" key={column} data-column={column} className={`${CELL} ${flat ? column === 'where' ? 'flat-place' : column === timeColumn ? 'flat-time' : column === 'activity_by' ? 'flat-by' : column === 'state' ? 'flat-state' : tree.extraColumns.includes(column) ? 'flat-extra' : 'flat-secondary' : row.kind === 'group' || pathOnly && column !== 'kind' && column !== 'my_access' ? 'hidden group-data-[wide]/inventory:table-cell' : 'block group-data-[wide]/inventory:table-cell'}`} data-empty={(column === 'activity_by' && actor === null) || (column === 'state' && state === null) || undefined}>
+      {tree.columns.filter((column) => column !== 'name').map((column) => <td role="gridcell" key={column} data-column={column} data-bare={!flat && (DEFAULT_COLUMNS as readonly Column[]).includes(column) || undefined} className={`${CELL} ${flat ? column === 'where' ? 'flat-place' : column === timeColumn ? 'flat-time' : column === 'activity_by' ? 'flat-by' : column === 'state' ? 'flat-state' : tree.extraColumns.includes(column) ? 'flat-extra' : 'flat-secondary' : row.kind === 'group' || pathOnly && column !== 'kind' && column !== 'my_access' ? 'hidden group-data-[wide]/inventory:table-cell' : 'block group-data-[wide]/inventory:table-cell'}`} data-empty={(column === 'activity_by' && actor === null) || (column === 'state' && state === null) || undefined}>
         {row.kind !== 'group' && (!pathOnly || column === 'kind' || column === 'my_access') && <>
           <span className={`${flat ? 'flat-field-label' : 'mb-1 block'} text-xs text-text-subtle group-data-[wide]/inventory:hidden`}>{t(`everything.columns.${column}`)}</span>
           {flat && column === 'where' ? <><span data-mobile-place><RowPlace value={place} /></span><span data-desktop-place className="min-w-0"><Cell column={column} row={row} onOwner={tree.onOwner} /></span></>

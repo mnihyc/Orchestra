@@ -2,7 +2,7 @@
 import type { CapInput } from '../../src/generated/api-types.ts';
 import { ACME, PEOPLE } from './support.ts';
 
-const DOUBLE = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '41871'}`;
+const DOUBLE = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '31871'}`;
 
 export { ACME, PEOPLE };
 

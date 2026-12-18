@@ -28,7 +28,7 @@ for (const locale of ['en', 'zh-CN'] as const) it(`names the chosen model consis
   const change = changesOf(plan, context, t).find((line) => line.id === 'model');
   expect(change?.text).toBe(t('changeCompact.modelChange', { from: 'Earlier Model', to: words }));
   expect(change?.text).not.toContain('private_route');
-  expect(modelLabel('private_route_missing', [], 'private_route_missing', t)).toBe(t('changeCompact.unnamedModel'));
+  expect(modelLabel('private_route_missing', [], 'private_route_missing', t)).toBe(t('composer.model.displayUnknown'));
   expect(modelLabel('private_route_current', [], 'Current display name', t)).toBe('Current display name');
   expect(effortLabel('private_effort', t)).toBe(t('changeCompact.otherEffort'));
   expect(effortLabel(null, t)).toBeNull();
