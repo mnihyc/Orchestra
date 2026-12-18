@@ -326,6 +326,79 @@ pub fn __api_run_an_owner_without_a_personal_home_keeps_a_registration_current_a
 }
 
 #[cfg(any(test, feature = "test-support"))]
+async fn a_signed_in_program_is_registered_once_named_for_its_machine_and_not_again_once_deleted() {
+    let database = TestDb::fresh().await;
+    let app = TestApp::new(
+        Db::from_pool(database.pool.clone()),
+        clock::manual(),
+        Registry::new(),
+    );
+    let (machine, owner, home) = machine_of_new_owner(&app, "laptop", true).await;
+    let home = home.unwrap();
+    report_sign_in(&app, machine, "person@example.test").await;
+    // One provider and one profile, both named "<program> on <machine>", the owner's, in the machine's home.
+    let providers = machine_providers(&app, machine).await;
+    assert_eq!(providers.len(), 1);
+    assert_eq!((providers[0].0, providers[0].1), (owner, home));
+    assert_eq!(machine_profiles(&app, machine).await, 1);
+    let mut conn = app.app.db.acquire().await.unwrap();
+    let names: (String, String) = sqlx::query_as(
+        "SELECT p.name, a.name FROM providers p JOIN agents a ON a.id = p.agent_id WHERE p.machine_id = $1",
+    )
+    .bind(machine)
+    .fetch_one(&mut *conn)
+    .await
+    .unwrap();
+    assert_eq!(
+        names,
+        (
+            "local-harness on laptop".to_owned(),
+            "local-harness on laptop".to_owned()
+        )
+    );
+    // The provider has its audit row, and is handed on to be asked once its events have committed.
+    let audited: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM audit_log WHERE action = 'provider.created' AND object_kind = 'provider'",
+    )
+    .fetch_one(&mut *conn)
+    .await
+    .unwrap();
+    assert_eq!(audited, 1);
+    assert_eq!(lock(&app.app.link.inner.registered_sign_ins).len(), 1);
+    // Told again, it is the same provider.
+    report_sign_in(&app, machine, "person@example.test").await;
+    assert_eq!(machine_providers(&app, machine).await.len(), 1);
+    assert_eq!(lock(&app.app.link.inner.registered_sign_ins).len(), 1);
+    // A provider the person deleted is not made again by the machine's report.
+    sqlx::query("UPDATE providers SET deleted_at = now() WHERE machine_id = $1")
+        .bind(machine)
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+    drop(conn);
+    report_sign_in(&app, machine, "person@example.test").await;
+    let mut conn = app.app.db.acquire().await.unwrap();
+    let alive: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM providers WHERE machine_id = $1 AND deleted_at IS NULL",
+    )
+    .bind(machine)
+    .fetch_one(&mut *conn)
+    .await
+    .unwrap();
+    assert_eq!(alive, 0);
+    assert_eq!(machine_providers(&app, machine).await.len(), 1);
+    app.app.link.shutdown();
+}
+#[cfg(any(test, feature = "test-support"))]
+#[doc(hidden)]
+pub fn __api_run_a_signed_in_program_is_registered_once_named_for_its_machine_and_not_again_once_deleted()
+-> ::futures::future::LocalBoxFuture<'static, ()> {
+    ::std::boxed::Box::pin(
+        self::a_signed_in_program_is_registered_once_named_for_its_machine_and_not_again_once_deleted(),
+    )
+}
+
+#[cfg(any(test, feature = "test-support"))]
 async fn a_profile_pointed_at_another_home_is_never_reused_for_the_default_sign_in() {
     let database = TestDb::fresh().await;
     let app = TestApp::new(

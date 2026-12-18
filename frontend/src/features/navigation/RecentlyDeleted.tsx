@@ -92,8 +92,9 @@ function DeletedRow({ entry, place }: { entry: KeptNode; place: PlaceRef }) {
 
 export function RecentlyDeleted({ place, open, onClose }: RecentlyDeletedProps) {
   const { t } = useTranslation();
-  const named = useNamedPlace(place);
   const node = useQuery({ ...nodeQuery(place.id), enabled: open });
+  // A place handed over without its name (Show on a delete notice, where the tree did not hold it) is named by its own read.
+  const named = useNamedPlace(place.name === '' && node.data !== undefined ? { ...place, name: node.data.name } : place);
   const mayManageNodes = holds(node.data?.access, `${place.kind}.manage`);
   const list = useInfiniteQuery({ ...deletedQuery(place.id), enabled: open && mayManageNodes });
   const entries = list.isError ? [] : list.data?.pages.flatMap((page) => page.items) ?? [];

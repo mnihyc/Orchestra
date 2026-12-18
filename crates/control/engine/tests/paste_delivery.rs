@@ -585,14 +585,26 @@ impl BlobStore for UnlockedStore {
         hash: &Hash,
         range: Option<orch_blob_contract::range::ByteRange>,
     ) -> Result<orch_blob_contract::store::BlobRead, orch_blob_contract::store::BlobError> {
-        let mut tx = self.db.begin().await.unwrap();
-        assert!(
-            orch_db::queries::threads::lock_if_free(&mut tx, self.thread)
+        // Other work of the engine on this thread (the end of the turn before it, a Stop) holds the row for a moment
+        // of its own, and may do so as the bytes are asked for. What a read must never do is hold the row itself for
+        // as long as it lasts, and this call is part of the read: a row that is not free again within the case's
+        // patience is held by the read.
+        let began = std::time::Instant::now();
+        loop {
+            let mut tx = self.db.begin().await.unwrap();
+            let free = orch_db::queries::threads::lock_if_free(&mut tx, self.thread)
                 .await
-                .unwrap(),
-            "paste reads leave the thread row free for another person"
-        );
-        tx.rollback().await.unwrap();
+                .unwrap();
+            tx.rollback().await.unwrap();
+            if free {
+                break;
+            }
+            assert!(
+                began.elapsed() < common::PATIENCE,
+                "paste reads leave the thread row free for another person"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
         self.reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let pause = self.pause.lock().unwrap().take();
         if let Some((entered, resume)) = pause {

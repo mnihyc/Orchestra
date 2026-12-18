@@ -166,7 +166,7 @@ describe('a sub-agent row', () => {
     expect(entry).toHaveTextContent(i18n.t('timeline.subagent.tools', { count: 1, number: '1' }));
     expect(entry).toHaveTextContent('No README at the top level.');
     // The panel fits the card it opens in: no row of it is wider than the card.
-    expect(view.container.querySelector('[data-agents-panel]')).toHaveClass('w-80', 'max-w-full');
+    expect(view.container.querySelector('[data-agents-panel]')).toHaveClass('min-w-80', 'max-w-full');
   });
 
   it('says which sub-agent asks an approval filed beside the main conversation, opens it, and shows the request in its own conversation', async () => {
@@ -202,6 +202,21 @@ describe('a sub-agent row', () => {
     const title = screen.getByText(`Run ${asked}`);
     expect(title).toHaveClass('line-clamp-2');
     expect(document.querySelector('[data-approval-asker]')).toHaveTextContent(i18n.t('approvals.askedBySubagent', { agent: 'Explore · Find the three largest source files' }));
+  });
+
+  it('says "Main agent" on a card the main agent asks where the thread has sub-agents, and how long the request has waited', () => {
+    const asked = 'npm test';
+    const approval = harnessApproval('approval-2', { threadId: THREAD, itemId: 'mainask', title: `Run ${asked}`, requester: userRef(me(1, 'ada', 'Ada')),
+      request: { request_kind: 'command', options: ALLOW_DENY, detail: { command: asked, cwd: '/workspace/web', reason: 'Run the tests' } } });
+    const pending = approvalItem('mainask', 'approval-2', { turn: 'turn-1' });
+    if (pending.kind !== 'approval') throw new Error('The fixture is an approval');
+    act(() => threadWriter.apply(THREAD, { items: [
+      started('call-2', 'sub:two', 2, { name: 'Find the three largest source files' }),
+      numbered({ ...pending, payload: { ...pending.payload, approval } }, 4),
+    ] }));
+    show(<TimelineContextValue.Provider value={context}><ItemRow id="mainask" /></TimelineContextValue.Provider>);
+    expect(document.querySelector('[data-approval-asker]')).toHaveTextContent(i18n.t('approvals.askedByMain'));
+    expect(screen.getByText(/^Requested .+ ago$/)).toBeVisible();
   });
 });
 

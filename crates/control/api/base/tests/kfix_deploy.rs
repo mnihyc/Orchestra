@@ -81,6 +81,12 @@ async fn anonymous_known_and_chunked_oversized_json_reaches_the_client_as_413_an
     // The deployment entrypoint creates empty includes when HTTPS is not configured.
     std::fs::write(directory.path().join("frontend-https.conf"), "").unwrap();
     std::fs::write(directory.path().join("ports-https.conf"), "").unwrap();
+    // ... and the generation of the served files that `deploy/frontend.sh` writes before nginx starts.
+    std::fs::write(
+        directory.path().join("frontend-generation.conf"),
+        "map \"\" $orch_frontend_generation { default \"\"; }\n",
+    )
+    .unwrap();
     std::fs::write(
         directory.path().join("frontend-csp.conf"),
         "set $csp_script \"\";\nset $csp_style \"\";\nset $csp_connect \"\";\nset $csp_frame \"\";\n",
@@ -140,6 +146,10 @@ async fn anonymous_known_and_chunked_oversized_json_reaches_the_client_as_413_an
         )
         .replace("/tmp/frontend-https.conf", "/fixture/frontend-https.conf")
         .replace("/tmp/ports-https.conf", "/fixture/ports-https.conf")
+        .replace(
+            "/tmp/frontend-generation.conf",
+            "/fixture/frontend-generation.conf",
+        )
         .replace("/tmp/frontend-csp*.conf", "/fixture/frontend-csp.conf")
         .replace("/etc/orch/secrets/orch_ca_cert.pem", "/fixture/ca.pem");
     std::fs::write(directory.path().join("nginx.conf"), config).unwrap();
