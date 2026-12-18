@@ -373,6 +373,79 @@ pub struct ConversationFacts {
     pub bytes: i64,
 }
 
+/// How many sequence numbers of one thread a statement over its history reads: a window of a few thousand items, so that
+/// what the statement costs follows the window and not the length of the history. A history of 100,000 turns read in one
+/// statement took ten seconds, and the database ends a request's statement after fifteen.
+pub const HISTORY_WINDOW: i64 = 4_000;
+
+/// One statement's share of the history of some threads: those threads, and the sequence numbers from `lo` up to before `hi`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HistoryWindow {
+    /// The threads read together: together they number no more than a window.
+    pub threads: Vec<Id>,
+    /// The first sequence number in it.
+    pub lo: i64,
+    /// The first one after it.
+    pub hi: i64,
+}
+
+/// The windows that cover the whole history of `threads`, each of at most [`HISTORY_WINDOW`] sequence numbers. Short
+/// threads are read together; a long one in windows of its own, the last unbounded above so that nothing is left out.
+pub async fn history_windows(
+    conn: &mut Conn,
+    threads: &[Id],
+) -> Result<Vec<HistoryWindow>, DbError> {
+    let mut sizes: Vec<(Id, i64)> = sqlx::query_as(
+        "SELECT node_id,next_seq FROM threads WHERE node_id=ANY($1) ORDER BY node_id",
+    )
+    .bind(threads)
+    .fetch_all(conn)
+    .await?;
+    sizes.sort_by_key(|(_, size)| *size);
+    let mut windows: Vec<HistoryWindow> = Vec::new();
+    let mut together: Vec<Id> = Vec::new();
+    let mut together_size = 0_i64;
+    for (thread, size) in sizes {
+        if size > HISTORY_WINDOW {
+            let mut lo = i64::MIN;
+            let mut hi = HISTORY_WINDOW;
+            while hi < size {
+                windows.push(HistoryWindow {
+                    threads: vec![thread],
+                    lo,
+                    hi,
+                });
+                lo = hi;
+                hi = hi.saturating_add(HISTORY_WINDOW);
+            }
+            windows.push(HistoryWindow {
+                threads: vec![thread],
+                lo,
+                hi: i64::MAX,
+            });
+            continue;
+        }
+        if together_size + size > HISTORY_WINDOW && !together.is_empty() {
+            windows.push(HistoryWindow {
+                threads: std::mem::take(&mut together),
+                lo: i64::MIN,
+                hi: i64::MAX,
+            });
+            together_size = 0;
+        }
+        together.push(thread);
+        together_size += size;
+    }
+    if !together.is_empty() {
+        windows.push(HistoryWindow {
+            threads: together,
+            lo: i64::MIN,
+            hi: i64::MAX,
+        });
+    }
+    Ok(windows)
+}
+
 /// The size of the conversations of these threads, within a span.
 pub async fn conversation_facts(
     conn: &mut Conn,
@@ -388,21 +461,26 @@ pub async fn conversation_facts(
             AND ($3::timestamptz IS NULL OR i.created_at < $3)
           GROUP BY i.thread_id",
         super::thread_continuations::reading::SELECTED_OWNERS,
-        super::thread_history::SELECTED_ITEMS
+        super::thread_history::selected_items_between(4, 5)
     );
-    let rows: Vec<(Id, i64, i64)> = sqlx::query_as(sqlx::AssertSqlSafe(sql))
-        .bind(threads)
-        .bind(span.from)
-        .bind(span.until)
-        .fetch_all(conn)
-        .await?;
-    if rows.iter().any(|row| row.2 != 0) {
-        return Err(super::thread_history::damaged());
+    let mut found: HashMap<Id, ConversationFacts> = HashMap::new();
+    for window in history_windows(conn, threads).await? {
+        let rows: Vec<(Id, i64, i64)> = sqlx::query_as(sqlx::AssertSqlSafe(sql.clone()))
+            .bind(&window.threads)
+            .bind(span.from)
+            .bind(span.until)
+            .bind(window.lo)
+            .bind(window.hi)
+            .fetch_all(&mut *conn)
+            .await?;
+        for (thread, bytes, missing) in rows {
+            if missing != 0 {
+                return Err(super::thread_history::damaged());
+            }
+            found.entry(thread).or_default().bytes += bytes;
+        }
     }
-    Ok(rows
-        .into_iter()
-        .map(|(thread, bytes, _)| (thread, ConversationFacts { bytes }))
-        .collect())
+    Ok(found)
 }
 
 /// What is stored of the chat of a node.
@@ -589,31 +667,30 @@ pub async fn input_files(
             AND ($4::timestamptz IS NULL OR i.created_at < $4)
           GROUP BY i.thread_id",
         super::thread_continuations::reading::SELECTED_OWNERS,
-        super::thread_history::SELECTED_ITEMS
+        super::thread_history::selected_items_between(5, 6)
     );
-    let rows: Vec<(Id, i64, i64, i64, i64)> = sqlx::query_as(sqlx::AssertSqlSafe(sql))
-        .bind(threads)
-        .bind(most)
-        .bind(span.from)
-        .bind(span.until)
-        .fetch_all(conn)
-        .await?;
-    if rows.iter().any(|row| row.4 != 0) {
-        return Err(super::thread_history::damaged());
+    let mut found: HashMap<Id, FileFacts> = HashMap::new();
+    for window in history_windows(conn, threads).await? {
+        let rows: Vec<(Id, i64, i64, i64, i64)> = sqlx::query_as(sqlx::AssertSqlSafe(sql.clone()))
+            .bind(&window.threads)
+            .bind(most)
+            .bind(span.from)
+            .bind(span.until)
+            .bind(window.lo)
+            .bind(window.hi)
+            .fetch_all(&mut *conn)
+            .await?;
+        for (thread, files, bytes, too_large, missing) in rows {
+            if missing != 0 {
+                return Err(super::thread_history::damaged());
+            }
+            let facts = found.entry(thread).or_default();
+            facts.files += files;
+            facts.bytes += bytes;
+            facts.too_large += too_large;
+        }
     }
-    Ok(rows
-        .into_iter()
-        .map(|(thread, files, bytes, too_large, _)| {
-            (
-                thread,
-                FileFacts {
-                    files,
-                    bytes,
-                    too_large,
-                },
-            )
-        })
-        .collect())
+    Ok(found)
 }
 
 /// A file a document holds, with where its content is.

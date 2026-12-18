@@ -126,6 +126,8 @@ struct Found {
     version: String,
     modes: Vec<SandboxMode>,
     local: bool,
+    /// How long the program was waited for when it did not say its version.
+    unanswered: Option<Duration>,
 }
 
 /// A started server.
@@ -181,12 +183,23 @@ impl CodexExecServer {
     /// found anew.
     async fn examine(&self, env: &EnvironmentContext) -> Result<Found, String> {
         let build = descriptor::locate(env).map_err(|missing| missing.to_string())?;
-        let version = if build.local {
-            crate::program_version::reported(&build.program).await
+        let (version, unanswered) = if build.local {
+            Self::local_version(&build.program).await
         } else {
-            self.version_of(&build, env).await?.to_string()
+            (self.version_of(&build, env).await?.to_string(), None)
         };
-        self.examine_at(env, build, version).await
+        self.examine_at(env, build, version, unanswered).await
+    }
+
+    /// The version of a local program, and how long it was waited for when it did not answer.
+    async fn local_version(program: &Path) -> (String, Option<Duration>) {
+        match crate::program_version::probe(program).await {
+            crate::program_version::Reported::Version(version) => (version, None),
+            crate::program_version::Reported::Unreadable => ("unknown".to_owned(), None),
+            crate::program_version::Reported::Unanswered { waited } => {
+                ("unknown".to_owned(), Some(waited))
+            }
+        }
     }
 
     async fn examine_at(
@@ -194,6 +207,7 @@ impl CodexExecServer {
         env: &EnvironmentContext,
         build: Build,
         version: String,
+        unanswered: Option<Duration>,
     ) -> Result<Found, String> {
         std::fs::create_dir_all(codex_home(env))
             .map_err(|error| format!("the program's home could not be made: {error}"))?;
@@ -215,6 +229,7 @@ impl CodexExecServer {
             version,
             modes: enforceable.modes,
             local: build.local,
+            unanswered,
         })
     }
 
@@ -311,16 +326,17 @@ impl Executor for CodexExecServer {
         let mut found = self.found.lock().await;
         let usable = match (&*found, descriptor::locate(env)) {
             (known, Ok(build)) if build.local => {
-                let version = crate::program_version::reported(&build.program).await;
+                let (version, unanswered) = Self::local_version(&build.program).await;
                 match known {
                     Some(known)
                         if known.local
                             && known.program == build.program
-                            && known.version == version =>
+                            && known.version == version
+                            && known.unanswered == unanswered =>
                     {
                         Ok(known.clone())
                     }
-                    _ => self.examine_at(env, build, version).await,
+                    _ => self.examine_at(env, build, version, unanswered).await,
                 }
             }
             (Some(known), Ok(build)) if !known.local && known.program == build.program => {
@@ -372,10 +388,21 @@ impl Executor for CodexExecServer {
             .await
             .map_err(AdapterError::HarnessUnavailable)?;
         *self.found.lock().await = Some(found.clone());
+        // A program that did not answer in time is not a changed program: it is not started on a guess.
+        if build.local
+            && let Some(waited) = found.unanswered
+        {
+            return Err(AdapterError::HarnessUnavailable(format!(
+                "{} did not answer its version in time (waited {} seconds)",
+                found.program.display(),
+                waited.as_secs()
+            )));
+        }
         if build.local
             && checked.as_ref().is_some_and(|checked| {
                 checked.local
                     && checked.program == found.program
+                    && checked.unanswered.is_none()
                     && checked.version != found.version
             })
         {

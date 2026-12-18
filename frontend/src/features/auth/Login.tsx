@@ -7,15 +7,17 @@
  */
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { Link, useRouter } from '@tanstack/react-router';
-import { type ReactNode, type SyntheticEvent, useEffect, useRef, useState } from 'react';
+import { type ReactNode, type SyntheticEvent, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { askEmailCode, metaQuery, resendConfirmation, signIn } from '@/api/auth';
 import { ApiError, type SignInProof } from '@/api/client';
+import { signInReady } from '@/api/htmlReads';
 import { EmailCode } from '@/features/auth/EmailCode';
 import { type HumanCheck, HumanCheckNotice, HumanCheckWidget, useHumanCheck } from '@/features/auth/HumanCheck';
 import { IdentityProviders } from '@/features/auth/IdentityProviders';
 import { AuthCard } from '@/features/auth/Frame';
+import { forgotLinkClasses, LoginFirstStep, LoginFoot } from '@/features/auth/LoginCardPicture';
 import { IdentityCallback } from '@/features/auth/IdentityCallback';
 import { SessionEndedNotice } from '@/features/auth/SessionEnded';
 import { recoveryCodeUsed } from '@/features/auth/recoveryCode';
@@ -24,6 +26,7 @@ import { useAppearance } from '@/lib/appearance';
 import { useForm } from '@/lib/forms';
 import { formatTimeOfDay } from '@/lib/time';
 import { loadShellFrame } from '@/shell/shellFrame';
+import { adoptStaticCard, peekStaticCard } from '@/shell/staticCard';
 import { Button } from '@/ui/Button';
 import { ErrorAlert } from '@/ui/ErrorState';
 import { InlineAlert } from '@/ui/InlineAlert';
@@ -296,8 +299,10 @@ function FirstStep({
   onMailCode,
 }: FirstStepProps) {
   const { t } = useTranslation();
+  // What the document's card holds when this screen is first drawn is what is typed in it.
+  const [start] = useState(peekStaticCard);
   const form = useForm(
-    { login: '', password: '' },
+    { login: start?.login ?? '', password: start?.password ?? '' },
     {
       login: (value) => (value.trim() === '' ? t('auth.rules.loginMissing') : null),
       password: (value) => (value === '' ? t('auth.rules.passwordMissing') : null),
@@ -310,54 +315,22 @@ function FirstStep({
   const showForm = meta.local_login || adminForm;
   const login = form.field('login');
   const password = form.field('password');
+  const submit = form.submit((values) => {
+    if (pending || asking) return;
+    // A password that was refused is typed again; the name stays.
+    onSubmit(values.login.trim(), values.password, () => {
+      form.set('password', '');
+      form.focus('password');
+    });
+  });
+  const loginError = login.error ?? (nameAsked && form.values.login.trim() === '' ? t('auth.rules.loginFirst') : undefined);
+  // A password that was refused was emptied to be typed again: that it was wrong is what there is to say.
+  const passwordError = wrong && password.value === '' ? t('auth.login.wrong') : (password.error ?? (wrong ? t('auth.login.wrong') : undefined));
+  const waiting = asking || check.waiting('sign_in');
+  const offReason = asking ? t('auth.code.sending') : pending ? t('ui.unavailable.signingIn') : check.waiting('sign_in') ? t('auth.humanCheck.waiting') : undefined;
 
-  return (
-    <div className="flex flex-col gap-4">
-      {callbackError !== null && <IdentityCallback code={callbackError} />}
-
-      {showForm && (
-        <form
-          noValidate
-          className="flex flex-col gap-4"
-          onSubmit={form.submit((values) => {
-            if (pending || asking) return;
-            // A password that was refused is typed again; the name stays.
-            onSubmit(values.login.trim(), values.password, () => {
-              form.set('password', '');
-              form.focus('password');
-            });
-          })}
-        >
-          {!meta.local_login && <InlineAlert tone="info">{t('auth.login.adminOnly')}</InlineAlert>}
-          <Input
-            label={t('auth.fields.login')}
-            autoComplete="username"
-            autoCapitalize="none"
-            autoCorrect="off"
-            spellCheck={false}
-            autoFocus
-            {...login}
-            error={login.error ?? (nameAsked && form.values.login.trim() === '' ? t('auth.rules.loginFirst') : undefined)}
-          />
-          <PasswordInput
-            label={t('auth.fields.password')}
-            autoComplete="current-password"
-            {...password}
-            // A password that was refused was emptied to be typed again: that it was wrong is what there is to say.
-            error={wrong && password.value === '' ? t('auth.login.wrong') : (password.error ?? (wrong ? t('auth.login.wrong') : undefined))}
-          />
-          <Link to="/recover" className={`${linkClasses} self-end text-sm`}>
-            {t('auth.links.forgot')}
-          </Link>
-          <Refusal error={wrong ? null : refused} meta={meta} way="password" login={form.values.login.trim()} check={check} />
-          <HumanCheckWidget check={check} act="sign_in" />
-          <Button type="submit" variant="primary" block pending={pending} disabled={asking || check.waiting('sign_in')} reason={asking ? t('auth.code.sending') : pending ? t('ui.unavailable.signingIn') : check.waiting('sign_in') ? t('auth.humanCheck.waiting') : undefined}>
-            {t('auth.login.submit')}
-          </Button>
-          <HumanCheckNotice check={check} act="sign_in" />
-        </form>
-      )}
-
+  const below = (
+    <>
       {providers.length > 0 && showForm && (
         <div className="flex items-center gap-3 text-sm text-text-subtle" role="separator">
           <span className="h-px flex-1 bg-border" />
@@ -398,23 +371,62 @@ function FirstStep({
           </button>
         </div>
       )}
-    </div>
+    </>
+  );
+
+  return (
+    <>
+      <TakeOverCard form={form} />
+      {showForm ? (
+        <LoginFirstStep
+          above={callbackError !== null ? <IdentityCallback code={callbackError} /> : undefined}
+          before={!meta.local_login ? <InlineAlert tone="info">{t('auth.login.adminOnly')}</InlineAlert> : undefined}
+          login={{ ...login, error: loginError }}
+          password={{ ...password, error: passwordError }}
+          forgot={<Link to="/recover" className={forgotLinkClasses}>{t('auth.links.forgot')}</Link>}
+          between={<>
+            <Refusal error={wrong ? null : refused} meta={meta} way="password" login={form.values.login.trim()} check={check} />
+            <HumanCheckWidget check={check} act="sign_in" />
+          </>}
+          after={<HumanCheckNotice check={check} act="sign_in" />}
+          below={below}
+          pending={pending}
+          off={waiting ? { reason: offReason ?? '' } : undefined}
+          onSubmit={submit}
+        />
+      ) : (
+        <div className="flex flex-col gap-4">
+          {callbackError !== null && <IdentityCallback code={callbackError} />}
+          {below}
+        </div>
+      )}
+    </>
   );
 }
 
+/** Takes over the card the document carries: what was typed into its fields, where the caret stood, which field had the focus,
+ * and a sign-in that was asked for before this screen was here. It is drawn in the same place, and the document's card goes in
+ * the commit that draws this one. */
+function TakeOverCard({ form }: { form: ReturnType<typeof useForm<{ login: string; password: string }>> }) {
+  const taken = useRef(false);
+  useLayoutEffect(() => {
+    if (taken.current) return;
+    taken.current = true;
+    const card = adoptStaticCard();
+    signInReady();
+    if (card === null) return;
+    // What was typed between the first draw and this commit.
+    if (card.login !== form.values.login) form.set('login', card.login);
+    if (card.password !== form.values.password) form.set('password', card.password);
+    queueMicrotask(card.restore);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- once, when the card is first drawn
+  }, []);
+  return null;
+}
 
 function FirstFoot({ meta }: { meta: Meta }) {
   const { t } = useTranslation();
-  if (meta.registration_mode === 'closed') return <p>{t('auth.login.closed')}</p>;
-  if (meta.registration_mode === 'invite') return <p>{t('auth.login.byInvitation')}</p>;
-  return (
-    <p>
-      {t('auth.login.noAccount')}{' '}
-      <Link to="/register" className={linkClasses}>
-        {t('auth.links.register')}
-      </Link>
-    </p>
-  );
+  return <LoginFoot mode={meta.registration_mode} register={<Link to="/register" className={linkClasses}>{t('auth.links.register')}</Link>} />;
 }
 
 // ---------------------------------------------------------------- the second step

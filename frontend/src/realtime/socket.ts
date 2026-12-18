@@ -3,8 +3,9 @@
  * One socket for the page carries every live update. This is the connection itself: it says who it
  * is with the access token, says so again when the token is renewed, keeps a list of subscriptions
  * and sends them anew after every reconnect, measures the round trip with each heartbeat, and comes
- * back by itself with growing pauses when the line goes. It never accepts a change: changes are made
- * over HTTP, and arrive here as the rows they changed.
+ * back by itself with growing pauses when the line goes, at once when the server answers again after
+ * it did not. It never accepts a change: changes are made over HTTP, and arrive here as the rows they
+ * changed.
  *
  * What a frame means for a feed is not decided here: a subscriber is handed the frames of its feed
  * (`sync.ts` holds the rules for the feeds that are kept in order).
@@ -68,6 +69,10 @@ const BACKOFF_MOST_MS = 15_000;
 const BACKOFF_SPREAD = 0.2;
 /** A connection that held this long was a good one: the next pause begins small again. */
 const BACKOFF_FORGOTTEN_AFTER_MS = 30_000;
+/** While the line is down, the server is asked this often whether it answers (one small request, one at a time), so that the
+ * page connects as soon as it does instead of at the end of a pause that has grown to fifteen seconds. A probe that has
+ * no answer within the same time counts as none. */
+export const PROBE_MS = 2_000;
 
 /** The close codes of the protocol that mean more than "connect again". */
 const CLOSE_UNAUTHENTICATED = 4401;
@@ -98,6 +103,10 @@ export interface SocketStatus {
   build: string | null;
   /** True once the server refused the protocol this page speaks: a newer build is deployed. */
   outdated: boolean;
+  /** While the line is down: whether the server answered the last probe (`false`: it does not answer, so it is down or
+   * restarting; `true`: it answers, and only the live connection does not come up). `null` while connected, or before a
+   * probe has answered either way. */
+  serverAnswers: boolean | null;
 }
 
 /** One page routed within an admitted root metadata subscription. */
@@ -164,6 +173,10 @@ export interface RealtimeOptions {
   clock?: ServerClock;
   /** Current installation defaults; measurement does no settings request of its own. */
   quality?: () => unknown;
+  /** Asks the server, cheaply, whether it answers (its health address); without it the pauses alone decide when to try
+   * again. Only a probe that answers after one that did not wakes the connection: a server that answered all along (a
+   * front that does not pass the socket's upgrade) is not asked to connect any more often than the pauses say. */
+  probe?: (signal: AbortSignal) => Promise<boolean>;
 }
 
 const OPEN = 1;
@@ -205,6 +218,7 @@ export function createRealtimeSocket(options: RealtimeOptions): RealtimeSocket {
     slow: false,
     build: null,
     outdated: false,
+    serverAnswers: null,
   }));
 
   let socket: SocketLike | null = null;
@@ -220,6 +234,9 @@ export function createRealtimeSocket(options: RealtimeOptions): RealtimeSocket {
   const quality = new LinkHistory();
   let retryTimer: ReturnType<typeof setTimeout> | undefined;
   let heartbeatTimer: ReturnType<typeof setInterval> | undefined;
+  let probeTimer: ReturnType<typeof setTimeout> | undefined;
+  /** The probe on its way, which a connection that came back or a stop abandons. */
+  let probing: AbortController | null = null;
 
   /** Every subscription that is wanted, by the id it has on the connection of the moment. */
   const subs = new Map<number, WantedSubscription>();
@@ -307,6 +324,49 @@ export function createRealtimeSocket(options: RealtimeOptions): RealtimeSocket {
     const spread = pause * BACKOFF_SPREAD * (random() * 2 - 1);
     clearTimeout(retryTimer);
     retryTimer = setTimeout(open, pause + spread);
+    probeLater();
+  }
+
+  /** Whether the connection is down and still wanted: the time the server is probed. */
+  const down = (): boolean => {
+    const { phase } = status.getState();
+    return wanted && phase !== 'ready' && phase !== 'idle';
+  };
+
+  function stopProbing(): void {
+    clearTimeout(probeTimer);
+    probeTimer = undefined;
+    probing?.abort();
+    probing = null;
+  }
+
+  function probeLater(): void {
+    if (options.probe === undefined || probeTimer !== undefined || probing !== null || !down()) return;
+    probeTimer = setTimeout(probeOnce, PROBE_MS);
+  }
+
+  function probeOnce(): void {
+    probeTimer = undefined;
+    const ask = options.probe;
+    if (ask === undefined || !down()) return;
+    const controller = new AbortController();
+    probing = controller;
+    const limit = setTimeout(() => controller.abort(), PROBE_MS);
+    void ask(controller.signal).catch(() => false).then((answers) => {
+      clearTimeout(limit);
+      if (probing !== controller) return;
+      probing = null;
+      if (!down()) return;
+      const before = status.getState().serverAnswers;
+      if (before !== answers) status.setState({ serverAnswers: answers });
+      if (answers && before === false) {
+        // The server answers again after it did not: connect now, and any attempt already on its way that fails tries
+        // again after the shortest pause.
+        attempts = 0;
+        if (socket === null) open();
+      }
+      probeLater();
+    });
   }
 
   function heartbeat(): void {
@@ -341,7 +401,8 @@ export function createRealtimeSocket(options: RealtimeOptions): RealtimeSocket {
     maxClientFrameBytes=frame.max_client_frame_bytes;
     // Authentication includes server-side admission work, not just the live link's response.
     // A replacement transport starts its own ping samples too.
-    status.setState({ phase: 'ready', lostAt: null, build: frame.build, ...quality.reconnect() });
+    stopProbing();
+    status.setState({ phase: 'ready', lostAt: null, build: frame.build, serverAnswers: null, ...quality.reconnect() });
     clearInterval(heartbeatTimer);
     heartbeatTimer = setInterval(heartbeat, heartbeatMs);
     // Every feed that is wanted is subscribed again, from where it had come to.
@@ -406,14 +467,16 @@ export function createRealtimeSocket(options: RealtimeOptions): RealtimeSocket {
     if (!wanted) return;
     if (code === CLOSE_SUSPENDED) {
       wanted = false;
-      status.setState({ phase: 'idle' });
+      stopProbing();
+      status.setState({ phase: 'idle', serverAnswers: null });
       options.onSuspended();
       return;
     }
     if (code === CLOSE_OTHER_BUILD) {
       // A newer build is deployed: this page cannot speak to it, and says so instead of trying again.
       wanted = false;
-      status.setState({ phase: 'idle', outdated: true });
+      stopProbing();
+      status.setState({ phase: 'idle', outdated: true, serverAnswers: null });
       return;
     }
     if (code === CLOSE_UNAUTHENTICATED) {
@@ -480,6 +543,7 @@ export function createRealtimeSocket(options: RealtimeOptions): RealtimeSocket {
       wanted = false;
       clearTimeout(retryTimer);
       clearInterval(heartbeatTimer);
+      stopProbing();
       subs.clear();
       refused.clear();
       waitingCapacity.clear();
@@ -488,7 +552,7 @@ export function createRealtimeSocket(options: RealtimeOptions): RealtimeSocket {
       socket = null;
       closing?.close(1000);
       quality.clear();
-      status.setState({ phase: 'idle', lostAt: null, roundTripMs: null, usualRoundTripMs: null, slow: false, build: null });
+      status.setState({ phase: 'idle', lostAt: null, roundTripMs: null, usualRoundTripMs: null, slow: false, build: null, serverAnswers: null });
     },
 
     subscribe(feed, listener) {

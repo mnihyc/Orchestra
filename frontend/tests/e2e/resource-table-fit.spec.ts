@@ -4,14 +4,16 @@ import { expect, type Page, test } from '@playwright/test';
 import english from '../../src/i18n/en.json' with { type: 'json' };
 import chinese from '../../src/i18n/zh-CN.json' with { type: 'json' };
 import { detailMount, detailUnitProvider } from '../component/resource-detail-fixtures';
-import { inventoryRow } from '../doubles/everything-row';
-import { scenario, signIn } from './support';
+import { resourceInventoryRow } from '../doubles/everything-row';
+import { readsOneByOne, scenario, signIn } from './support';
 
 // Exercise genuine truncation at both table widths, where the full-name tooltip is offered.
 const longMountName = 'shared-notes-for-team-research-and-the-environments-on-the-shared-build-and-analysis-hosts';
 const mount = { ...detailMount, name: 'shared-notes', description: 'World 2: shared notes for all environments and all the researchers on this team', locations: [], locations_hidden: 0 };
 const longMount = { ...mount, id: 'long-mount', name: longMountName };
-const provider = { ...detailUnitProvider, name: 'A model connection with a long descriptive name on a newly created unit' };
+// Its own answer agrees with its row (managed and usable here), so the page keeps it in the list it is read into.
+const provider = { ...detailUnitProvider, name: 'A model connection with a long descriptive name on a newly created unit',
+  access: { ...detailUnitProvider.access, permissions: [...detailUnitProvider.access.permissions, 'provider.view', 'provider.use', 'provider.manage'] } };
 
 async function expectTableFits(page: Page, label: string) {
   const table = page.getByRole('table', { name: label, exact: true }); await expect(table).toBeVisible();
@@ -43,14 +45,37 @@ for (const locale of ['en', 'zh-CN'] as const) for (const theme of ['light', 'da
       await page.getByRole('combobox', { name: 'Language', exact: true }).click(); await page.getByRole('option', { name: '简体中文', exact: true }).click();
       await expect(page.getByRole('combobox', { name: '语言', exact: true })).toContainText('简体中文');
     }
+    // The case changes the lists' own reads: a page then asks them by itself, not with its session.
+    await readsOneByOne(page);
     await page.route('**/api/v1/everything?*', async (route) => {
       const params = new URL(route.request().url()).searchParams;
-      if (params.get('resource_details') !== 'true') { await route.continue(); return; }
+      // A list reads its rows' table facts (resource_rows); full details are read by its dialogs (a01d886be3).
+      if (params.get('resource_rows') !== 'true') { await route.continue(); return; }
       const kinds = params.get('kinds');
-      const items = kinds === 'mount' ? [mount, longMount].map((value) => inventoryRow({ id: value.id, kind: 'mount', name: value.name, owner: value.owner, my_access: 'manage', resource: { kind: 'mount', value } }))
-        : kinds === 'provider' ? [inventoryRow({ id: provider.id, kind: 'provider', name: provider.name, owner: provider.owner, my_access: 'manage', resource: { kind: 'provider', value: provider } })] : null;
+      const items = kinds === 'mount' ? [mount, longMount].map((value) => resourceInventoryRow({ id: value.id, kind: 'mount', name: value.name, owner: value.owner, my_access: 'manage', resource: { kind: 'mount', value } }))
+        : kinds === 'provider' ? [resourceInventoryRow({ id: provider.id, kind: 'provider', name: provider.name, owner: provider.owner, my_access: 'manage', resource: { kind: 'provider', value: provider } })] : null;
       if (items === null) { await route.continue(); return; }
       const response = await route.fetch(); await route.fulfill({ response, json: { items, next_cursor: null } });
+    });
+    // A row's card reads its resource's own details; these resources live only in this case, and a resource whose details
+    // answer that it is gone leaves the list.
+    const details = new Map<string, unknown>([[`/api/v1/mounts/${mount.id}`, mount], [`/api/v1/mounts/${longMount.id}`, longMount], [`/api/v1/providers/${provider.id}`, provider]]);
+    await page.route((url) => details.has(url.pathname), async (route) => {
+      if (route.request().method() !== 'GET') { await route.fallback(); return; }
+      await route.fulfill({ json: details.get(new URL(route.request().url()).pathname) });
+    });
+    // The same resources answer the live view of their row: the double does not know them, and would tell the page they are gone.
+    const own = new Set([`resource:mount:${mount.id}`, `resource:mount:${longMount.id}`, `resource:provider:${provider.id}`]);
+    await page.routeWebSocket(/\/api\/v1\/ws(?:\?|$)/u, (socket) => {
+      const server = socket.connectToServer(); const open = new Set<number>();
+      socket.onMessage((raw) => {
+        const frame = JSON.parse(String(raw)) as { op: string; id?: number; feed?: string };
+        if (frame.op === 'sub' && frame.id !== undefined && frame.feed !== undefined && own.has(frame.feed)) {
+          open.add(frame.id); socket.send(JSON.stringify({ op: 'subscribed', id: frame.id, feed: frame.feed, mode: 'ephemeral', seq: null }));
+        } else if (frame.op === 'unsub' && frame.id !== undefined && open.delete(frame.id)) {
+          socket.send(JSON.stringify({ op: 'closed', id: frame.id, reason: 'unsubscribed' }));
+        } else server.send(raw);
+      });
     });
     await page.goto('/resources/mounts'); const mounts = await expectTableFits(page, t('screens.mounts.title'));
     const shortName = mounts.getByRole('link', { name: mount.name, exact: true });

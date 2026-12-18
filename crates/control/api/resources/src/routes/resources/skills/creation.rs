@@ -155,10 +155,17 @@ fn intent(source: &SkillSource) -> ApiResult<Intent> {
 }
 
 impl Opening {
-    pub async fn capture(ctx: &Ctx, body: &api::SkillCreateBody) -> ApiResult<Self> {
-        let state = match ctx.retained_source::<Invocation>() {
-            Ok(state) => state,
-            Err(_) => {
+    /// What the request has retained of its source, or makes it once. The principal is that of the frame the source
+    /// was just made in (a retained source asks for its own frame again): what comes right after the making is not
+    /// asked of the database a second time, and the work that follows checks again after each wait.
+    pub async fn capture(
+        ctx: &Ctx,
+        body: &api::SkillCreateBody,
+    ) -> ApiResult<(Self, Option<Principal>)> {
+        // A first request has retained nothing yet: asked as an absence, so that no failure is logged for it.
+        let state = match ctx.optional_retained_source::<Invocation>()? {
+            Some(state) => state,
+            None => {
                 ctx.retain_source(Invocation {
                     id: orch_types::new_id(),
                     body: body.clone(),
@@ -177,6 +184,7 @@ impl Opening {
                 "the Skill creation changed its original input",
             ));
         }
+        let made_in = OnceCell::new();
         let seed = state
             .seed
             .get_or_try_init(|| async {
@@ -207,8 +215,10 @@ impl Opening {
                     .http_origin()
                     .cloned()
                     .ok_or_else(|| ApiError::internal("the Skill source lost its HTTP identity"))?;
+                let principal = frame.principal().clone();
                 guard.check_deadline(ctx)?;
                 tx.commit().await.map_err(DbError::from)?;
+                let _ = made_in.set(principal);
                 Ok::<_, ApiError>(Seed { input, raw, limits })
             })
             .await?;
@@ -218,8 +228,11 @@ impl Opening {
             raw: seed.raw.clone(),
             limits: seed.limits,
         };
-        opening.check(ctx).await?;
-        Ok(opening)
+        let made_in = made_in.into_inner();
+        if made_in.is_none() {
+            opening.check(ctx).await?;
+        }
+        Ok((opening, made_in))
     }
     pub fn id(&self) -> Id {
         self.input.skill()
@@ -573,22 +586,34 @@ pub(super) async fn create(
     (): (),
     body: api::SkillCreateBody,
 ) -> ApiResult<api::SkillCreateResponse> {
-    if let Ok(state) = ctx.retained_source::<Invocation>()
+    // What the creation's authority is read from (the governed ancestors, the pages and the caller's account) is read
+    // once per attempt of its guarded transactions, until something it is read from is written.
+    orch_api_base::request_memo::attempts_remembered(create_remembering(ctx, body)).await
+}
+
+async fn create_remembering(
+    ctx: Ctx,
+    body: api::SkillCreateBody,
+) -> ApiResult<api::SkillCreateResponse> {
+    if let Some(state) = ctx.optional_retained_source::<Invocation>()?
         && state.body == body
         && let Some((completed, accepted)) = state.completed.get()
     {
         return reply(&ctx, accepted, completed.clone()).await;
     }
-    let mut opening = Opening::capture(&ctx, &body).await?;
+    let (mut opening, made_in) = Opening::capture(&ctx, &body).await?;
     if let SkillSource::New { name, description } = &body.from {
         return draft(&ctx, &body, &mut opening, name, description).await;
     }
-    let principal = {
-        let mut tx = ctx.app.db.begin().await?;
-        let frame = opening.current(&ctx, &mut tx).await?;
-        let principal = frame.principal().clone();
-        tx.commit().await.map_err(DbError::from)?;
-        principal
+    let principal = match made_in {
+        Some(principal) => principal,
+        None => {
+            let mut tx = ctx.app.db.begin().await?;
+            let frame = opening.current(&ctx, &mut tx).await?;
+            let principal = frame.principal().clone();
+            tx.commit().await.map_err(DbError::from)?;
+            principal
+        }
     };
     let ready = opening.ready(&ctx, &principal, &body).await?;
     let result = async {

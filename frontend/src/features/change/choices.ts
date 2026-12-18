@@ -76,6 +76,8 @@ export interface Choices {
   /** The effort: `undefined` is what the thread has, `null` is none. */
   effort: string | null | undefined;
   arrangement: ArrangementType | null;
+  /** The model pool the result keeps instead of one model; `providerId`, `agentId` and `model` are the member it begins on. */
+  poolId: string | null;
   automaticRuns?: AutomaticRuns;
   where: WhereChoice;
   /** Null keeps the source directory; an empty string explicitly selects the workspace root. */
@@ -101,6 +103,7 @@ export function initialChoices(result: 'new' | 'replace', toTurn: number | null 
     model: null,
     effort: undefined,
     arrangement: null,
+    poolId: null,
     where: { kind: 'same' },
     directory: null,
     // From the first message of the conversation there is nothing before it to take: the fork starts fresh.
@@ -187,8 +190,9 @@ function toOf(choices: Choices): ForkRequest['to'] {
     ...(choices.model === null ? {} : { model: choices.model }),
     ...(choices.effort === undefined ? {} : { effort: choices.effort }),
     ...(choices.arrangement === null ? {} : { arrangement: choices.arrangement }),
+    ...(choices.poolId === null ? {} : { pool_id: choices.poolId }),
   };
-  return moved || choices.model !== null || choices.arrangement !== null ? to : null;
+  return moved || choices.model !== null || choices.arrangement !== null || choices.poolId !== null ? to : null;
 }
 
 /** The history the person chose, as the request says it; a request without one carries what the place carries. */

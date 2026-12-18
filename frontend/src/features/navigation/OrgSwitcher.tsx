@@ -7,7 +7,7 @@
  */
 import { Link, useNavigate } from '@tanstack/react-router';
 import { Boxes, LayoutGrid, MoreHorizontal, Share2 } from 'lucide-react';
-import { createContext, type MouseEvent, useContext, useMemo, useState } from 'react';
+import { createContext, memo, type MouseEvent, useContext, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import type { Org, TreeNode } from '@/generated/api-types';
@@ -96,7 +96,8 @@ export interface OrgSwitcherProps {
   choose?: boolean;
 }
 
-export function OrgSwitcher({ orgs, current, loading = false, choose = true }: OrgSwitcherProps) {
+/** Drawn again only when what it is given changes, not with every change of the tree beside it. */
+export const OrgSwitcher = memo(function OrgSwitcher({ orgs, current, loading = false, choose = true }: OrgSwitcherProps) {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const leaveDrawer = useContext(LeaveDrawer);
@@ -176,4 +177,4 @@ export function OrgSwitcher({ orgs, current, loading = false, choose = true }: O
       trigger={<IconButton size="sm" label={t('navigation.otherPlaces')} icon={<MoreHorizontal aria-hidden />} />} />
     </div>
   );
-}
+});

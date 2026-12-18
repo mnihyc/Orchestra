@@ -31,7 +31,7 @@ use orch_api_contract::threads::{
 use orch_types::{Hash, Id};
 use places::{Who, make_project};
 use resources::{Company, company};
-use support::World;
+use support::{Statements, World};
 
 /// A tar.gz of a skill named `name` in a folder of its own, as a person would pack one.
 fn archive(name: &str, body: &str) -> Vec<u8> {
@@ -853,3 +853,80 @@ async fn a_repository_is_fetched_by_a_host_the_caller_may_use_and_taken_again_fr
 
 #[path = "skills/create_scopes.rs"]
 mod create_scopes;
+
+/// What the one request that makes a skill takes of the database: its statements, and each statement's text with how
+/// many times it ran. The upload that comes before is a request of its own and is not counted.
+async fn statements_of_making(
+    world: &World,
+    by: &Who,
+    home: Id,
+    name: &str,
+) -> (usize, Vec<(usize, String)>) {
+    let blob = upload(
+        world,
+        by,
+        &format!("{name}.tar.gz"),
+        &archive(name, "Steps."),
+    )
+    .await;
+    let call = world
+        .app
+        .call(SkillCreate, &[])
+        .token(&by.token)
+        .body(&SkillCreateBody {
+            home_id: home,
+            from: uploaded(blob, &format!("{name}.tar.gz")),
+            access: Some(NewResourceAccess::OnlyMe),
+        })
+        .send();
+    let (reply, work) = Statements::queries(call).await;
+    reply
+        .ok()
+        .into_full()
+        .expect("this native creation control requires its full response");
+    let mut each: Vec<(usize, String)> = work
+        .statements
+        .into_iter()
+        .map(|(sql, reads)| (reads.statements, sql.replace('\n', " ")))
+        .collect();
+    each.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+    (work.totals.statements, each)
+}
+
+/// The most statements the request that makes a skill may take in a project, and in an org: what it takes today (it took
+/// 572 and 504 before its transactions read each fact of authority once). A budget only moves down: a change that
+/// lowers what the request takes lowers these with it.
+const MAKING_A_SKILL_IN_A_PROJECT: usize = 300;
+const MAKING_A_SKILL_IN_AN_ORG: usize = 278;
+
+/// The few statements that ran most often, to say what a budget that was passed is spent on.
+fn most_repeated(each: &[(usize, String)]) -> String {
+    each.iter()
+        .take(5)
+        .map(|(times, sql)| format!("{times} x {}", sql.chars().take(120).collect::<String>()))
+        .collect::<Vec<_>>()
+        .join("; ")
+}
+
+#[tokio::test]
+async fn a_new_skill_is_made_in_the_statements_it_takes_today() {
+    let world = World::new().await;
+    let Company {
+        boss, viewer, acme, ..
+    } = company(&world).await;
+    let project = make_project(&world, &boss, acme, "Reports").await.base.id;
+    // One skill first, so that what is measured is the request and not the first use of anything.
+    statements_of_making(&world, &boss, project, "first-skill").await;
+    let (in_project, each) = statements_of_making(&world, &boss, project, "report-writer").await;
+    assert!(
+        in_project <= MAKING_A_SKILL_IN_A_PROJECT,
+        "a skill in a project took {in_project} statements, the most repeated: {}",
+        most_repeated(&each)
+    );
+    let (in_org, each) = statements_of_making(&world, &viewer, acme, "note-taker").await;
+    assert!(
+        in_org <= MAKING_A_SKILL_IN_AN_ORG,
+        "a skill in an org took {in_org} statements, the most repeated: {}",
+        most_repeated(&each)
+    );
+}

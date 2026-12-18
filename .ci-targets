@@ -1,0 +1,4 @@
+test -p orch-adapter-codex --lib -- events::tests
+test -p orch-connector-core --test start_without_room --test renewal --test enrollment
+test -p orch-connector --test memory_accounting
+test -p orch-api-core --test thread_move --test provider_model_scale --test archive_plan --test provider_models

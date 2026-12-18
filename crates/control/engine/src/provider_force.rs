@@ -343,7 +343,16 @@ impl Engine {
             if let Err(error) = self.tell_hosts_of_forced_stops().await {
                 tracing::warn!(%error, "forced stops left by an earlier process will be followed on the next look");
             }
-            tokio::time::sleep(self.inner.config.hosting.reaper_every).await;
+            self.pause_between_looks().await;
+        }
+    }
+
+    /// The pause of the reaper's pace between two looks, ended by the engine's stop: a stopped engine does not
+    /// hold its owner for what is left of it.
+    async fn pause_between_looks(&self) {
+        tokio::select! {
+            () = tokio::time::sleep(self.inner.config.hosting.reaper_every) => {}
+            () = self.inner.stopped.cancelled() => {}
         }
     }
 
@@ -379,7 +388,7 @@ impl Engine {
                     tracing::warn!(%error, %provider, %runtime, "the host could not be told to stop a unit that was stopped by force; it is told again");
                 }
             }
-            tokio::time::sleep(self.inner.config.hosting.reaper_every).await;
+            self.pause_between_looks().await;
         }
         lock(&self.inner.forced_stops).remove(&runtime);
     }

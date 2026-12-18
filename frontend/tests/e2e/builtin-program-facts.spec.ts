@@ -17,7 +17,9 @@ for (const locale of ['en', 'zh-CN'] as const) test(`built-in thread facts stay 
   await page.goto(`/thread/${ACME.mainThread}`);
   await expect(page.locator('[data-composer-control="program"]')).toHaveText(t('ask.threadProgram'));
   await expect(page.getByText(t('ask.noEnvironment'), { exact: true })).toBeVisible();
-  await page.getByRole('button', { name: t('duplicate.now'), exact: true }).click();
+  // The thread's head keeps one row; its former acts, Duplicate among them, are in its menu.
+  await page.locator('[data-thread-header] [data-thread-more]').click();
+  await page.getByRole('menuitem', { name: t('duplicate.now'), exact: true }).click();
   const dialog = page.getByRole('dialog');
   await expect(dialog.getByText(t('ask.privateThread'), { exact: true })).toBeVisible();
   await dialog.getByRole('button', { name: t('common.cancel'), exact: true }).click();

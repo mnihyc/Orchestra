@@ -532,6 +532,7 @@ impl Prepared {
         job: Id,
         notify: bool,
     ) -> ApiResult<()> {
+        orch_db::pool::discard_attempt_settings();
         if notify {
             let object = orch_access_contract::decisions::ObjectRef {
                 kind: ObjectKind::Mount,
