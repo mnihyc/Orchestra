@@ -10,7 +10,7 @@
  * to the front of the left bar.
  */
 import { useInfiniteQuery } from '@tanstack/react-query';
-import { Link, useRouterState } from '@tanstack/react-router';
+import { useRouterState } from '@tanstack/react-router';
 import { Boxes, RotateCw } from 'lucide-react';
 import { type ReactElement, useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -29,6 +29,7 @@ import { registerView } from '@/features/workbench/views';
 import { useViewShown } from '@/features/workbench/viewOpening';
 import { useAppearance } from '@/lib/appearance';
 import { useDebounced } from '@/lib/debounce';
+import { canonicalStringifySearch } from '@/lib/listAddress';
 import { Input } from '@/ui/Input';
 import { SkeletonRows } from '@/ui/Skeleton';
 import { StateLine } from '@/ui/StateLine';
@@ -137,7 +138,10 @@ const ROW_LINK = 'flex min-w-0 flex-1 items-center gap-2 self-stretch outline-no
 
 /**
  * The link of a kind's row: to the list of that kind as it was last left, with what was typed and chosen there still in
- * it. It follows the address, since a list says how it was left whenever its own address changes.
+ * it. It follows the address, since a list says how it was left whenever its own address changes. The rows' links are plain
+ * anchors, so that a press on one is the act of every content link (`followContentLink`): the tab is opened and the page's
+ * first reads start at the press, beside the fetch of the screen's code. Through the router's own link they started only once
+ * the router had the code and settled on the address, a round trip later on a first visit to the list.
  */
 function KindLink({ kind }: { kind: (typeof KINDS)[number] }) {
   const { t } = useTranslation();
@@ -145,12 +149,12 @@ function KindLink({ kind }: { kind: (typeof KINDS)[number] }) {
   const search = listAsLeft(kind.name);
   const Icon = kind.icon;
   return (
-    <Link to={kind.to} {...(search === undefined ? {} : { search })} tabIndex={-1} className={ROW_LINK}>
+    <a href={`${kind.to}${search === undefined ? '' : canonicalStringifySearch(search)}`} tabIndex={-1} className={ROW_LINK}>
       <span className="flex size-4 shrink-0 items-center justify-center text-text-subtle">
         <Icon aria-hidden />
       </span>
       <span className="truncate">{t(`screens.${kind.name}.title`)}</span>
-    </Link>
+    </a>
   );
 }
 
@@ -214,9 +218,9 @@ function ReaderResources({ userId }: { userId: string | null }) {
         return (
           // Resource kinds share this address shape.
           // Its name begins under the name of its kind.
-          <Link to={`/resources/${item.kind}/$id` as '/resources/providers/$id'} params={{ id: item.id }} tabIndex={-1} className={cx(ROW_LINK, 'pl-2')}>
+          <a href={`/resources/${item.kind}/${encodeURIComponent(item.id)}`} tabIndex={-1} className={cx(ROW_LINK, 'pl-2')}>
             <span className="truncate">{item.name}</span>
-          </Link>
+          </a>
         );
       }
       if (item.state === 'loading') {

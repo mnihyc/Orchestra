@@ -62,11 +62,13 @@ export function LibraryCounts({facts,threads,full=false,version=null,given=true,
   const kind=facts.subject.kind==='resource'?facts.subject.object.kind:'';
   if (!hasLibrary(kind)) return null;
   const giving=facts.dependents.filter((group)=>['binding','explicit_giving','attachment'].includes(group.relation));
-  const relations=kind==='pool'?['explicit_giving']:kind==='skill'||kind==='mcp_server'?['explicit_giving','attachment']:kind==='provider'||kind==='agent'||kind==='environment'?['binding']:['attachment'];
+  const relations=kind==='pool'?['explicit_giving','binding']:kind==='skill'||kind==='mcp_server'?['explicit_giving','attachment']:kind==='provider'||kind==='agent'||kind==='environment'?['binding']:['attachment'];
   return <div data-library-counts className="flex min-w-0 flex-col gap-1 text-sm text-text-muted tabular-nums">
     <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
     {given&&relations.map((relation)=>{
       const group=giving.find((g)=>g.relation===relation);
+      // A pool says its threads only where some are bound to it: most pools are only given to places.
+      if(kind==='pool'&&relation==='binding'&&group===undefined)return null;
       const unitKey=givenUnit(kind,relation,uses?.kind);
       const label=t('library.given',{number:figure(facts.dependents_complete ? group?.count??0 : null),unit:t(`library.units.${unitKey}`,{count:group?.count??0})});
       return group===undefined||!facts.dependents_complete?<span key={relation}>{label}</span>:<DetailCard key={relation} label={label} content={()=><Names group={group}/>}><span className="underline decoration-dotted underline-offset-4">{label}</span></DetailCard>;

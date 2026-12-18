@@ -9,7 +9,7 @@ import { Link } from '@tanstack/react-router';
 import type { TFunction } from 'i18next';
 import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { modelDisplayName } from '@/features/models/names';
+import { modelDisplayName, viaPoolName } from '@/features/models/names';
 import { useShallow } from 'zustand/react/shallow';
 
 import { turnCostQuery } from '@/api/context';
@@ -119,7 +119,7 @@ export function TurnCostDetails({ threadId, turn }: { threadId: string; turn: Tu
   const hit = cacheHitRate(usage);
   const reviews = reviewsOf(items);
   const reportedModels = detail?.models ?? [];
-  const models = reportedModels.length > 0 ? reportedModels.map((model) => ({ name: model.model, tokens: 'tokens_reported' in model && model.tokens_reported === false ? null : model.tokens.total_tokens })) : [{ name: turn.model_display, tokens: usage.total_tokens }];
+  const models = reportedModels.length > 0 ? reportedModels.map((model) => ({ name: viaPoolName(turn, model.model, t), tokens: 'tokens_reported' in model && model.tokens_reported === false ? null : model.tokens.total_tokens })) : [{ name: viaPoolName(turn, turn.model_display, t), tokens: usage.total_tokens }];
   const subagentShares = detail?.by_subagent ?? [];
   const contextUsed = detail?.context_used ?? null;
   const contextWindow = detail?.context_window ?? null;

@@ -114,8 +114,10 @@ test('browser Back paints the retained provider before any HTTP read begins', as
   await expect(content).toBeVisible();
   const owner = await content.getAttribute('data-view-instance');
   // Address-driven navigation is the same native entry as the measurement command; Back is a real history traversal.
-  await page.evaluate(() => { history.pushState({}, '', '/resources/agents'); dispatchEvent(new PopStateEvent('popstate')); });
-  await expect(page.locator('[data-page-content="ready"][data-page-address="/resources/agents"]')).toBeVisible();
+  // The page of another destination opens beside the provider's tab, which stays mounted and retained: a page of the same destination
+  // (the agents list) would reuse that tab for itself, and Back would then be a tab returning to an address, which starts its reads at once.
+  await page.evaluate(() => { history.pushState({}, '', '/inbox'); dispatchEvent(new PopStateEvent('popstate')); });
+  await expect(page.locator('[data-page-content="ready"][data-page-address="/inbox"]')).toBeVisible();
   await page.waitForLoadState('networkidle');
   const since = await page.evaluate(() => { performance.clearMarks('orch/page/content'); return performance.now(); });
   await page.goBack();
@@ -143,8 +145,8 @@ for (const locale of ['en', 'zh-CN'] as const) for (const width of [1440, 400]) 
     await page.getByRole('combobox', { name: 'Language', exact: true }).click();
     await page.getByRole('option', { name: '简体中文', exact: true }).click();
     await expect(page.locator('html')).toHaveAttribute('lang', locale);
-    // The verified reader outranks the language left by another person on this device.
-    await page.evaluate(() => { const raw = JSON.parse(localStorage.getItem('orch.appearance') ?? '{}') as Record<string, unknown>; localStorage.setItem('orch.appearance', JSON.stringify({ ...raw, locale: 'en' })); });
+    // A returning reader's device remembers the reader's language: the document asks for that language's words beside the session.
+    await page.evaluate((remembered) => { const raw = JSON.parse(localStorage.getItem('orch.appearance') ?? '{}') as Record<string, unknown>; localStorage.setItem('orch.appearance', JSON.stringify({ ...raw, locale: remembered })); }, locale);
   }
   const requests: string[] = [];
   page.on('request', (request) => requests.push(new URL(request.url()).pathname));

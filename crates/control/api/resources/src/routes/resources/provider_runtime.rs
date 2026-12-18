@@ -387,7 +387,7 @@ pub(super) fn refused(error: RuntimeError) -> ApiError {
             ErrorCode::RequestInvalid,
             "this provider is on a person's machine, which is started and stopped there",
         ),
-        RuntimeError::Unavailable(why) => ApiError::new(
+        RuntimeError::Unavailable(why) | RuntimeError::Failed(why) => ApiError::new(
             ErrorCode::ProviderUnavailable,
             format!("Its runtime cannot be started or stopped now: {why}."),
         ),

@@ -20,7 +20,7 @@ export function nativeCounterRows(event: Pick<UsageEvent, 'scope' | 'origin' | '
   });
 }
 
-export function useTokenFactRows(event: UsageEvent) {
+function useTokenFactRows(event: UsageEvent) {
   const { t } = useTranslation();
   const { locale } = useFormatContext();
   if(event.timing?.service_usage!==undefined && event.timing.service_usage!==null) return [];
@@ -38,7 +38,7 @@ export function TokenFacts({ event }: { event: UsageEvent }) {
   return rows.length === 0 ? null : <Facts compact rows={rows} />;
 }
 
-export function useRequestFactRows(event: UsageEvent, details = false, speed = false) {
+function useRequestFactRows(event: UsageEvent, details = false) {
   const { t } = useTranslation();
   const { locale } = useFormatContext();
   const timing = event.timing;
@@ -80,7 +80,7 @@ export function useRequestFactRows(event: UsageEvent, details = false, speed = f
       { name: t('usageRequest.tools'), value: number(event.tool_calls) },
       { name: t('usageRequest.toolTime'), value: timeText(event.tool_ms, locale, t) },
     ]),
-    ...(!speed && !details ? [] : [{ name: t('usagePerf.requestSpeed'), value: speedText(requestSpeed(event.tokens.output_tokens,timing), locale, t) }]),
+    ...(!details ? [] : [{ name: t('usagePerf.requestSpeed'), value: speedText(requestSpeed(event.tokens.output_tokens,timing), locale, t) }]),
     ...(!details || vendorTotal === null ? [] : [
       { name: t('usageRequest.vendorTotal'), value: vendorTotal },
       { name: t('usageRequest.countedCredits'), value: event.credits ?? t('usagePerf.dash') },
@@ -93,7 +93,7 @@ export function useRequestFactRows(event: UsageEvent, details = false, speed = f
   ];
 }
 
-export function RequestFacts({ event, details = false, speed = false }: { event: UsageEvent; details?: boolean; speed?: boolean }) {
-  const rows = useRequestFactRows(event, details, speed);
+export function RequestFacts({ event, details = false }: { event: UsageEvent; details?: boolean }) {
+  const rows = useRequestFactRows(event, details);
   return rows.length === 0 ? null : <Facts compact rows={rows} />;
 }

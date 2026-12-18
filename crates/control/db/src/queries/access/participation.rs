@@ -60,7 +60,7 @@ pub async fn marks(
     scope_roots: &[Id],
     resources_only: bool,
 ) -> Result<Vec<Mark>, DbError> {
-    let key = crate::queries::read_facts::with_snapshot(conn, |_| MarkSources {
+    let key = crate::queries::read_facts::with_authority(conn, |_| MarkSources {
         user,
         at,
         groups: sorted(groups.iter().copied()),
@@ -78,7 +78,7 @@ pub async fn marks(
         resources_only,
     });
     if let Some(key) = &key
-        && let Some(marks) = crate::queries::read_facts::with_snapshot(conn, |facts| {
+        && let Some(marks) = crate::queries::read_facts::with_authority(conn, |facts| {
             facts.participation.get(key).cloned()
         })
         .flatten()
@@ -104,7 +104,7 @@ pub async fn marks(
     )
     .await?;
     if let Some(key) = key {
-        let _ = crate::queries::read_facts::with_snapshot(conn, |facts| {
+        let _ = crate::queries::read_facts::with_authority(conn, |facts| {
             facts.participation.insert(key, marks.clone());
         });
     }
@@ -175,7 +175,80 @@ fn statement(sql: String, explain: bool) -> String {
     }
 }
 
+/// Asks PostgreSQL for one plan of the summaries per connection, for the next statement of this transaction alone,
+/// and says what to put back after it. Left to itself PostgreSQL plans the summaries again at every call: their
+/// generic plan is estimated for ten members in each of the reader's sets, so it never looks cheaper than a plan made
+/// for the actual sets, though it runs about as fast. On the team fixture the summaries spent 2.7-4.1 ms planning a
+/// call against 0.3-0.5 ms running; their generic plan runs in 1.0-2.3 ms and is made once (D-3146). The setting is
+/// the transaction's own (`set_config(…, true)`), so a failed statement's rollback puts it back too; outside a
+/// transaction the summaries are planned as before. A connection that plans every statement once already is not
+/// asked again.
+pub(crate) async fn one_plan(conn: &mut Conn) -> Result<Option<String>, DbError> {
+    plan_mode(
+        conn,
+        "force_generic_plan",
+        "WITH was AS MATERIALIZED (SELECT current_setting('plan_cache_mode') AS mode)
+         SELECT was.mode FROM was,
+           LATERAL (SELECT set_config('plan_cache_mode', 'force_generic_plan', true) WHERE was.mode IS NOT NULL) kept",
+    )
+    .await
+}
+
+/// Asks PostgreSQL to plan the next statement of this transaction for the values it is given, the way
+/// [`one_plan`] asks for one plan, and says what to put back after it ([`plan_back`]). For a statement the code
+/// sends unnamed (`persistent(false)`): its text, parent or filters differ from one call to the next, and a plan
+/// made without the values reads the wrong tables first (a generic plan of a content search spent 27 ms where the
+/// plan made for its values spends a few). A connection that plans every statement once (`plan_cache_mode =
+/// force_generic_plan`, the API's) would otherwise plan it without them.
+pub(crate) async fn values_plan(conn: &mut Conn) -> Result<Option<String>, DbError> {
+    plan_mode(
+        conn,
+        "force_custom_plan",
+        "WITH was AS MATERIALIZED (SELECT current_setting('plan_cache_mode') AS mode)
+         SELECT was.mode FROM was,
+           LATERAL (SELECT set_config('plan_cache_mode', 'force_custom_plan', true) WHERE was.mode IS NOT NULL) kept",
+    )
+    .await
+}
+
+/// Sets the transaction's plan mode to `mode` with `sql`, and answers the mode it had, unless it was `mode` already.
+async fn plan_mode(
+    conn: &mut Conn,
+    mode: &str,
+    sql: &'static str,
+) -> Result<Option<String>, DbError> {
+    use sqlx::Connection as _;
+    if !conn.is_in_transaction() {
+        return Ok(None);
+    }
+    // The current mode is read before it is set: a materialized `was` is read once, before the setting that names it
+    // (a plain subquery is folded into the outer row and would read the mode just set).
+    let was: Option<String> = sqlx::query_scalar(sql).fetch_optional(&mut *conn).await?;
+    Ok(was.filter(|was| was != mode))
+}
+
 async fn read<R>(conn: &mut Conn, request: Request<'_>, explain: bool) -> Result<Vec<R>, DbError>
+where
+    R: for<'r> sqlx::FromRow<'r, sqlx::postgres::PgRow> + Unpin + Send,
+{
+    let was = if explain { None } else { one_plan(conn).await? };
+    let rows = select(conn, request, explain).await?;
+    plan_back(conn, was).await?;
+    Ok(rows)
+}
+
+/// Puts back the plan setting that [`one_plan`] answered, once the statement it was asked for has run.
+pub(crate) async fn plan_back(conn: &mut Conn, was: Option<String>) -> Result<(), DbError> {
+    if let Some(was) = was {
+        sqlx::query("SELECT set_config('plan_cache_mode', $1, true)")
+            .bind(was)
+            .execute(&mut *conn)
+            .await?;
+    }
+    Ok(())
+}
+
+async fn select<R>(conn: &mut Conn, request: Request<'_>, explain: bool) -> Result<Vec<R>, DbError>
 where
     R: for<'r> sqlx::FromRow<'r, sqlx::postgres::PgRow> + Unpin + Send,
 {
@@ -258,4 +331,61 @@ where
         .bind(scope_roots)
         .fetch_all(conn)
         .await?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use orch_testkit::database::TestDb;
+    use sqlx::Connection as _;
+
+    async fn mode(conn: &mut Conn) -> String {
+        sqlx::query_scalar("SELECT current_setting('plan_cache_mode')")
+            .persistent(false)
+            .fetch_one(&mut *conn)
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_transaction_asks_for_a_plan_mode_and_puts_back_what_it_found() {
+        let test = TestDb::fresh().await;
+        let mut conn = test.pool.acquire().await.unwrap();
+        assert_eq!(
+            values_plan(&mut conn).await.unwrap(),
+            None,
+            "outside a transaction nothing is asked"
+        );
+        assert_eq!(mode(&mut conn).await, "auto");
+        // A connection that plans each statement once, as the API's do.
+        sqlx::query("SET plan_cache_mode = force_generic_plan")
+            .execute(&mut *conn)
+            .await
+            .unwrap();
+        let mut tx = conn.begin().await.unwrap();
+        assert_eq!(
+            one_plan(&mut tx).await.unwrap(),
+            None,
+            "a connection that plans once already is not asked again"
+        );
+        let was = values_plan(&mut tx).await.unwrap();
+        assert_eq!(was.as_deref(), Some("force_generic_plan"));
+        assert_eq!(
+            mode(&mut tx).await,
+            "force_custom_plan",
+            "the statement is planned for its values"
+        );
+        assert_eq!(
+            values_plan(&mut tx).await.unwrap(),
+            None,
+            "asked again, there is nothing more to put back"
+        );
+        plan_back(&mut tx, was).await.unwrap();
+        assert_eq!(
+            mode(&mut tx).await,
+            "force_generic_plan",
+            "the transaction's other statements keep their planning"
+        );
+        tx.rollback().await.unwrap();
+    }
 }

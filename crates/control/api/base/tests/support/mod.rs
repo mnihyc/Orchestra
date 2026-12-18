@@ -585,19 +585,47 @@ pub struct World {
 
 impl World {
     pub async fn new() -> Self {
-        Self::with_request_limits(None).await
+        Self::with_request_limits(None, None, None).await
     }
 
     /// A server using the deployed request profile, with raw fixture seeding kept separate.
     pub async fn for_requests() -> Self {
-        Self::with_request_limits(Some(orch_db::pool::Limits::REQUESTS)).await
+        Self::with_request_limits(Some(orch_db::pool::Limits::REQUESTS), None, None).await
     }
 
-    async fn with_request_limits(limits: Option<orch_db::pool::Limits>) -> Self {
+    /// A server using the deployed request profile and a pool of `connections`, as many as a deployment keeps
+    /// (`api.db_pool`, 32 by default) where the fixture's own pool is four.
+    pub async fn for_requests_on(connections: u32) -> Self {
+        Self::with_request_limits(
+            Some(orch_db::pool::Limits::REQUESTS),
+            Some(connections),
+            None,
+        )
+        .await
+    }
+
+    /// The same, with `warm` of them kept open and ready (`api.db_pool_warm`) where the default is not wanted.
+    pub async fn for_requests_on_warm(connections: u32, warm: u32) -> Self {
+        Self::with_request_limits(
+            Some(orch_db::pool::Limits::REQUESTS),
+            Some(connections),
+            Some(warm),
+        )
+        .await
+    }
+
+    async fn with_request_limits(
+        limits: Option<orch_db::pool::Limits>,
+        connections: Option<u32>,
+        warm: Option<u32>,
+    ) -> Self {
         let mut config = ServerConfig::default();
         config.system.public_url = "https://orch.test".into();
         config.gateway.endpoints[0].url = "wss://gateway.test:9443".into();
-        Self::with_parts_and_limits(config, std::sync::Arc::default(), limits).await
+        if let Some(warm) = warm {
+            config.api.db_pool_warm = warm;
+        }
+        Self::with_parts_and_limits(config, std::sync::Arc::default(), limits, connections).await
     }
 
     /// A world whose wrong tries are locked after `limit` of them, so that a
@@ -623,14 +651,20 @@ impl World {
         config: ServerConfig,
         sources: std::sync::Arc<orch_provider_contract::builtins::BuiltinSources>,
     ) -> Self {
-        Self::with_parts_and_limits(config, sources, None).await
+        Self::with_parts_and_limits(config, sources, None, None).await
     }
 
     async fn with_parts_and_limits(
         config: ServerConfig,
         sources: std::sync::Arc<orch_provider_contract::builtins::BuiltinSources>,
         limits: Option<orch_db::pool::Limits>,
+        connections: Option<u32>,
     ) -> Self {
+        // The counting subscriber is the default before the world spawns anything: a pool keeps tasks that carry the
+        // subscriber current when they were spawned, and one spawned with none keeps running without it, and
+        // registers each tracing callsite it is the first to reach as not wanted by anyone, until another subscriber
+        // is set in the process and the callsites are asked again (the statements a case counts meanwhile are lost).
+        let _ = Statements::now();
         let db = TestDb::fresh().await;
         codes::install_master_key(MasterKey::new([7; 32]));
         // The system's defaults page as it ships, so that the roles hold what they do.
@@ -652,12 +686,20 @@ impl World {
             }
         }
         let serving = match limits {
-            Some(limits) => Db::connect_with_limits(
+            // The pool as the API's own composition builds it, connections kept open and ready included.
+            Some(limits) => Db::connect_kept_warm(
                 &db.url,
-                db.pool.options().get_max_connections(),
+                connections.unwrap_or_else(|| db.pool.options().get_max_connections()),
                 std::time::Duration::from_millis(config.database.slow_statement_ms),
                 std::time::Duration::from_millis(config.database.slow_acquire_ms),
                 limits,
+                orch_db::pool::Warm::requests(
+                    config.api.db_pool_warm,
+                    (config.api.db_pool_lifetime_secs > 0).then_some(
+                        std::time::Duration::from_secs(config.api.db_pool_lifetime_secs),
+                    ),
+                    limits,
+                ),
             )
             .await
             .expect("the request-profile fixture pool"),
