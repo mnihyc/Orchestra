@@ -136,12 +136,22 @@ impl Office {
     }
 
     async fn new() -> Self {
+        Self::with_pool(None).await
+    }
+
+    /// The same office whose API holds `connections` pooled connections of its own (the fixture's pool, which the
+    /// cases write their rows through, keeps its four): the shipped API has thirty-two.
+    async fn with_pool(connections: Option<u32>) -> Self {
         let db = TestDb::fresh().await;
-        let app = TestApp::new(
-            Db::from_pool(db.pool.clone()),
-            clock::manual(),
-            Registry::new(),
-        );
+        let pool = match connections {
+            None => db.pool.clone(),
+            Some(connections) => sqlx::postgres::PgPoolOptions::new()
+                .max_connections(connections)
+                .connect(&db.url)
+                .await
+                .unwrap(),
+        };
+        let app = TestApp::new(Db::from_pool(pool), clock::manual(), Registry::new());
         app.app
             .link
             .set_applier(Arc::new(crate::thread_engine::EngineApplier::new(
@@ -240,6 +250,16 @@ impl Office {
             node_job,
             file_job,
         }
+    }
+
+    /// The partitions of the tables that are kept by time exist for the case's own time, as they do for the running
+    /// server (they are made at its start and every day): a first frame of a month would otherwise make its
+    /// partition inside the delivery that meets it, which no other delivery of the machine can pass.
+    async fn partitions(&self) {
+        let mut conn = self.db.pool.acquire().await.unwrap();
+        orch_db::migrations::ensure_partitions(&mut conn, self.app.clock.now())
+            .await
+            .unwrap();
     }
 
     async fn cursor(&self, machine: Id, stream: &Stream) -> Option<i64> {
@@ -575,8 +595,10 @@ async fn twenty_foreign_reports_are_acknowledged_counted_and_audited_once_withou
         .with_ansi(false)
         .with_writer(capture.clone())
         .finish();
-    // The link's asynchronous tasks use the process subscriber, as in the running service.
-    tracing::subscriber::set_global_default(subscriber).unwrap();
+    // The link's tasks are polled by this case's own thread (its runtime has no other), so this thread's default,
+    // held until the case ends, is the subscriber they log to. A process-wide default cannot be set here: any case
+    // that built a test world before this one has already installed the one that counts statements.
+    let _capture = tracing::subscriber::set_default(subscriber);
     let mut other = Wire::new(&office.app.app.link, office.other).await;
     let events = (1..=20)
         .map(|seq| EvbEntry {
@@ -1508,5 +1530,240 @@ pub fn __api_run_the_reports_of_a_unit_that_enrolled_before_its_environment_name
 -> ::futures::future::LocalBoxFuture<'static, ()> {
     ::std::boxed::Box::pin(
         self::the_reports_of_a_unit_that_enrolled_before_its_environment_names_it_are_held_not_refused_or_counted(),
+    )
+}
+
+/// A frame of the machine is taken in while the reports before it wait for their threads, within a bound: a link that
+/// asks the database before it takes a frame in, and waits there for a report, takes no frame at all until the
+/// report ends.
+async fn taken_in<T>(frame: impl std::future::Future<Output = T>) -> T {
+    tokio::time::timeout(std::time::Duration::from_secs(10), frame)
+        .await
+        .expect("the machine's frames are taken in while its reports wait for their threads")
+}
+
+/// How many backends of this test's database wait for an advisory lock, and how many wait for any lock.
+async fn lock_waiters(pool: &sqlx::PgPool) -> (i64, i64) {
+    sqlx::query_as(
+        "SELECT count(*) FILTER (WHERE wait_event = 'advisory'),
+                count(*) FILTER (WHERE wait_event_type = 'Lock')
+         FROM pg_stat_activity WHERE datname = current_database()",
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
+
+#[cfg(any(test, feature = "test-support"))]
+async fn fifty_threads_of_one_machine_report_at_once_and_none_waits_for_another() {
+    const THREADS: usize = 50;
+    let office = Office::with_pool(Some(28)).await;
+    office.partitions().await;
+    let mut streams = Vec::new();
+    for _ in 0..THREADS {
+        let (thread, _, segment, _, _) = office.session().await;
+        streams.push(Stream::Session {
+            thread_id: thread,
+            segment_id: segment,
+        });
+    }
+    let mut owner = Wire::new(&office.app.app.link, office.owner).await;
+    // A person's own write holds the first thread's row, so that its report waits inside its transaction.
+    let Stream::Session { thread_id, .. } = streams[0] else {
+        unreachable!()
+    };
+    let mut writing = office.db.pool.begin().await.unwrap();
+    sqlx::query("SELECT node_id FROM threads WHERE node_id = $1 FOR UPDATE")
+        .bind(thread_id)
+        .fetch_one(&mut *writing)
+        .await
+        .unwrap();
+    owner
+        .send(&office.app, &streams[0], 1, &private_raw(1))
+        .await;
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        while lock_waiters(&office.db.pool).await.1 == 0 {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the first thread's report waits for its thread's row");
+    // The other forty-nine report at once while it waits; none of them has to wait for it.
+    let advisory_waiting = Arc::new(std::sync::atomic::AtomicI64::new(0));
+    let sampler = {
+        let (pool, seen) = (office.db.pool.clone(), Arc::clone(&advisory_waiting));
+        tokio::spawn(async move {
+            loop {
+                let (advisory, _) = lock_waiters(&pool).await;
+                seen.fetch_max(advisory, std::sync::atomic::Ordering::Relaxed);
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+        })
+    };
+    let mut reports = office.app.app.link.reports();
+    let started = std::time::Instant::now();
+    for stream in &streams[1..] {
+        taken_in(owner.send(&office.app, stream, 1, &private_raw(1))).await;
+    }
+    // A transient measurement of the machine's environment comes in beside them.
+    let measurement = Eph {
+        stream: Stream::Env {
+            environment_id: office.environment,
+        }
+        .to_string(),
+        kind: "procs.snapshot".to_owned(),
+        at: office.app.clock.time(),
+        body: json!({"as_of":office.app.clock.time(),"processes":[]}),
+    };
+    taken_in(owner.frame(&office.app, UpFrame::Eph(measurement.clone()))).await;
+    let mut waiting: std::collections::HashMap<String, i64> = streams[1..]
+        .iter()
+        .map(|stream| (stream.to_string(), 1))
+        .collect();
+    owner
+        .acks(&mut waiting, std::time::Duration::from_secs(20))
+        .await;
+    let applied_in = started.elapsed();
+    eprintln!(
+        "{} of {} reports applied in {applied_in:?} beside a report that waits; advisory-lock waiters seen: {}",
+        THREADS - 1 - waiting.len(),
+        THREADS - 1,
+        advisory_waiting.load(std::sync::atomic::Ordering::Relaxed)
+    );
+    assert!(
+        waiting.is_empty(),
+        "{} reports of other threads waited for the one that waits for its thread",
+        waiting.len()
+    );
+    assert_eq!(
+        advisory_waiting.load(std::sync::atomic::Ordering::Relaxed),
+        0
+    );
+    let published = tokio::time::timeout(std::time::Duration::from_secs(10), reports.recv())
+        .await
+        .expect("the measurement of the environment is published while a thread's report waits")
+        .unwrap();
+    assert_eq!(published.eph, measurement);
+    // The held one goes on when its row is free, and every thread's stream stands at its report.
+    writing.rollback().await.unwrap();
+    owner.ack(&streams[0], 1).await;
+    // A second report from every thread at once: all are applied.
+    let started = std::time::Instant::now();
+    for stream in &streams {
+        taken_in(owner.send(&office.app, stream, 2, &private_raw(2))).await;
+    }
+    let mut waiting: std::collections::HashMap<String, i64> = streams
+        .iter()
+        .map(|stream| (stream.to_string(), 2))
+        .collect();
+    owner
+        .acks(&mut waiting, std::time::Duration::from_secs(20))
+        .await;
+    eprintln!(
+        "{} reports of {THREADS} threads applied in {:?}; advisory-lock waiters seen: {}",
+        THREADS - waiting.len(),
+        started.elapsed(),
+        advisory_waiting.load(std::sync::atomic::Ordering::Relaxed)
+    );
+    sampler.abort();
+    assert!(
+        waiting.is_empty(),
+        "{} reports were not applied",
+        waiting.len()
+    );
+    assert_eq!(
+        advisory_waiting.load(std::sync::atomic::Ordering::Relaxed),
+        0
+    );
+    for stream in &streams {
+        assert_eq!(office.cursor(office.owner, stream).await, Some(2));
+    }
+}
+#[cfg(any(test, feature = "test-support"))]
+#[doc(hidden)]
+pub fn __api_run_fifty_threads_of_one_machine_report_at_once_and_none_waits_for_another()
+-> ::futures::future::LocalBoxFuture<'static, ()> {
+    ::std::boxed::Box::pin(
+        self::fifty_threads_of_one_machine_report_at_once_and_none_waits_for_another(),
+    )
+}
+
+#[cfg(any(test, feature = "test-support"))]
+async fn threads_that_wait_for_their_rows_do_not_hold_the_machines_other_notices() {
+    let office = Office::with_pool(Some(28)).await;
+    office.partitions().await;
+    // As many threads as the machine's reports are applied at once, one more that has to wait for a place among
+    // them, and one that does not wait for its row.
+    let waiting = DELIVERIES_AT_ONCE;
+    let mut streams = Vec::new();
+    let mut threads = Vec::new();
+    for _ in 0..waiting + 2 {
+        let (thread, _, segment, _, _) = office.session().await;
+        threads.push(thread);
+        streams.push(Stream::Session {
+            thread_id: thread,
+            segment_id: segment,
+        });
+    }
+    let mut owner = Wire::new(&office.app.app.link, office.owner).await;
+    let mut reports = office.app.app.link.reports();
+    // A person's own write holds the rows of the first threads, so that their reports wait inside their transactions.
+    let mut writing = office.db.pool.begin().await.unwrap();
+    sqlx::query("SELECT node_id FROM threads WHERE node_id = ANY($1) FOR UPDATE")
+        .bind(&threads[..waiting])
+        .fetch_all(&mut *writing)
+        .await
+        .unwrap();
+    for stream in &streams[..waiting] {
+        taken_in(owner.send(&office.app, stream, 1, &private_raw(1))).await;
+    }
+    let held = i64::try_from(waiting).unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        while lock_waiters(&office.db.pool).await.1 < held {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("every report that may be applied at once waits for its thread's row");
+    // The next thread's report has no place until one of them ends; the thread after it has its row free; and a
+    // transient measurement of the machine's environment comes in after them.
+    taken_in(owner.send(&office.app, &streams[waiting], 1, &private_raw(1))).await;
+    taken_in(owner.send(&office.app, &streams[waiting + 1], 1, &private_raw(1))).await;
+    let measurement = Eph {
+        stream: Stream::Env {
+            environment_id: office.environment,
+        }
+        .to_string(),
+        kind: "procs.snapshot".to_owned(),
+        at: office.app.clock.time(),
+        body: json!({"as_of":office.app.clock.time(),"processes":[]}),
+    };
+    taken_in(owner.frame(&office.app, UpFrame::Eph(measurement.clone()))).await;
+    let published = tokio::time::timeout(std::time::Duration::from_secs(10), reports.recv())
+        .await
+        .expect("the machine's other notices are taken while its reports wait for their threads")
+        .unwrap();
+    assert_eq!(published.eph, measurement);
+    // The rows are free: every report is applied.
+    writing.rollback().await.unwrap();
+    let mut waiting: std::collections::HashMap<String, i64> = streams
+        .iter()
+        .map(|stream| (stream.to_string(), 1))
+        .collect();
+    owner
+        .acks(&mut waiting, std::time::Duration::from_secs(20))
+        .await;
+    assert!(
+        waiting.is_empty(),
+        "{} reports were not applied",
+        waiting.len()
+    );
+}
+#[cfg(any(test, feature = "test-support"))]
+#[doc(hidden)]
+pub fn __api_run_threads_that_wait_for_their_rows_do_not_hold_the_machines_other_notices()
+-> ::futures::future::LocalBoxFuture<'static, ()> {
+    ::std::boxed::Box::pin(
+        self::threads_that_wait_for_their_rows_do_not_hold_the_machines_other_notices(),
     )
 }

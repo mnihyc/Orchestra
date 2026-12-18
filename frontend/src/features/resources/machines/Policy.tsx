@@ -471,7 +471,7 @@ function MachineLimitsForReader({ machineId, bounds, id, title, lead, compact: _
   const applicable = policy.data.limits === null || policy.data.limits === undefined ? null : new Set(policy.data.limits.applicable_keys.map((entry) => entry.key));
   const keys = policy.data.keys.filter((entry) => (applicable === null || applicable.has(entry.key)) && entry.definition.sections.some((section)=>sections.includes(section)));
   if (keys.length === 0) return null;
-  const rows = (entries: readonly MachinePolicyKey[], visible: readonly MachinePolicyKey[]) => <ul data-policy-keys aria-label={title} className="flex max-h-(--list-max-height) flex-col divide-y divide-border rounded-lg border border-border bg-surface">
+  const rows = (entries: readonly MachinePolicyKey[], visible: readonly MachinePolicyKey[]) => <ul data-policy-keys aria-label={title} className="flex flex-col divide-y divide-border rounded-lg border border-border bg-surface">
     {entries.map((entry) => <Activity key={entry.key} mode={visible.includes(entry) ? 'visible' : 'hidden'}>{entry.key === 'exec.platform' && policy.data.platform_review !== undefined && policy.data.platform_review !== null
       ? <PlatformReviewRow machineId={machineId} review={policy.data.platform_review} entry={entry} program={policyProgram(policy.data)} windows={policy.data.machine.platform_os==='windows'} />
       : <PolicyRow limits={policy.data.limits} machineId={machineId} entry={entry} program={policyProgram(policy.data)} windows={policy.data.machine.platform_os==='windows'} editing={editors.edited.has(entry.key)} onEditingChange={editors.toggle} />}</Activity>)}

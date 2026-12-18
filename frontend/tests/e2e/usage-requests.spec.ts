@@ -1,7 +1,7 @@
 /** Requests pause, live arrivals, filters and turn navigation against the fake world. */
 import { expect, test } from '@playwright/test';
 import { scenario, signIn } from './support';
-const DOUBLE=`http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '41871'}`;
+const DOUBLE=`http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '31871'}`;
 
 test.beforeEach(async () => { await scenario(); });
 

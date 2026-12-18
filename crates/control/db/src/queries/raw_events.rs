@@ -421,6 +421,7 @@ async fn append_new(conn: &mut Conn, next: &NewRawEvent<'_>) -> Result<Option<i6
                 return Ok(n);
             }
             Err(error) => {
+                crate::pool::discard_attempt();
                 attempt.rollback().await?;
                 error
             }

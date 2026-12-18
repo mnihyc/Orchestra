@@ -14,3 +14,14 @@ export function useReadAgain(waiting: boolean, read: () => void, whileUpMs?: num
     return () => clearTimeout(timer);
   }, [waiting, whileUpMs]);
 }
+
+/** `read` is called once when the live connection comes back after it was up while the page was shown; the first connection is no return, and its subscription catches up by itself. */
+export function useReadWhenBack(connected: boolean, shown: boolean, read: () => void): void {
+  const was = useRef(connected);
+  const beenUp = useRef(false);
+  useEffect(() => {
+    if (connected && !was.current && beenUp.current && shown) read();
+    was.current = connected;
+    if (connected) beenUp.current = true;
+  }, [connected, shown, read]);
+}

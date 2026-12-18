@@ -299,7 +299,16 @@ pub async fn level(conn: &mut Conn, ask: &Query<'_>) -> Result<Vec<Row>, DbError
     // stand under Resources: its list is one statement without the place, document and chat branches, prepared on
     // the connection, so that the connection's statement cache keeps its plan from one list to the next.
     let resources = ask.parent == Some("resources");
-    Ok(sqlx::query_as(sqlx::AssertSqlSafe(statement(resources)))
+    // Planned for each of its first five calls on a connection, this statement spends about a hundred
+    // milliseconds a call planning against a few running (a new connection's first Providers page took
+    // five plans); in a transaction it asks for the one plan the connection then keeps, as the summaries do.
+    let was = if resources {
+        super::access::participation::one_plan(&mut *conn).await?
+    } else {
+        // The other levels are sent unnamed, each planned for its own parent and filters.
+        super::access::participation::values_plan(&mut *conn).await?
+    };
+    let found: Vec<Row> = sqlx::query_as(sqlx::AssertSqlSafe(statement(resources)))
         .persistent(resources)
         .bind(ask.user)
         .bind(ask.groups)
@@ -351,8 +360,10 @@ pub async fn level(conn: &mut Conn, ask: &Query<'_>) -> Result<Vec<Row>, DbError
         .bind(ask.navigation.show_archived)
         .bind(ask.navigation.hide_done)
         .bind(ask.navigation.keep)
-        .fetch_all(conn)
-        .await?)
+        .fetch_all(&mut *conn)
+        .await?;
+    super::access::participation::plan_back(conn, was).await?;
+    Ok(found)
 }
 
 /// The listing template; shared literal matching and ranking are inserted from source constants.

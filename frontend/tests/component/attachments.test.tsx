@@ -29,4 +29,16 @@ describe('attachment chips', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Remove screen.png' }));
     expect(remove).toHaveBeenCalledWith(0);
   });
+
+  it('shows an attached image as one compact row: a thumbnail of the control height beside its name, not a card', () => {
+    const parts: ContentPart[] = [{ type: 'image', blob: 'b'.repeat(64), name: 'red.png', media_type: 'image/png' }];
+    const { container } = show(<AttachmentChips parts={parts} onRemove={vi.fn()} destination={() => '→ .orch/attachments/red.png · when sent'} />);
+    const thumbnail = container.querySelector('[data-file-preview]');
+    expect(thumbnail).not.toBeNull();
+    // Not the 112 x 192 px card of a message's picture.
+    expect(thumbnail?.className).toContain('size-(--control-sm)');
+    expect(thumbnail?.className).not.toContain('h-28');
+    expect(container.querySelector('[data-file-attachment]')?.className).toContain('items-center');
+    expect(screen.getByText('red.png')).toBeInTheDocument();
+  });
 });

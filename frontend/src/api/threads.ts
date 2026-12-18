@@ -129,11 +129,14 @@ export async function fetchThreadSync(target: ThreadReadTarget, since: number | 
     const captured = threadWriter.beginRead(ref, client.session.getState().readerVersion);
     const opening = await readInThread(captured, async (readSignal) => {
       const landing = takeLandingThread(client.session.getState().userId, captured.scope.reader, id);
-      if (landing !== null && captured.scope.selection === null && !captured.scope.switched && !captured.scope.ready) return landing;
-      return ok(api.GET('/threads/{id}/opening', {
+      const first = captured.scope.selection === null && !captured.scope.switched && !captured.scope.ready;
+      if (landing !== null && first) return landing;
+      const ahead = first ? takeOpeningAskedAhead(client.session.getState().userId, captured.scope.reader, id) : null;
+      const ask = () => ok(api.GET('/threads/{id}/opening', {
         params: { path: { id }, query: { ...threadReadSelector(captured, false) } },
         signal: readSignal,
       }));
+      return ahead === null ? ask() : ahead.catch(ask);
     }, signal, true);
     if (opening.sync.thread.id !== id) throw new Error('The opening belongs to a different thread');
     if (!isCompleteThread(opening.sync.thread)) throw new Error('The opening did not carry a complete thread view');
@@ -419,6 +422,8 @@ export interface InputBody {
   bypass?: LimitBypassRequest;
   /** Worked in plan mode: the agent proposes a plan and changes nothing until somebody proceeds. */
   plan?: boolean;
+  /** The person's own saved draft held exactly this: the server drops it with the input. */
+  draftSent?: boolean;
 }
 
 /** Says something to the agent: queued, steered into the turn that runs, or sent over it. */
@@ -434,6 +439,7 @@ export function sendInput(target: ThreadReadTarget, body: InputBody): Promise<Th
         client_id: body.clientId,
         ...(body.bypass === undefined ? {} : { bypass: body.bypass }),
         ...(body.plan === true ? { plan: true } : {}),
+        ...(body.draftSent === true ? { draft_sent: true } : {}),
       },
     }),
   ), (reply) => [reply.input]);
@@ -625,6 +631,41 @@ export function resumeAutomatic(id: string, field: 'title' | 'tags', action: 're
 }
 
 // ---------------------------------------------------------------- making a thread
+
+/** The threads this page has just made, until the page that opens one takes it: what the answer to a creation says (the environment the thread
+ * runs in) is what the first reads of the new thread's page would otherwise learn only from the opening, a stage later. */
+const made = new Map<string, Thread>();
+
+/** The openings of the threads made here, asked as their creation was answered, until the page that opens one takes the answer. */
+const askedAhead = new Map<string, { user: string | null; reader: number | undefined; opening: Promise<ThreadOpening> }>();
+
+/**
+ * Remembers a thread this page has just made and asks its opening at once. The page that opens it is drawn only after the dialog that made it
+ * has gone and the screen's first drawing is done (the better part of half a second of the main thread), and asked its opening after that: the
+ * opening, which is the page's whole first wait, goes out as the creation is answered and the page takes its answer.
+ */
+export function rememberMadeThread(thread: Thread): void {
+  made.set(thread.id, thread);
+  const { userId, readerVersion } = client.session.getState();
+  const opening = ok(api.GET('/threads/{id}/opening', { params: { path: { id: thread.id }, query: {} } }));
+  // A failed ask is the page's to say: it asks again itself.
+  opening.catch(() => undefined);
+  askedAhead.set(thread.id, { user: userId, reader: readerVersion, opening });
+}
+
+/** The opening asked ahead for a thread made here, once, if it was asked for this reader. */
+function takeOpeningAskedAhead(user: string | null, reader: number | undefined, id: string): Promise<ThreadOpening> | null {
+  const held = askedAhead.get(id);
+  askedAhead.delete(id);
+  return held?.user === user && held.reader === reader ? held.opening : null;
+}
+
+/** The thread made here with this id, once: the page that opens it asks the reads that its answer already lets it ask. */
+export function takeMadeThread(id: string): Thread | undefined {
+  const thread = made.get(id);
+  made.delete(id);
+  return thread;
+}
 
 /** Makes a thread in a topic. The key of the act is made once, when the person acts. */
 export function createThread(topicId: string, body: CreateThread, key: string): Promise<Thread> {

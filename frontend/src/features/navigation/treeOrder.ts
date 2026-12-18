@@ -11,7 +11,7 @@ import { useMemo } from 'react';
 import { meStateKey, meStateQuery, setMeState } from '@/api/personal';
 import { putSetting, settingsQuery } from '@/api/settings';
 import { record } from '@/features/onboarding/state';
-import { useOrgTree } from '@/realtime/stores/tree';
+import { useOrgStructure } from '@/realtime/stores/tree';
 
 export type OrderBy = 'custom' | 'newest' | 'changed' | 'name';
 
@@ -75,7 +75,8 @@ export function arranged(order: readonly string[], moved: string, before: string
 export function useTreeOrder(orgId: string | null, shown = true) {
   const client = useQueryClient();
   const state = useQuery(meStateQuery);
-  const tree = useOrgTree(orgId);
+  // Whether the tree has loaded and the order it reports are of its structure: a thread's state changing is none of it.
+  const tree = useOrgStructure(orgId);
   // The visible tree's first page supplies the same native settings, before its rows are published.
   const settings = useQuery({ ...settingsQuery(orgId ?? ''), enabled: shown && orgId !== null && tree.loaded, retry: false });
   // One object while nothing it is made from changes: the tree is laid out again only when the order changes.

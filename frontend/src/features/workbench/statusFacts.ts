@@ -1,7 +1,7 @@
 /** Human words for thread status facts, including observations whose protocol reason must stay out of the screen. */
 import type { TFunction } from 'i18next';
 import type { CapStatus, GitStatus, Thread } from '@/generated/api-types';
-import { isolationToolWords } from '@/features/resources/executorNames';
+import { isolationToolWords, leavesCredential } from '@/features/resources/executorNames';
 import { currentLocale } from '@/i18n';
 import { formatDateTime, type TimeContext } from '@/lib/time';
 
@@ -32,7 +32,7 @@ export function isolationWords(thread: Pick<Thread, 'binding' | 'environment' | 
     noShared && isolation.orch_tools.reason !== null ? t(`thread.isolation.noShared.${isolation.orch_tools.reason}`, { agent: binding.agent.name, environment: thread.environment?.name ?? '', thread: thread.name }) : null,
   ].filter((line): line is string => line !== null).join(' ');
   return { label: t(`thread.isolation.type.${isolation.type}`),
-    hint, warning: ['credential_shared', 'handed_over', 'together'].includes(isolation.type) || noShared };
+    hint, warning: leavesCredential(isolation.type) || noShared };
 }
 
 /** The server classifies a near cap; use that classification rather than inventing another threshold. */

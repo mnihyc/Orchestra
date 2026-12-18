@@ -40,6 +40,8 @@ pub(super) enum Authority<'a> {
     Recovery {
         input_id: Id,
         callers: &'a crate::inputs::InputCallers,
+        /// The accepted member of a model pool that the switch goes to, when it was chosen by one.
+        pool: Option<&'a crate::calls::InputPool>,
     },
 }
 
@@ -198,42 +200,22 @@ pub(super) async fn confirmed(
                 }),
             None,
         ),
-        Authority::Recovery { input_id, callers } => {
+        Authority::Recovery {
+            input_id,
+            callers,
+            pool,
+        } => {
             if !recovery_shape_matches(recipe, thread, reach) {
                 return Err(EngineError::unreadable(
                     "the input recovery changed its bounded switch shape",
                 ));
             }
-            let active = crate::calls::read_root(
-                conn,
-                thread.node_id,
-                orch_provider_contract::calls::Purpose::Agent,
-                thread.node_id,
-            )
-            .await?
-            .filter(|row| {
-                row.state == "switching"
-                    && row.context.get("input_id") == Some(&serde_json::json!(input_id))
-            });
-            let candidate = active
-                .as_ref()
-                .and_then(|row| row.context.get("candidate"))
-                .cloned()
-                .map(serde_json::from_value::<crate::calls::SelectedCandidate>)
-                .transpose()?;
-            let pool_choice = match candidate.filter(|candidate| {
-                matches!(
-                    candidate.intent.target,
-                    orch_provider_contract::pools::Target::Pool { .. }
-                )
-            }) {
-                Some(candidate)
-                    if candidate.provider_id == recipe.forkplan.to.provider.id
-                        && candidate.model == recipe.forkplan.to.model =>
+            let pool_choice = match pool {
+                Some(accepted)
+                    if accepted.provider == recipe.forkplan.to.provider.id
+                        && accepted.model == recipe.forkplan.to.model =>
                 {
-                    Some(candidate.choice_id.ok_or_else(|| {
-                        EngineError::unreadable("the recovery switch has no accepted pool choice")
-                    })?)
+                    Some(accepted.choice)
                 }
                 Some(_) => {
                     return Err(EngineError::unreadable(
@@ -400,6 +382,38 @@ async fn environment_manager(
     }
     Ok(access
         .environment_manage(conn, principal.user(), environment)
+        .await
+        .map_err(EngineError::from)?
+        .is_allowed())
+}
+
+/// Whether the person may put another thread in the environment: what starting a thread there asks (`environment.use`).
+async fn environment_user(
+    conn: &mut orch_db::Conn,
+    access: &dyn crate::access::ResourceAccess,
+    principal: &Principal,
+    environment: Id,
+    work: Option<Id>,
+) -> Result<bool, Stop> {
+    if !principal.caller().permits(Permission::EnvironmentUse) {
+        return Ok(false);
+    }
+    if principal.caller().grant().is_some() {
+        let path: Option<Vec<Id>> = sqlx::query_scalar(
+            "SELECT n.path FROM environments e JOIN nodes n
+            ON n.id=COALESCE($2,e.home_node_id) WHERE e.id=$1",
+        )
+        .bind(environment)
+        .bind(work)
+        .fetch_optional(&mut *conn)
+        .await
+        .map_err(orch_db::DbError::from)?;
+        if !principal.caller().reaches(path.as_deref()) {
+            return Ok(false);
+        }
+    }
+    Ok(access
+        .environment_place(conn, principal.user(), environment)
         .await
         .map_err(EngineError::from)?
         .is_allowed())
@@ -937,7 +951,7 @@ pub(super) async fn authorize_on(
         let directory_changes = recipe.forkplan.to.directory != thread.workspace_dir;
         if recipe.result != ForkResult::Replace
             && !moving
-            && !environment_manager(
+            && !environment_user(
                 conn,
                 access,
                 principal,

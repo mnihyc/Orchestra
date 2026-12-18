@@ -54,7 +54,7 @@ for (const locale of ['en', 'zh-CN'] as const) for (const theme of ['light', 'da
     const report = sandboxReadiness(native.value, native.value.machine);
     // The native resource projection is also delivered by the personal feed;
     // supply its report at the fixture source so every authorized transport agrees.
-    const supplied = await fetch(`http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '41871'}/__double/resources/environment-readiness`, {
+    const supplied = await fetch(`http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '31871'}/__double/resources/environment-readiness`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ environment_id: native.value.id, readiness: report }),
     });
@@ -65,7 +65,8 @@ for (const locale of ['en', 'zh-CN'] as const) for (const theme of ['light', 'da
     await expect(notice).toBeVisible();
     await expect(notice.getByRole('link', { name: caption('@sandboxReadiness.openEnvironment', locale), exact: true })).toHaveCount(0);
     await notice.getByRole('button', { name: caption('@help.hint.label', locale).replace('{{term}}', title), exact: true }).click();
-    await expect(page.getByRole('dialog', { name: title, exact: true })).toContainText(caption('@sandboxReadiness.modes.workspace.name', locale));
+    // The explanation names the environment itself, as it was named, in either language.
+    await expect(page.getByRole('dialog', { name: title, exact: true })).toContainText(native.value.name);
     await page.keyboard.press('Escape');
     await page.screenshot({ path: info.outputPath('environment-native-readiness.png') });
     await notice.getByRole('button', { name: caption('@change.env.menu.move', locale), exact: true }).click();

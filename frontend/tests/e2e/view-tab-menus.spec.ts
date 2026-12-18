@@ -20,11 +20,20 @@ for (const width of [400, 1440]) for (const theme of ['light', 'dark'] as const)
     const strip = page.getByRole('tablist', { name: 'Main area', exact: true });
     const selected = strip.getByRole('tab', { selected: true });
     const qualifiedCaption = 'Main thread · Fix login';
+    // A phone reads no tree, so no second thread of the name is known there: its caption stays the thread's own name.
+    const caption = width === 400 ? 'Main thread' : qualifiedCaption;
     if (width === 400) {
       await expect(page.getByRole('tree', { name: 'Organizations, projects, topics and threads', exact: true, includeHidden: true })).toHaveCount(0);
       expect(requests.filter((request) => request === `GET /api/v1/orgs/${ACME.org}/tree`)).toEqual([]);
     }
-    await expect(selected).toHaveText(width === 400 ? 'Main thread' : qualifiedCaption);
+    if (width !== 400) {
+      // The bar loads the threads of a topic when the topic is opened, and a caption says where its thread lies only where another thread
+      // of the same name is known (bounded tree pages): open the topic that holds the second Main thread.
+      const other = page.getByRole('tree', { name: 'Organizations, projects, topics and threads', exact: true }).getByRole('treeitem', { name: /Upgrade deps/ }).first();
+      await other.focus(); await page.keyboard.press('ArrowRight');
+      await expect(page.getByRole('tree', { name: 'Organizations, projects, topics and threads', exact: true }).getByText('Main thread', { exact: true })).toHaveCount(2);
+    }
+    await expect(selected).toHaveText(caption);
     const longCaption = await selected.locator('[data-view-tab-title]').evaluate((element) => {
       const previous = element.textContent;
       try {
@@ -53,9 +62,9 @@ for (const width of [400, 1440]) for (const theme of ['light', 'dark'] as const)
     } else await tab.click();
     await expect(tab).toHaveAttribute('aria-selected', 'true');
     await expect(page).toHaveURL((url) => url.pathname === `/thread/${ACME.mainThread}`);
-    await expect(tab).toHaveText(qualifiedCaption);
+    await expect(tab).toHaveText(caption);
     const pointer = tab.locator('..').locator('button[aria-hidden="true"]');
-    const menuLabel = `Menu of ${qualifiedCaption}`;
+    const menuLabel = `Menu of ${caption}`;
     await expect(pointer).toHaveAttribute('aria-label', menuLabel);
 
     await tab.focus();

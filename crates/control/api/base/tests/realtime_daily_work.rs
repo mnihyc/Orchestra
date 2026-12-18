@@ -302,6 +302,7 @@ async fn a_new_thread_enters_the_existing_tree_from_its_create_route() {
                 agent_id: rig.agent,
                 provider_id: rig.provider,
                 arrangement: None,
+                pool_id: None,
             }),
             model: Some(MODEL.into()),
             environment: Some(EnvironmentChoice::Use(rig.environment)),

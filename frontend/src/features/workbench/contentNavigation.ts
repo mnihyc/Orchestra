@@ -1,11 +1,12 @@
 /** Resource opens use the one workbench store and the one application router. */
-import { allTabs, findTab, mapGroups, setTabTarget } from './layout';
+import { allTabs, findTab, mapGroups, setTabTarget, type Tab } from './layout';
 import { contentAddress, contentHref, contentLocation, contentTab, parseContentAddress, parsePageAddress, sameContentResource, type ContentLocation } from './contentAddress';
 import { sidebarChoices } from '@/features/navigation/preferences';
 import { captureViewAction } from './lossActions';
 import { pageDestination, locatePage } from './pageTargets';
 import { mark } from '@/lib/marks';
 import { startPageReads } from './pageReads';
+import { isResourceListRoute } from '@/lib/listState';
 import { useWorkbench } from './store';
 
 export type ContentHistory = 'push' | 'replace' | 'none';
@@ -28,6 +29,14 @@ export function selectContentTab(id: string): void {
   startPageReads(tab);
   const href = contentAddress(tab);
   if (href !== null) navigator?.(id, href, true);
+}
+
+/** A list of resources opened by its bare address is the list as the tab that already shows it holds it: its search, filters and order are that tab's own, and the open only brings it forward. */
+function keepsListState(shown: Tab, opened: ContentLocation): boolean {
+  const wanted = opened.view === 'page' ? parsePageAddress(opened.href) : null;
+  if (wanted === null || !isResourceListRoute(wanted.route) || Object.keys(wanted.search).length > 0 || wanted.hash !== '') return false;
+  const href = contentAddress(shown), now = href === null ? null : parsePageAddress(href);
+  return now !== null && now.route === wanted.route && now.pathname === wanted.pathname;
 }
 
 export function openContent(address: string | ContentLocation, mode: 'normal' | 'new' | 'beside' = 'normal', history: ContentHistory = 'none'): string | null {
@@ -69,7 +78,7 @@ export function openContent(address: string | ContentLocation, mode: 'normal' | 
   let id: string;
   if (existing !== undefined) {
     id = existing.id;
-    if (contentAddress(existing) !== contentHref(parsed)) state.change((layout) => setTabTarget(layout, id, target.of));
+    if (contentAddress(existing) !== contentHref(parsed) && !keepsListState(existing, parsed)) state.change((layout) => setTabTarget(layout, id, target.of));
     state.focus(id);
   } else id = state.openTab(target.view, target.of, mode);
   const current = findTab(useWorkbench.getState().layout, id);

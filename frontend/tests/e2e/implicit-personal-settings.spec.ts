@@ -77,6 +77,8 @@ for (const locale of ['en', 'zh-CN'] as const) for (const theme of ['light', 'da
   test(`inherited personal skills stay factual in Knowledge ${locale}/${theme}/${width}`, async ({ page, request }, info) => {
     await scenario(); await language(page, request, locale, theme);
     await page.setViewportSize({ width, height: 900 }); await page.emulateMedia({ colorScheme: theme });
+    // The case answers the thread's knowledge read itself: the page asks it by itself, not with its session.
+    await readsOneByOne(page);
     let phase: 'visible' | 'private' | 'unavailable' | 'allowed' = 'visible';
     let reads = 0;
     const policies = (): PersonalSkillsPolicyView => phase === 'visible'

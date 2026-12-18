@@ -21,8 +21,14 @@ import tomllib
 # on a hosted runner; the remaining packages are balanced by test-target count.
 # Eight API shards: with six, every API shard ended its run with 1-4 GB of its runner's 145 GB disk left,
 # and the 100,000-thread scale case ran PostgreSQL out of space.
-PARTS = {"api": ("orch-api-core", 8), "engine": ("orch-engine", 3)}
+# Two database shards: the programs of orch-db that seed a million rows or a hundred thousand imports run for an hour
+# on a slow hosted runner, and with the other packages' tests they filled a shard of three hours (2026-12-17).
+PARTS = {"api": ("orch-api-core", 8), "db": ("orch-db", 2), "engine": ("orch-engine", 3)}
 OTHER_SHARDS = 4
+# A shard of the API package selects about 67 test programs of about 1.2 GB each: built at once they took 93 GB of
+# the runner's 145 GB, and with the database of the scale cases a shard filled its disk (2026-12-08). The selected
+# programs are built and run this many at a time, and each is removed once it has run.
+PROGRAMS_AT_ONCE = 12
 # Completed scale binaries take up to 30 minutes on hosted runners. Leave 50%
 # headroom while bounding a single hang within the 180-minute shard budget.
 DEFAULT_BINARY_TIMEOUT_SECONDS = 45 * 60
@@ -101,12 +107,16 @@ def execution_plan(metadata, shard):
     build = selected[0][:]
     after = []
     if shard.startswith("rest-"):
-        assigned = {build[i + 1] for i, argument in enumerate(build[:-1]) if argument == "-p"}
-        docs = [package["name"] for package in metadata["packages"]
-                if package["name"] in assigned and any(target["doctest"] for target in package["targets"])]
+        assigned = [build[i + 1] for i, argument in enumerate(build[:-1]) if argument == "-p"]
+        docs = {package["name"] for package in metadata["packages"]
+                if package["name"] in assigned and any(target["doctest"] for target in package["targets"])}
         if docs:
+            # The documentation tests name the same packages as the build, not only those that have some:
+            # Cargo resolves the features of the shared libraries (serde_json, sqlx, tokio, ...) from the packages
+            # selected, and a smaller selection resolved them differently, so that the documentation run built the
+            # whole workspace and its libraries a second time (24 to 30 minutes of a rest shard).
             doc = ["cargo", "test", "--locked", "--no-fail-fast"]
-            for package in docs:
+            for package in assigned:
                 doc += ["-p", package]
             after.append(doc + ["--doc"])
     elif len(selected) > 1:
@@ -116,6 +126,31 @@ def execution_plan(metadata, shard):
         after.append(selected[2])
     # cargo test takes no --keep-going (cargo build does); --no-fail-fast runs every test binary that builds.
     return build + ["--no-run", "--message-format=json"], after
+
+
+def build_parts(build, size=PROGRAMS_AT_ONCE):
+    """Split a build that selects test programs by name into builds of at most `size` programs each.
+
+    The first part keeps the package's own unit, binary and example targets; every part keeps the other flags.
+    A build that selects no program by name (whole packages) stays one part."""
+    tests, rest, own = [], [], []
+    index = 0
+    while index < len(build):
+        flag = build[index]
+        if flag == "--test" and index + 1 < len(build):
+            tests.append(build[index + 1])
+            index += 2
+            continue
+        (own if flag in ("--lib", "--bins", "--examples") else rest).append(flag)
+        index += 1
+    if not tests:
+        return [build]
+    split = rest.index("--no-run") if "--no-run" in rest else len(rest)
+    parts = []
+    for start in range(0, len(tests), size):
+        selected = [word for name in tests[start:start + size] for word in ("--test", name)]
+        parts.append(rest[:split] + selected + (own if start == 0 else []) + rest[split:])
+    return parts
 
 
 def custom_harness(package, target):
@@ -395,14 +430,24 @@ def main():
                          check=True, capture_output=True, text=True).stdout
     metadata = json.loads(raw)
     build, after = execution_plan(metadata, args.shard)
-    code, binaries, scripts, programs = build_binaries(metadata, args.shard, build)
-    failed = code != 0
     rustlib = subprocess.run([os.environ.get("RUSTC", "rustc"), "--print", "target-libdir"],
                              check=True, capture_output=True, text=True).stdout.strip()
     print(f"Each test binary has a {args.binary_timeout_seconds:g}s limit.", flush=True)
-    for binary in binaries:
-        if not run_binary(binary, metadata, scripts, programs, rustlib, args.binary_timeout_seconds):
-            failed = True
+    failed = False
+    scripts, programs = {}, {}
+    for part in build_parts(build):
+        code, binaries, built_scripts, built_programs = build_binaries(metadata, args.shard, part)
+        failed = failed or code != 0
+        # Programs and build-script facts of an earlier part stay usable by the test programs of a later one.
+        scripts.update(built_scripts)
+        for package, named in built_programs.items():
+            programs.setdefault(package, {}).update(named)
+        for binary in binaries:
+            if not run_binary(binary, metadata, scripts, programs, rustlib, args.binary_timeout_seconds):
+                failed = True
+            # A test program that has run is not needed again: its place on the disk goes to the next part's.
+            if binary.get("harness") and binary.get("target", {}).get("kind") == ["test"]:
+                Path(binary["executable"]).unlink(missing_ok=True)
     for command in after:
         print("+", " ".join(command), flush=True)
         if subprocess.run(command, check=False).returncode:
