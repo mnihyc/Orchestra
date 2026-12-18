@@ -48,12 +48,7 @@ pub(super) async fn holder_sets(
     system: bool,
 ) -> Result<Arc<HolderSets>, Error> {
     let key = (user, system);
-    let found = KEPT
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .get(&key)
-        .filter(|found| found.made.elapsed() < LONGEST && found.sets.stamp.covers(now.get()))
-        .cloned();
+    let found = kept_for(key, now);
     let Some(sets) = kept::holder_sets(
         conn,
         user,
@@ -63,14 +58,66 @@ pub(super) async fn holder_sets(
     )
     .await?
     else {
-        // The database says the kept sets still hold; there are kept sets, since only they can hold.
-        return match found {
-            Some(found) => Ok(Arc::clone(&found.sets)),
-            None => Err(Error::Db(orch_db::DbError::Rule {
-                constraint: "kept_holder_sets".into(),
-            })),
-        };
+        return held(found);
     };
+    Ok(keep(key, sets))
+}
+
+/// [`holder_sets`] of several people at once, in one statement however many they are: the kept sets of those whose sets
+/// still hold, the others worked out together now. The answers are in the order of `asked` (a person and whether
+/// their flag of system admin counts).
+pub(super) async fn holder_sets_many(
+    conn: &mut Conn,
+    asked: &[(Id, bool)],
+    now: Time,
+) -> Result<Vec<Arc<HolderSets>>, Error> {
+    let found: Vec<_> = asked.iter().map(|key| kept_for(*key, now)).collect();
+    let sets = kept::holder_sets_many(
+        conn,
+        now.get(),
+        asked
+            .iter()
+            .zip(&found)
+            .map(|((user, system), found)| kept::Asked {
+                user: *user,
+                system: *system,
+                kept: found.as_ref().map(|found| found.sets.stamp.clone()),
+            })
+            .collect(),
+    )
+    .await?;
+    asked
+        .iter()
+        .zip(found)
+        .zip(sets)
+        .map(|((key, found), sets)| match sets {
+            Some(sets) => Ok(keep(*key, sets)),
+            None => held(found),
+        })
+        .collect()
+}
+
+/// What is kept for `key` that may still hold at `now`.
+fn kept_for(key: (Id, bool), now: Time) -> Option<Arc<Kept>> {
+    KEPT.lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .get(&key)
+        .filter(|found| found.made.elapsed() < LONGEST && found.sets.stamp.covers(now.get()))
+        .cloned()
+}
+
+/// The kept sets the database says still hold; there are kept sets, since only they can hold.
+fn held(found: Option<Arc<Kept>>) -> Result<Arc<HolderSets>, Error> {
+    match found {
+        Some(found) => Ok(Arc::clone(&found.sets)),
+        None => Err(Error::Db(orch_db::DbError::Rule {
+            constraint: "kept_holder_sets".into(),
+        })),
+    }
+}
+
+/// Keeps `sets` for `key` when they may be used by other requests, and hands them back.
+fn keep(key: (Id, bool), sets: HolderSets) -> Arc<HolderSets> {
     let sets = Arc::new(sets);
     if sets.stamp.keepable() {
         let mut all = KEPT.lock().unwrap_or_else(PoisonError::into_inner);
@@ -88,7 +135,7 @@ pub(super) async fn holder_sets(
             }),
         );
     }
-    Ok(sets)
+    sets
 }
 
 #[cfg(test)]
@@ -560,6 +607,67 @@ mod tests {
         assert!(
             after.viewers.contains(&s.topic),
             "the kept set does not hold for it"
+        );
+    }
+    /// What the cache gives several people asked together: for each, the sets worked out afresh.
+    async fn same_together(
+        conn: &mut Conn,
+        asked: &[(Id, bool)],
+        now: Time,
+        step: &str,
+    ) -> Vec<Arc<HolderSets>> {
+        let together = holder_sets_many(conn, asked, now).await.unwrap();
+        assert_eq!(together.len(), asked.len(), "{step}");
+        for ((person, _), sets) in asked.iter().zip(&together) {
+            let (groups, viewers) = afresh(conn, *person, now).await;
+            assert_eq!(sets.groups, groups, "{step}: groups of {person}");
+            assert_eq!(
+                sets.viewers, viewers,
+                "{step}: places of viewing of {person}"
+            );
+        }
+        together
+    }
+
+    #[tokio::test]
+    async fn people_asked_together_are_given_what_each_is_given_alone_and_what_still_holds_is_kept()
+    {
+        let s = scene().await;
+        let mut conn = s.test.pool.acquire().await.unwrap();
+        add_to_group(&mut conn, s.group, s.bo).await.unwrap();
+        let asked = [(s.bo, false), (s.cy, false), (s.bo, true)];
+        let first = same_together(&mut conn, &asked, s.now, "first").await;
+        assert_eq!(first[0].groups, [s.group]);
+        assert!(first[1].groups.is_empty());
+        assert!(first[1].viewers.contains(&s.topic));
+        let kept = kept_of(s.bo).expect("what is worked out outside a writing transaction is kept");
+        assert!(kept_of(s.cy).is_some());
+
+        // Nothing changed: the sets kept for every one of them hold, and are the ones given.
+        let again = same_together(&mut conn, &asked, s.now, "again").await;
+        assert!(
+            Arc::ptr_eq(&again[0], &kept.sets),
+            "what holds is used again"
+        );
+        assert!(
+            Arc::ptr_eq(&kept, &kept_of(s.bo).unwrap()),
+            "and is kept as it was"
+        );
+
+        // A change of what a set comes from is seen by the check of them all, and only the sets it touches differ.
+        add_to_group(&mut conn, s.other, s.cy).await.unwrap();
+        let changed = same_together(&mut conn, &asked, s.now, "after a change").await;
+        assert_eq!(changed[1].groups, [s.other]);
+        assert_eq!(changed[0].groups, [s.group]);
+
+        // The same person asked once alone and once among others is given the same sets.
+        let alone = same_together(&mut conn, &[(s.cy, false)], s.now, "alone").await;
+        assert_eq!(alone[0].groups, changed[1].groups);
+        assert!(
+            holder_sets_many(&mut conn, &[], s.now)
+                .await
+                .unwrap()
+                .is_empty()
         );
     }
 }

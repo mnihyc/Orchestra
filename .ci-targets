@@ -1,0 +1,4 @@
+test -p orch-authz
+test -p orch-api-core --test request_cost --test nodes_lists --test thread_environment_readers
+test -p orch-api-core --test binding_options
+clippy

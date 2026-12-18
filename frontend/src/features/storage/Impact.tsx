@@ -77,7 +77,8 @@ function ApplicationCount({group,complete}:{group:ResourceApplicationGroup;compl
   const label=group.when==='now'&&group.object_kind==='thread'?t('resourceImpact.application.nowThreads',values)
     :group.when==='before_next_turn'&&group.object_kind==='thread'?t('resourceImpact.application.nextTurnThreads',values)
     :group.when==='updated'&&group.object_kind==='environment'?t('resourceImpact.application.updatedEnvironments',values)
-    :group.when==='updated'&&group.object_kind==='provider'?t('resourceImpact.application.updatedProviders',values):null;
+    :group.when==='updated'&&group.object_kind==='provider'?t('resourceImpact.application.updatedProviders',values)
+    :group.when==='when_made'&&group.object_kind==='environment'?t('resourceImpact.application.madeEnvironments',values):null;
   if(label===null||group.count===0)return null;
   const ids=group.apply_targets.filter((target)=>target.kind===group.object_kind).map((target)=>target.id);
   const apply=()=>{
@@ -86,17 +87,23 @@ function ApplicationCount({group,complete}:{group:ResourceApplicationGroup;compl
     else if(group.object_kind==='provider')openChange({kind:'providers',ids},{kind:'update'});
   };
   return <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-sm text-text-muted tabular-nums">
-    <DetailCard label={label} content={()=><ImpactNames group={group}/>}><span className="underline decoration-dotted underline-offset-4">{label}</span></DetailCard>
+    {group.visible.length===0 ? <span>{label}</span>
+      : <DetailCard label={label} content={()=><ImpactNames group={group}/>}><span className="underline decoration-dotted underline-offset-4">{label}</span></DetailCard>}
     {group.apply!==null&&<Button size="sm" variant="ghost" blocked={ids.length===0} reason={ids.length===0?t('resources.act.manageRequired'):undefined} onClick={apply}>{t('change.env.menu.update')}</Button>}
   </span>;
 }
 
-export function ApplicationCounts({impact,kind='change'}:{impact:ResourceImpact;kind?:'change'|'disable'|'enable'|'delete'}) {
+/** The groups of one read, by when each reaches the work: a resource's impact and a setting's reach give the same ones. `inline` sets them side by side, as the line beside a saved value does. */
+export function ApplicationGroups({applications,complete,kind='change',inline=false}:{applications:ResourceApplicationGroup[];complete:boolean;kind?:'change'|'disable'|'enable'|'delete';inline?:boolean}) {
   const {t}=useTranslation();
-  return <div className="flex min-w-0 flex-col gap-1">
-    {!impact.application_complete&&<span role="status" className="text-sm text-text-muted">{t('resourceImpact.applicationIncomplete')}</span>}
-    {impact.applications.filter((group)=>group.when!=='now'||kind==='disable'||kind==='delete').map((group)=><ApplicationCount key={`${group.when}:${group.object_kind}`} group={group} complete={impact.application_complete}/>)}
+  return <div className={inline?'flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1':'flex min-w-0 flex-col gap-1'}>
+    {!complete&&<span role="status" className="text-sm text-text-muted">{t('resourceImpact.applicationIncomplete')}</span>}
+    {applications.filter((group)=>group.when!=='now'||kind==='disable'||kind==='delete').map((group)=><ApplicationCount key={`${group.when}:${group.object_kind}`} group={group} complete={complete}/>)}
   </div>;
+}
+
+export function ApplicationCounts({impact,kind='change'}:{impact:ResourceImpact;kind?:'change'|'disable'|'enable'|'delete'}) {
+  return <ApplicationGroups applications={impact.applications} complete={impact.application_complete} kind={kind}/>;
 }
 
 export function ApplicationPreview({read,kind='change'}:{read:UseQueryResult<ResourceImpact>;kind?:'change'|'disable'|'enable'|'delete'}) {

@@ -9,7 +9,7 @@
 //! A closed lease is not forgotten at once: its totals are still the answer to a `lease.close` that comes
 //! again, and a request that runs under it is refused as one under a closed lease and not as one under none.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use orch_agent_contract::events::TokenUsage;
@@ -17,8 +17,10 @@ use orch_api_contract::usage::RequestTiming;
 use orch_link_contract::commands::{
     JOURNAL_KEEP_HOURS, LeaseMode, LeaseOpen, LeaseUsageGroup, MachineKey,
 };
+use orch_provider_contract::models::ModelParameters;
 use orch_types::{Id, Json, Time};
 use serde::{Deserialize, Serialize};
+use serde_json::value::RawValue;
 
 use crate::credentials::SecretStore;
 use crate::usage::{Allowance, AllowanceError, Totals, growth};
@@ -50,12 +52,113 @@ struct State {
 
 const RECORD_PREFIX: &str = "lease-";
 
-#[derive(Serialize, Deserialize)]
+#[derive(Deserialize)]
 struct SavedLease {
     version: u32,
     opened_at: Time,
     request: LeaseOpen,
     state: State,
+}
+
+/// The same record as [`SavedLease`], written from what the lease holds: the model ceilings are written from their
+/// text and never built into a tree.
+#[derive(Serialize)]
+struct SavingLease<'a> {
+    version: u32,
+    opened_at: Time,
+    request: SavingOpen<'a>,
+    state: &'a State,
+}
+
+#[derive(Serialize)]
+struct SavingOpen<'a> {
+    #[serde(flatten)]
+    open: &'a LeaseOpen,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    model_parameters: Option<&'a Ceilings>,
+}
+
+/// One model's ceilings as a lease holds them: its own members, and the native-tool declarations, which are equal
+/// for most models of a provider, as text kept once for all that carry the same.
+#[derive(Debug)]
+struct Held {
+    own: serde_json::Map<String, Json>,
+    tools: Option<Arc<NativeText>>,
+}
+
+/// The text of a set of native-tool declarations (a JSON object).
+#[derive(Debug)]
+struct NativeText(Box<RawValue>);
+
+/// What a lease holds of the provider ceilings frozen for its turn, for each model it allows.
+#[derive(Debug, Default)]
+struct Ceilings {
+    models: BTreeMap<String, Held>,
+}
+
+impl Ceilings {
+    /// Takes the ceilings of `models` apart: equal declarations are kept once.
+    fn held(models: &BTreeMap<String, ModelParameters>) -> Result<Self, serde_json::Error> {
+        let mut kept: HashMap<String, Arc<NativeText>> = HashMap::new();
+        let mut held = BTreeMap::new();
+        for (name, parameters) in models {
+            let tools = if parameters.native_tools.is_empty() {
+                None
+            } else {
+                let text = serde_json::to_string(&parameters.native_tools)?;
+                match kept.get(&text) {
+                    Some(shared) => Some(Arc::clone(shared)),
+                    None => {
+                        let shared = Arc::new(NativeText(RawValue::from_string(text.clone())?));
+                        kept.insert(text, Arc::clone(&shared));
+                        Some(shared)
+                    }
+                }
+            };
+            let mut own = match serde_json::to_value(parameters)? {
+                Json::Object(members) => members,
+                _ => serde_json::Map::new(),
+            };
+            own.remove("native_tools");
+            held.insert(name.clone(), Held { own, tools });
+        }
+        Ok(Self { models: held })
+    }
+
+    /// The ceilings of one model, built again from what is held.
+    fn get(&self, model: &str) -> Option<ModelParameters> {
+        let held = self.models.get(model)?;
+        let mut parameters: ModelParameters =
+            serde_json::from_value(Json::Object(held.own.clone())).ok()?;
+        if let Some(tools) = &held.tools {
+            parameters.native_tools = serde_json::from_str(tools.0.get()).ok()?;
+        }
+        Some(parameters)
+    }
+}
+
+impl Serialize for Ceilings {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeMap;
+        struct One<'a>(&'a Held);
+        impl Serialize for One<'_> {
+            fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+                let mut map = serializer.serialize_map(None)?;
+                for (key, value) in &self.0.own {
+                    map.serialize_entry(key, value)?;
+                }
+                if let Some(tools) = &self.0.tools {
+                    map.serialize_entry("native_tools", &*tools.0)?;
+                }
+                map.end()
+            }
+        }
+        let mut map = serializer.serialize_map(Some(self.models.len()))?;
+        for (name, held) in &self.models {
+            map.serialize_entry(name, &One(held))?;
+        }
+        map.end()
+    }
 }
 
 /// One lease.
@@ -71,19 +174,60 @@ pub struct Lease {
     allowed_models: Vec<String>,
     allowance: Allowance,
     state: Mutex<State>,
+    /// What the system asked, without the model ceilings (`ceilings` holds them).
     request: LeaseOpen,
+    /// The provider's ceilings frozen for the turn: kept while the lease is open, since only a request under an
+    /// open lease reads them.
+    ceilings: Mutex<Option<Arc<Ceilings>>>,
     opened_at: Time,
     store: Option<Arc<SecretStore>>,
 }
 
 impl Lease {
-    /// The provider's ceiling accepted for this model when the turn opened its lease.
+    /// A lease as a stored record says it was: the ceilings of a closed one are not kept.
+    fn from_saved(saved: SavedLease, store: &Arc<SecretStore>) -> Result<Self, LeaseError> {
+        let SavedLease {
+            opened_at,
+            mut request,
+            state,
+            ..
+        } = saved;
+        let allowance = Allowance::from_open(request.allowance.as_ref())?;
+        let models = std::mem::take(&mut request.model_parameters);
+        let ceilings = if state.open && !models.is_empty() {
+            Some(Arc::new(
+                Ceilings::held(&models).map_err(|error| LeaseError::Storage(error.to_string()))?,
+            ))
+        } else {
+            None
+        };
+        Ok(Self {
+            lease_id: request.lease_id,
+            provider_id: request.provider_id,
+            thread_id: request.thread_id,
+            mode: request.mode,
+            protocol: request.protocol.clone(),
+            form: request.form.clone(),
+            recipient: request.recipient.clone(),
+            allowed_models: request.allowed_models.clone(),
+            allowance,
+            state: Mutex::new(state),
+            request,
+            ceilings: Mutex::new(ceilings),
+            opened_at,
+            store: Some(Arc::clone(store)),
+        })
+    }
+
+    /// The provider's ceiling accepted for this model when the turn opened its lease. A closed lease holds none.
     #[must_use]
-    pub fn model_parameters(
-        &self,
-        model: &str,
-    ) -> Option<&orch_provider_contract::models::ModelParameters> {
-        self.request.model_parameters.get(model)
+    pub fn model_parameters(&self, model: &str) -> Option<ModelParameters> {
+        let ceilings = self
+            .ceilings
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()?;
+        ceilings.get(model)
     }
 
     /// Explicit choices of this turn, retained in the same durable journal as its ceilings.
@@ -115,11 +259,19 @@ impl Lease {
         let Some(store) = &self.store else {
             return Ok(());
         };
-        let saved = SavedLease {
+        let ceilings = self
+            .ceilings
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        let saved = SavingLease {
             version: 1,
             opened_at: self.opened_at,
-            request: self.request.clone(),
-            state: state.clone(),
+            request: SavingOpen {
+                open: &self.request,
+                model_parameters: ceilings.as_deref().filter(|held| !held.models.is_empty()),
+            },
+            state,
         };
         let result = serde_json::to_string(&saved)
             .map_err(|error| error.to_string())
@@ -282,6 +434,10 @@ impl Lease {
         if state.open {
             state.open = false;
             state.closed_at = Some(now);
+        }
+        if !state.open {
+            // Nothing reads the ceilings of a closed lease: its requests are refused before they are looked at.
+            *self.ceilings.lock().unwrap_or_else(PoisonError::into_inner) = None;
         }
         self.save(&mut state)?;
         Ok(state.totals.clone())
@@ -512,7 +668,7 @@ impl Leases {
             .store
             .as_ref()
             .ok_or_else(|| LeaseError::Storage("no store".to_owned()))?;
-        let mut saved = Vec::new();
+        let mut restored: Vec<Lease> = Vec::new();
         for name in store
             .names()
             .map_err(|error| LeaseError::Storage(error.to_string()))?
@@ -529,6 +685,7 @@ impl Leases {
                 .ok_or_else(|| LeaseError::Storage("a stored lease disappeared".to_owned()))?;
             let row: SavedLease = serde_json::from_str(&value)
                 .map_err(|error| LeaseError::Storage(error.to_string()))?;
+            drop(value);
             if row.version != 1 || row.request.lease_id != id {
                 return Err(LeaseError::Storage(
                     "stored lease identity or version differs".to_owned(),
@@ -541,29 +698,15 @@ impl Leases {
                     .remove(&name)
                     .map_err(|error| LeaseError::Storage(error.to_string()))?;
             } else {
-                saved.push(row);
+                // Each record is made into what a lease holds as it is read, so that the ceilings of all the
+                // leases are never built at once.
+                restored.push(Lease::from_saved(row, store)?);
             }
         }
-        saved.sort_by_key(|row| (row.opened_at, row.request.lease_id));
+        restored.sort_by_key(|lease| (lease.opened_at, lease.lease_id));
         let mut table = self.table();
-        for saved in saved {
-            let body = &saved.request;
-            let allowance = Allowance::from_open(body.allowance.as_ref())?;
-            let lease = Arc::new(Lease {
-                lease_id: body.lease_id,
-                provider_id: body.provider_id,
-                thread_id: body.thread_id,
-                mode: body.mode,
-                protocol: body.protocol.clone(),
-                form: body.form.clone(),
-                recipient: body.recipient.clone(),
-                allowed_models: body.allowed_models.clone(),
-                allowance,
-                state: Mutex::new(saved.state),
-                request: saved.request.clone(),
-                opened_at: saved.opened_at,
-                store: Some(Arc::clone(store)),
-            });
+        for lease in restored {
+            let lease = Arc::new(lease);
             if lease.mode == LeaseMode::Forwarded {
                 let key = (lease.provider_id, lease.thread_id);
                 let previous = table.current.get(&key).and_then(|id| table.by_id.get(id));
@@ -605,29 +748,60 @@ impl Leases {
             }
         }
         let allowance = Allowance::from_open(body.allowance.as_ref())?;
-        let mut table = self.table();
-        if let Some(existing) = table.by_id.get(&body.lease_id) {
-            return if existing.is_open() {
-                Ok(Arc::clone(existing))
+        // The table is held for what it holds and for no longer: a record is written and flushed to the disk
+        // (two flushes) before the lease is given, and that wait is not made with every other lease of the
+        // machine, and every request that looks one up, waiting behind it.
+        let before = {
+            let mut table = self.table();
+            if let Some(existing) = table.by_id.get(&body.lease_id).cloned() {
+                drop(table);
+                return if existing.is_open() {
+                    Ok(existing)
+                } else {
+                    Err(LeaseError::Closed)
+                };
+            }
+            let keep = chrono::Duration::hours(JOURNAL_KEEP_HOURS);
+            table.by_id.retain(|_, lease| {
+                let recent = |state: &State| {
+                    state
+                        .closed_at
+                        .is_none_or(|closed| now.get().signed_duration_since(closed.get()) < keep)
+                };
+                // A lease whose record is being written is not one that ended long ago.
+                match lease.state.try_lock() {
+                    Ok(state) => recent(&state),
+                    Err(std::sync::TryLockError::WouldBlock) => true,
+                    Err(std::sync::TryLockError::Poisoned(poisoned)) => {
+                        recent(&poisoned.into_inner())
+                    }
+                }
+            });
+            if body.mode == LeaseMode::Forwarded {
+                table
+                    .current
+                    .get(&(body.provider_id, body.thread_id))
+                    .and_then(|id| table.by_id.get(id))
+                    .cloned()
             } else {
-                Err(LeaseError::Closed)
-            };
-        }
-        let keep = chrono::Duration::hours(JOURNAL_KEEP_HOURS);
-        table.by_id.retain(|_, lease| {
-            lease
-                .state()
-                .closed_at
-                .is_none_or(|closed| now.get().signed_duration_since(closed.get()) < keep)
-        });
-        if body.mode == LeaseMode::Forwarded
-            && let Some(before) = table
-                .current
-                .get(&(body.provider_id, body.thread_id))
-                .and_then(|id| table.by_id.get(id))
-        {
+                None
+            }
+        };
+        if let Some(before) = before {
+            // A thread has one turn at a time: a lease opened for it ends the one before, which the system
+            // did not close (it may have failed to), so that no lease is left open that nothing will close.
             before.close_checked(now)?;
         }
+        let ceilings = if body.model_parameters.is_empty() {
+            None
+        } else {
+            Some(Arc::new(
+                Ceilings::held(&body.model_parameters)
+                    .map_err(|error| LeaseError::Storage(error.to_string()))?,
+            ))
+        };
+        let mut request = body.clone();
+        request.model_parameters = BTreeMap::new();
         let lease = Arc::new(Lease {
             lease_id: body.lease_id,
             provider_id: body.provider_id,
@@ -642,20 +816,69 @@ impl Leases {
                 open: true,
                 ..State::default()
             }),
-            request: body.clone(),
+            request,
+            ceilings: Mutex::new(ceilings),
             opened_at: now,
             store: self.store.clone(),
         });
-        lease.save(&mut lease.state())?;
-        table.by_id.insert(body.lease_id, Arc::clone(&lease));
-        if body.mode == LeaseMode::Forwarded {
-            // A thread has one turn at a time: a lease opened for it ends the one before, which the system
-            // did not close (it may have failed to), so that no lease is left open that nothing will close.
-            table
-                .current
-                .insert((body.provider_id, body.thread_id), body.lease_id);
+        // Whoever asks for the same lease while its record is written waits for the record on the lease's own
+        // state, and is given it when it is kept.
+        let mut state = lease.state();
+        {
+            let mut table = self.table();
+            if let Some(existing) = table.by_id.get(&body.lease_id).cloned() {
+                drop(table);
+                drop(state);
+                return if existing.is_open() {
+                    Ok(existing)
+                } else {
+                    Err(LeaseError::Closed)
+                };
+            }
+            table.by_id.insert(body.lease_id, Arc::clone(&lease));
+            if body.mode == LeaseMode::Forwarded {
+                table
+                    .current
+                    .insert((body.provider_id, body.thread_id), body.lease_id);
+            }
         }
+        if let Err(error) = lease.save(&mut state) {
+            drop(state);
+            let mut table = self.table();
+            table.by_id.remove(&body.lease_id);
+            if table.current.get(&(body.provider_id, body.thread_id)) == Some(&body.lease_id) {
+                table.current.remove(&(body.provider_id, body.thread_id));
+            }
+            return Err(error);
+        }
+        drop(state);
         Ok(lease)
+    }
+
+    /// [`Leases::open`] for the handler of a command: the record is written and flushed to the disk on a thread
+    /// made for waiting on a disk, not on a worker that reads the link and acknowledges the commands of every
+    /// other thread.
+    pub async fn open_off_the_workers(
+        self: &Arc<Self>,
+        body: LeaseOpen,
+        now: Time,
+    ) -> Result<Arc<Lease>, LeaseError> {
+        let leases = Arc::clone(self);
+        tokio::task::spawn_blocking(move || leases.open(&body, now))
+            .await
+            .map_err(|error| LeaseError::Storage(error.to_string()))?
+    }
+
+    /// [`Leases::close_checked`] for the handler of a command, as [`Leases::open_off_the_workers`].
+    pub async fn close_off_the_workers(
+        self: &Arc<Self>,
+        lease_id: Id,
+        now: Time,
+    ) -> Result<Totals, LeaseError> {
+        let leases = Arc::clone(self);
+        tokio::task::spawn_blocking(move || leases.close_checked(lease_id, now))
+            .await
+            .map_err(|error| LeaseError::Storage(error.to_string()))?
     }
 
     /// The lease with this identifier, open or closed.
@@ -783,6 +1006,177 @@ mod tests {
             }),
             ..Default::default()
         }
+    }
+
+    /// A lease whose record is being written (the sealed file and its directory are flushed to the disk), the
+    /// machine's other leases, and the same lease asked for again.
+    struct Held {
+        gate: Arc<(Mutex<(bool, bool)>, std::sync::Condvar)>,
+    }
+
+    impl Held {
+        /// The write of the record of lease `held` waits until [`Held::release`].
+        fn on(store: &SecretStore, held: Id) -> Self {
+            let gate = Arc::new((Mutex::new((false, false)), std::sync::Condvar::new()));
+            let name = format!("{RECORD_PREFIX}{held}");
+            let hold = Arc::clone(&gate);
+            store.hold_writes(move |written| {
+                if written != name {
+                    return;
+                }
+                let (state, changed) = &*hold;
+                let mut state = state.lock().unwrap();
+                state.0 = true;
+                changed.notify_all();
+                while !state.1 {
+                    state = changed.wait(state).unwrap();
+                }
+            });
+            Self { gate }
+        }
+
+        fn reached(&self) {
+            let (state, changed) = &*self.gate;
+            let mut state = state.lock().unwrap();
+            while !state.0 {
+                state = changed.wait(state).unwrap();
+            }
+        }
+
+        fn is_reached(&self) -> bool {
+            self.gate.0.lock().unwrap().0
+        }
+
+        fn release(&self) {
+            let (state, changed) = &*self.gate;
+            state.lock().unwrap().1 = true;
+            changed.notify_all();
+        }
+    }
+
+    #[test]
+    fn a_lease_whose_record_is_being_written_holds_up_no_other_lease() {
+        let dir = tempfile::tempdir().unwrap();
+        let keys = Arc::new(crate::roles::Keys::new(
+            orch_pki::certificates::LeafKey::generate().unwrap(),
+        ));
+        let store = Arc::new(SecretStore::open(dir.path(), keys).unwrap());
+        let request = forwarded(new_id(), new_id());
+        let held = Held::on(&store, request.lease_id);
+        let leases = Arc::new(Leases::stored(Arc::clone(&store), now()));
+        let first = {
+            let (leases, request) = (Arc::clone(&leases), request.clone());
+            std::thread::spawn(move || leases.open(&request, now()).map(|lease| lease.id()))
+        };
+        held.reached();
+        // A hundred threads' leases are opened at the same time, and the same lease is asked for again.
+        let started = std::time::Instant::now();
+        let (opened, heard) = std::sync::mpsc::channel();
+        for _ in 0..99 {
+            let (leases, opened) = (Arc::clone(&leases), opened.clone());
+            std::thread::spawn(move || {
+                let thread = new_id();
+                let done = leases.open(&forwarded(new_id(), thread), now()).is_ok();
+                let _ = opened.send(Some(done));
+            });
+        }
+        let (again, answered) = std::sync::mpsc::channel();
+        {
+            let (leases, request) = (Arc::clone(&leases), request.clone());
+            std::thread::spawn(move || {
+                let _ = again.send(leases.open(&request, now()).map(|lease| lease.id()));
+            });
+        }
+        for _ in 0..99 {
+            assert_eq!(
+                heard.recv_timeout(std::time::Duration::from_secs(10)),
+                Ok(Some(true)),
+                "a lease waited for the record of another to be written"
+            );
+        }
+        eprintln!(
+            "99 leases opened in {:?} while the record of another was being written",
+            started.elapsed()
+        );
+        assert!(
+            answered
+                .recv_timeout(std::time::Duration::from_millis(300))
+                .is_err(),
+            "the lease is not given to a second asker before its record is kept"
+        );
+        held.release();
+        assert_eq!(first.join().unwrap().unwrap(), request.lease_id);
+        assert_eq!(
+            answered
+                .recv_timeout(std::time::Duration::from_secs(10))
+                .unwrap()
+                .unwrap(),
+            request.lease_id
+        );
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_lease_written_to_the_disk_does_not_hold_the_worker_that_asked_for_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let keys = Arc::new(crate::roles::Keys::new(
+            orch_pki::certificates::LeafKey::generate().unwrap(),
+        ));
+        let store = Arc::new(SecretStore::open(dir.path(), keys).unwrap());
+        let request = forwarded(new_id(), new_id());
+        let held = Held::on(&store, request.lease_id);
+        let leases = Arc::new(Leases::stored(Arc::clone(&store), now()));
+        let first = {
+            let (leases, request) = (Arc::clone(&leases), request.clone());
+            tokio::spawn(async move {
+                leases
+                    .open_off_the_workers(request, now())
+                    .await
+                    .map(|lease| lease.id())
+            })
+        };
+        while !held.is_reached() {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        // The only worker of this runtime is free while that record is written: it goes on answering the
+        // others, and the clock of its tasks goes on.
+        let ticks = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let ticking = {
+            let ticks = Arc::clone(&ticks);
+            tokio::spawn(async move {
+                loop {
+                    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+                    ticks.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                }
+            })
+        };
+        let mut others = tokio::task::JoinSet::new();
+        for _ in 0..20 {
+            let leases = Arc::clone(&leases);
+            others.spawn(async move {
+                leases
+                    .open_off_the_workers(forwarded(new_id(), new_id()), now())
+                    .await
+                    .is_ok()
+            });
+        }
+        let opened = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            let mut opened = 0;
+            while let Some(done) = others.join_next().await {
+                opened += usize::from(done.unwrap());
+            }
+            opened
+        })
+        .await
+        .expect("a lease waited for the record of another to be written");
+        assert_eq!(opened, 20);
+        assert!(ticks.load(std::sync::atomic::Ordering::SeqCst) > 0);
+        ticking.abort();
+        held.release();
+        assert_eq!(first.await.unwrap().unwrap(), request.lease_id);
+        leases
+            .close_off_the_workers(request.lease_id, now())
+            .await
+            .unwrap();
     }
 
     #[test]
@@ -922,6 +1316,93 @@ mod tests {
         assert_eq!(
             after.usage_groups.unwrap()[0].timing,
             raw_timing(Some("priority"))
+        );
+    }
+
+    fn models_with_declarations() -> BTreeMap<String, ModelParameters> {
+        let binding = orch_provider_contract::capabilities::Binding {
+            request: json!({"modes":{"live":{}},"options_schema":{"type":"object","properties":{"engine_mode":{"type":"string"}}}}),
+            ..Default::default()
+        };
+        (0..5)
+            .map(|index| {
+                let mut parameters = ModelParameters {
+                    context_window: Some(1000 + index),
+                    ..ModelParameters::default()
+                };
+                parameters.native_tools.insert(
+                    "openai-chat".into(),
+                    BTreeMap::from([("web_search".to_owned(), Some(binding.clone()))]),
+                );
+                (format!("model-{index}"), parameters)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_lease_holds_the_declarations_equal_for_its_models_once_and_none_after_it_closes() {
+        let dir = tempfile::tempdir().unwrap();
+        let keys = Arc::new(crate::roles::Keys::new(
+            orch_pki::certificates::LeafKey::generate().unwrap(),
+        ));
+        let store = Arc::new(SecretStore::open(dir.path(), keys).unwrap());
+        let leases = Leases::stored(Arc::clone(&store), now());
+        let models = models_with_declarations();
+        let request = LeaseOpen {
+            allowed_models: models.keys().cloned().collect(),
+            model_parameters: models.clone(),
+            ..forwarded(new_id(), new_id())
+        };
+        let lease = leases.open(&request, now()).unwrap();
+        for (name, parameters) in &models {
+            assert_eq!(lease.model_parameters(name).as_ref(), Some(parameters));
+        }
+        assert!(lease.model_parameters("model-9").is_none());
+        {
+            let held = lease.ceilings.lock().unwrap().clone().unwrap();
+            let first = held.models["model-0"].tools.clone().unwrap();
+            assert!(
+                held.models
+                    .values()
+                    .all(|model| Arc::ptr_eq(model.tools.as_ref().unwrap(), &first)),
+                "the same declarations are held once for all five models"
+            );
+        }
+        // The stored record is the one it always was, and a restart finds the same ceilings.
+        let saved: SavedLease = serde_json::from_str(
+            &store
+                .get(&format!("{RECORD_PREFIX}{}", request.lease_id))
+                .unwrap()
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(saved.request.model_parameters, models);
+        drop(lease);
+        drop(leases);
+        let restored = Leases::stored(Arc::clone(&store), now());
+        let lease = restored.get(request.lease_id).unwrap();
+        for (name, parameters) in &models {
+            assert_eq!(lease.model_parameters(name).as_ref(), Some(parameters));
+        }
+        // Closed, it holds none, and its record no longer carries them.
+        restored.close(request.lease_id, now());
+        assert!(lease.model_parameters("model-0").is_none());
+        let saved: SavedLease = serde_json::from_str(
+            &store
+                .get(&format!("{RECORD_PREFIX}{}", request.lease_id))
+                .unwrap()
+                .unwrap(),
+        )
+        .unwrap();
+        assert!(saved.request.model_parameters.is_empty());
+        assert!(saved.state.closed_at.is_some());
+        let again = Leases::stored(store, now());
+        assert!(
+            again
+                .get(request.lease_id)
+                .unwrap()
+                .model_parameters("model-0")
+                .is_none()
         );
     }
 

@@ -15,11 +15,12 @@ use orch_api_contract::common::ErrorCode;
 use orch_api_contract::documents::{NodeDocumentCreate, NodeDocumentCreateBody};
 use orch_api_contract::nodes::NodeOrSystem;
 use orch_api_contract::ownership::{
-    NodeDelete, NodeDeleteBody, NodeDeletePlan, NodeDeletePreview, NodeDeleted, OrgMemberHoldings,
+    DeletedResources, NodeDelete, NodeDeleteBody, NodeDeletePlan, NodeDeletePreview, NodeDeleted,
+    OrgMemberHoldings,
 };
 use orch_api_core::testing::Reply;
 use orch_types::Id;
-use places::{Who, make_org, make_project, make_topic, person};
+use places::{Who, make_department, make_org, make_project, make_topic, person};
 use support::World;
 
 async fn preview(world: &World, by: &Who, node: Id) -> Reply<NodeDeletePlan> {
@@ -235,5 +236,138 @@ async fn holdings_count_documents_and_what_is_owned_with_others_by_kind() {
             + held.shared_by_kind.documents
             + held.shared_by_kind.resources,
         "the kinds add up to what is shared"
+    );
+}
+
+/// A person's connector machine at home in `org`, revoked as `revoked` says, and a pool of models there: what an org
+/// can have left in it when everything people made in it is gone.
+async fn machine_and_pool(world: &World, by: &Who, org: Id, revoked: bool) -> (Id, Id) {
+    use orch_api_contract::access::NewResourceAccess;
+    use orch_api_contract::pools::{PoolCreate, PoolCreateBody};
+    use orch_provider_contract::pools::{Definition, Kind, Policy};
+    let machine = {
+        let mut conn = world.conn().await;
+        let machine = orch_db::queries::resources::access_fixtures::insert_persons_machine(
+            &mut conn,
+            by.id(),
+            "laptop",
+        )
+        .await
+        .unwrap();
+        sqlx::query("UPDATE machines m SET home_id=n.id,org_id=n.org_id,status=CASE WHEN $3 THEN 'revoked' ELSE m.status END FROM nodes n WHERE m.id=$1 AND n.id=$2")
+            .bind(machine)
+            .bind(org)
+            .bind(revoked)
+            .execute(&mut *conn)
+            .await
+            .unwrap();
+        machine
+    };
+    let pool = world
+        .app
+        .call(PoolCreate, &[])
+        .token(&by.token)
+        .body(&PoolCreateBody {
+            home_id: org,
+            name: "Team models".into(),
+            description: String::new(),
+            access: NewResourceAccess::OnlyMe,
+            definition: Definition {
+                kind: Kind::Model,
+                enabled: true,
+                policy: Some(Policy::Ordered),
+                lend_members: false,
+                members: vec![],
+                config: serde_json::json!({}),
+            },
+        })
+        .send()
+        .await
+        .ok()
+        .id;
+    (machine, pool)
+}
+
+#[tokio::test]
+async fn an_org_with_only_a_machine_and_a_pool_left_at_home_in_it_is_deleted_like_any_place() {
+    let world = World::new().await;
+    let boss = person(&world, "boss").await;
+    let acme = make_org(&world, &boss, "Acme", "acme").await;
+    let (machine, pool) = machine_and_pool(&world, &boss, acme.base.id, true).await;
+
+    // The review lists what is at home in it; the deletion that names it goes through.
+    let plan = preview(&world, &boss, acme.base.id).await.ok();
+    let deleted = delete(&world, &boss, acme.base.id, Some(&plan)).await;
+    assert_eq!(deleted.status, 200, "{:?}", deleted.raw);
+    let gone = world
+        .app
+        .call(orch_api_contract::nodes::NodeGet, &[&acme.base.id])
+        .token(&boss.token)
+        .send()
+        .await;
+    assert_eq!(gone.status, 404, "the org is deleted");
+
+    // The machine stays its person's connection, as it was; the pool is switched off with its home.
+    let (status, enabled): (String, bool) = sqlx::query_as(
+        "SELECT m.status,(p.definition->>'enabled')::boolean FROM machines m,pools p WHERE m.id=$1 AND p.id=$2",
+    )
+    .bind(machine)
+    .bind(pool)
+    .fetch_one(&world.db.pool)
+    .await
+    .unwrap();
+    assert_eq!(status, "revoked");
+    assert!(!enabled, "a pool is switched off with its home");
+}
+
+#[tokio::test]
+async fn a_live_machine_stays_connected_with_its_org_gone_and_a_nested_orgs_resources_go_to_its_parent()
+ {
+    let world = World::new().await;
+    let boss = person(&world, "boss").await;
+    let acme = make_org(&world, &boss, "Acme", "acme").await;
+    let unit = make_department(&world, &boss, acme.base.id, "Unit", "unit").await;
+    let (machine, pool) = machine_and_pool(&world, &boss, unit.base.id, false).await;
+    let by_default = delete(&world, &boss, unit.base.id, None).await;
+    assert_eq!(by_default.status, 200, "{:?}", by_default.raw);
+    let (status, enabled): (String, bool) = sqlx::query_as(
+        "SELECT m.status,(p.definition->>'enabled')::boolean FROM machines m,pools p WHERE m.id=$1 AND p.id=$2",
+    )
+    .bind(machine)
+    .bind(pool)
+    .fetch_one(&world.db.pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        status, "active",
+        "a live machine is not revoked by its home's ending"
+    );
+    assert!(!enabled);
+
+    let team = make_department(&world, &boss, acme.base.id, "Team", "team").await;
+    let (machine, pool) = machine_and_pool(&world, &boss, team.base.id, false).await;
+    let handed = world
+        .app
+        .call(NodeDelete, &[&team.base.id])
+        .token(&boss.token)
+        .body(&NodeDeleteBody {
+            resources: Some(DeletedResources::ToParent),
+            ..NodeDeleteBody::default()
+        })
+        .send()
+        .await;
+    assert_eq!(handed.status, 200, "{:?}", handed.raw);
+    let homes: (Id, Id) = sqlx::query_as(
+        "SELECT m.home_id,p.home_id FROM machines m,pools p WHERE m.id=$1 AND p.id=$2",
+    )
+    .bind(machine)
+    .bind(pool)
+    .fetch_one(&world.db.pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        homes,
+        (acme.base.id, acme.base.id),
+        "handed to the parent org"
     );
 }

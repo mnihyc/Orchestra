@@ -8,13 +8,15 @@ import { asAdmin } from '../e2e/admin-mode-support.ts';
 import { DOCS } from '../e2e/documents-support.ts';
 import { documentTreeFixture, TREE } from '../e2e/document-tree-support.ts';
 import { openLayoutRoute, personalReportFixtures, prepareLayoutRoute, resourceFixtures, signInScreenRoute } from '../../e2e/layout-fixtures.ts';
-import { layoutRouteName, SCREEN_GATE_ROUTES, SCREEN_PRESENTATIONS, SKILL_ID, type LayoutRoute } from '../../e2e/layout-routes.ts';
+import { layoutRouteName, POOL_ID, SCREEN_GATE_ROUTES, SCREEN_PRESENTATIONS, SKILL_ID, type LayoutRoute } from '../../e2e/layout-routes.ts';
 import type { AdminMessage } from '../../src/generated/api-types';
 import { me, userRef, id, RUNS_ON, TRACE } from '../doubles/fixtures.ts';
 
 /** These are product limits, independent of machine speed. The socket and static assets cost no HTTP API read. */
 const FIRST_LOAD = 8;
 const IDLE_MS = 60_000;
+/** The recorded conversation has two turns, and a turn's Restore is on its request and on its answer. */
+const RESTORES = 4;
 const DOCUMENT_SUMMARY = 'The document paragraph arrives with its opening sync.';
 const THREAD_SUMMARY = 'The thread paragraph arrives with its existing chat opening.';
 const MESSAGE: AdminMessage = {
@@ -23,7 +25,7 @@ const MESSAGE: AdminMessage = {
   sender: userRef(me(1, 'ada', 'Ada Lovelace')), created_at: '2026-11-08T12:00:00Z',
   recipient_count: 4, delivery_job_id: null,
 };
-const DOUBLE = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '41871'}`;
+const DOUBLE = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '31871'}`;
 interface RouteCase { template: string; path: string; anonymous?: boolean; admin?: boolean; screen?: LayoutRoute }
 
 const routes: RouteCase[] = [
@@ -54,7 +56,7 @@ const routes: RouteCase[] = [
   ...['interface', 'tokens', 'usage', 'your-page', 'notifications', 'imports', 'exports', 'security', 'profile'].map((section) => ({ template: `/settings/${section}`, path: `/settings/${section}` })),
   ...['general', 'departments', 'members', 'roles', 'groups', 'defaults', 'service-accounts', 'channels', 'destinations', 'tags', 'audit', 'everything'].map((section) => ({ template: '/org/$slug/settings/$section', path: `/org/acme/settings/${section}` })),
   ...['overview', 'users', 'orgs', 'everything', 'sign-in', 'email', 'hosts', 'runtimes', 'templates', 'mcp', 'capabilities', 'harnesses', 'agents', 'plugins', 'defaults', 'rates', 'settings', 'storage', 'system', 'pki', 'audit'].map((section) => ({ template: '/admin/$section', path: `/admin/${section}`, admin: true })),
-  ...Object.entries({ machines: RUNS_ON.laptop, providers: RUNS_ON.openAiKey, agents: RUNS_ON.codex, environments: RUNS_ON.workspace, hosts: RUNS_ON.buildHost, templates: RUNS_ON.defaultTemplate, mcp: id(0x31, 1), mounts: id(0x32, 1) }).flatMap(([kind, resource]) => [
+  ...Object.entries({ machines: RUNS_ON.laptop, providers: RUNS_ON.openAiKey, agents: RUNS_ON.codex, environments: RUNS_ON.workspace, hosts: RUNS_ON.buildHost, templates: RUNS_ON.defaultTemplate, mcp: id(0x31, 1), mounts: id(0x32, 1), pools: POOL_ID }).flatMap(([kind, resource]) => [
     { template: `/resources/${kind}`, path: `/resources/${kind}` },
     { template: `/resources/${kind}/$id`, path: `/resources/${kind}/${resource}` },
   ]),
@@ -131,27 +133,33 @@ for (const navigation of ['open', 'closed'] as const) test(`a cold thread with t
   await scenario();
   await configureThread(ACME.mainThread, { reset: true });
   await emit(ACME.mainThread, recordedConversation());
+  // At rest: a thread shown as running is read again every five seconds by design, and this case is the idle one.
+  await emit(ACME.mainThread, { thread: { state: 'idle' } });
   await page.setViewportSize({ width: 1440, height: 1000 });
   await signIn(page);
   await page.goto(`/thread/${ACME.mainThread}`);
   await expect(page.locator('[data-screen="thread"]')).toBeVisible();
-  await expect(page.locator('[data-restore-turn]')).toHaveCount(2);
+  // Each recorded request keeps its checkpoint, and the answer's own toolbar carries a Restore of the same turn: two per turn.
+  await expect(page.locator('[data-restore-turn]')).toHaveCount(RESTORES);
   if (navigation === 'closed') await page.getByRole('button', { name: 'Left bar', exact: true }).click();
   await settled(page);
   // Reload gives this document fresh caches, keeping only the person's native sign-in and chosen layout.
   const measured = traffic(page);
   try {
     await page.reload();
-    await expect(page.locator('[data-restore-turn]')).toHaveCount(2);
-    await settled(page);
+    await expect(page.locator('[data-restore-turn]')).toHaveCount(RESTORES);
+    // The load is over when nothing has been asked for a while, as for every route: the left bar's documents come after its tree has been drawn.
+    await loaded(page, measured, RECEIPT_QUIET_MS);
     const initial = [...measured.requests];
     expect(initial.length, initial.join('\n')).toBeLessThanOrEqual(FIRST_LOAD);
-    expect(initial.filter((entry) => entry.includes(`/threads/${ACME.mainThread}/opening?`))).toHaveLength(1);
+    // The opening comes once: as a read of its own, or joined to the session's opening (`read=` names each read it carries).
+    expect(initial.filter((entry) => entry.includes(`/threads/${ACME.mainThread}/opening?`) || entry.includes(`read=${encodeURIComponent(`/threads/${ACME.mainThread}/opening`)}`)), initial.join('\n')).toHaveLength(1);
     expect(initial.filter((entry) => entry.includes('/snapshots/'))).toEqual([]);
     expect(initial.filter((entry) => /\/usage\/(?:limits|health)(?:\?|$)/.test(entry))).toEqual([]);
     expect(initial.filter((entry) => new RegExp(`/threads/${ACME.mainThread}/(?:sync|draft|parameters|limits|outline)(?:\\?|$)`).test(entry))).toEqual([]);
     expect(initial.filter((entry) => entry === `GET /api/v1/nodes/${ACME.mainThread}` || entry === `GET /api/v1/nodes/${ACME.mainThread}/settings`)).toEqual([]);
     if (navigation === 'closed') {
+      // No read of its own: the session's opening carries the tree with the thread's first reads in one request, as it does for an open bar.
       expect(initial.filter((entry) => entry.startsWith(`GET /api/v1/orgs/${ACME.org}/tree`) || entry.startsWith(`GET /api/v1/orgs/${ACME.org}/chats`) || entry === `GET /api/v1/nodes/${ACME.org}/settings`)).toEqual([]);
     } else await expect(page.getByRole('tree', { name: 'Organizations, projects, topics and threads' })).toBeVisible();
     await page.clock.install(); await page.clock.fastForward(120_000); await settled(page);
@@ -174,6 +182,9 @@ for (const route of routes) for (const mode of route.screen === undefined ? [nul
     expect((await request.post(`${DOUBLE}/__double/summaries/set`, { data: { kind: 'document', id: DOCS.plan, root: ACME.org, text: DOCUMENT_SUMMARY, state: 'fresh' } })).ok()).toBe(true);
   }
   if (route.screen !== undefined) await prepareLayoutRoute(page, route.screen);
+  // The fake team's main thread is shown as running, and a thread whose turn is shown as running is read again every five seconds
+  // by design (`RUNNING_READ_AGAIN_MS`): it is not the idle page this budget measures. The thread is brought to rest first.
+  if (route.template === '/thread/$threadId') await emit(ACME.mainThread, { thread: { state: 'idle' } });
   if (route.anonymous !== true) {
     if (mode !== null) await signInScreenRoute(page, mode);
     else await signIn(page);
@@ -185,7 +196,8 @@ for (const route of routes) for (const mode of route.screen === undefined ? [nul
   }
   const measured = traffic(page);
   await page.goto(route.path);
-  if (route.screen !== undefined) await openLayoutRoute(page, route.screen);
+  // The document starts in the device's language and takes the person's once their settings are read; the screen's checks name its controls in the language it has then.
+  if (mode !== null) await expect(page.locator('html')).toHaveAttribute('lang', mode.locale);
   if (route.template === '/messages/$id') {
     await expect(page.getByRole('heading', { name: MESSAGE.title, exact: true })).toBeVisible();
     await expect(page.getByText('Read this important change.', { exact: true })).toBeVisible();
@@ -220,6 +232,12 @@ for (const route of routes) for (const mode of route.screen === undefined ? [nul
     expect(measured.requests.filter((entry) => /GET \/api\/v1\/(?:meta$|search\/names|me\/first-steps|me\/authority|orgs$|me\/state$)/.test(entry))).toEqual([]);
     expect(measured.requests.filter((entry) => new RegExp(`GET /api/v1/nodes/${ACME.org}/(?:children|activity|port-openings)(?:\\?|$)`).test(entry))).toEqual([]);
   }
+  // A screen's own state may be reached by an act (a dialog or a panel opened for it): what that asks is the act's, not the first
+  // load's, and nothing is asked again after it.
+  if (route.screen !== undefined) {
+    await openLayoutRoute(page, route.screen);
+    await loaded(page, measured, LOAD_QUIET_MS);
+  }
   const initial = measured.requests.length;
   await page.clock.install();
   await page.clock.fastForward(IDLE_MS);
@@ -230,6 +248,23 @@ for (const route of routes) for (const mode of route.screen === undefined ? [nul
   await settled(page);
   expect(measured.requests.slice(initial), `Focus/reconnect traffic on ${route.path}`).toEqual([]);
   await test.info().attach('api-traffic', { body: measured.requests.join('\n'), contentType: 'text/plain' });
+  measured.stop();
+});
+
+test('a thread shown as running is read again by its own sync and by nothing else', async ({ page }) => {
+  await scenario(); await signIn(page); await page.goto('about:blank');
+  const measured = traffic(page);
+  await page.goto(`/thread/${ACME.mainThread}`);
+  await expect(page.locator('[data-screen="thread"]')).toBeVisible();
+  await expect(page.getByText('Running', { exact: true }).first()).toBeVisible();
+  await loaded(page, measured, LOAD_QUIET_MS);
+  const opened = measured.requests.length;
+  // While its turn is shown as under way the thread is read again every five seconds (`RUNNING_READ_AGAIN_MS`): what changed since the
+  // page's last sequence, and nothing else is asked for.
+  const sync = (entry: string) => entry.startsWith(`GET /api/v1/threads/${ACME.mainThread}/sync?since=`);
+  await expect.poll(() => measured.requests.slice(opened).filter(sync).length, { timeout: 30_000 }).toBeGreaterThanOrEqual(2);
+  const later = measured.requests.slice(opened);
+  expect(later.filter((entry) => !sync(entry)), later.join('\n')).toEqual([]);
   measured.stop();
 });
 

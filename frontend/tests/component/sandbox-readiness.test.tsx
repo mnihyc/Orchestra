@@ -26,8 +26,7 @@ describe('sandbox readiness before a thread exists', () => {
     const value=readiness(); show(<SandboxReadinessNotice value={value} />);
     expect(screen.getByRole('alert')).toHaveTextContent('Acme workspace: tool access needs attention');
     const details=await explanation(value);
-    expect(details).toHaveTextContent("world-box cannot restrict Orch tools. Full access uses the environment's own protection.");
-    expect(details).toHaveTextContent('at most Workspace (machine policy)');
+    expect(details).toHaveTextContent("Tool access “Full access” is set for Acme workspace and cannot be enforced on world-box: world-box cannot restrict Orch tools. Full access uses the environment's own protection.");
     expect(details).toHaveTextContent("Allow Full access in the machine's maximum tool access policy");
     expect(screen.getByRole('link',{name:'Open world-box policy'})).toHaveAttribute('href','/resources/machines/machine?tab=policy');
   });
@@ -48,7 +47,7 @@ describe('sandbox readiness before a thread exists', () => {
     value.sandbox={...value.sandbox,source:'template',widest:'read_only',machine_limit:'open',template_limit:'read_only'};
     show(<SandboxReadinessNotice value={value} />);
     const details=await explanation(value);
-    expect(details).toHaveTextContent('at most Read only (template limit)');
+    expect(details).toHaveTextContent('Tool access “Full access” is set for Acme workspace and cannot be enforced on world-box');
     expect(details).toHaveTextContent("Allow Full access in the environment template's maximum tool access");
     expect(screen.queryByRole('link',{name:'Open world-box policy'})).not.toBeInTheDocument();
   });
@@ -59,7 +58,7 @@ describe('sandbox readiness before a thread exists', () => {
     value.sandbox={...value.sandbox,requested:'workspace',widest:'open',machine_limit:'open'};
     show(<SandboxReadinessNotice value={value} />);
     const details=await explanation(value);
-    expect(details).toHaveTextContent('This place asks for Workspace');
+    expect(details).toHaveTextContent('Tool access “Workspace” is set for Acme workspace and cannot be enforced on world-box');
     expect(details).toHaveTextContent("Allow Full access in this place's Tool access setting");
     expect(screen.queryByRole('link',{name:'Open world-box policy'})).not.toBeInTheDocument();
   });

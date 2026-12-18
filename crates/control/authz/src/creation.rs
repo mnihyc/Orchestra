@@ -164,82 +164,86 @@ async fn projected_permissions(
     environment: Option<Id>,
 ) -> Result<[Vec<P>; 3], ChangeError> {
     let mut trial = access::begin_trial(conn).await?;
-    let outcome = async {
-        let (thread, topic, project, creator) =
-            prepare_page(&mut trial, principal, parent, page, environment).await?;
-        let graph = Graph::load(&mut trial, &[thread, topic, project]).await?;
-        let thread = graph.site_of(thread).ok_or(Error::NotFound(thread))?;
-        let topic = graph.site_of(topic).ok_or(Error::NotFound(topic))?;
-        let project = graph.site_of(project).ok_or(Error::NotFound(project))?;
-        // A real chosen environment carries its actual hosting/section facts into the common frame.
-        // The only unregistered promise this existing endpoint makes is a new managed template.
-        if thread.placement != placement {
-            return Err(Error::Stored(
-                "the resolved environment placement differs from its preview".into(),
-            )
-            .into());
-        }
-        let sites = [thread.clone(), topic.clone(), project.clone()];
-        let policies = [parent, project.id];
-        let holders = orch_settings::resolver::get_at_nodes::<bool>(
-            &mut trial,
-            &policies,
-            "sharing.allow_holders",
+    let outcome = orch_db::audit::unrecorded(async {
+        let made = prepare_page(&mut trial, principal, parent, page, environment).await?;
+        projected_in(&mut trial, parent, made, placement).await
+    })
+    .await;
+    access::end_trial(trial).await?;
+    outcome
+}
+
+/// What the creator of the prospective thread `made` (its thread, topic and project, and the creator as the new pages
+/// see them) may give of it, read in the trial that made it.
+async fn projected_in(
+    trial: &mut Conn,
+    parent: Id,
+    (thread, topic, project, creator): (Id, Id, Id, Principal),
+    placement: Placement,
+) -> Result<[Vec<P>; 3], ChangeError> {
+    let graph = Graph::load(trial, &[thread, topic, project]).await?;
+    let thread = graph.site_of(thread).ok_or(Error::NotFound(thread))?;
+    let topic = graph.site_of(topic).ok_or(Error::NotFound(topic))?;
+    let project = graph.site_of(project).ok_or(Error::NotFound(project))?;
+    // A real chosen environment carries its actual hosting/section facts into the common frame.
+    // The only unregistered promise this existing endpoint makes is a new managed template.
+    if thread.placement != placement {
+        return Err(Error::Stored(
+            "the resolved environment placement differs from its preview".into(),
         )
-        .await
-        .map_err(settings_error)?;
-        let external = orch_settings::resolver::get_at_nodes::<bool>(
-            &mut trial,
-            &policies,
-            "sharing.allow_external",
-        )
-        .await
-        .map_err(settings_error)?;
-        let policy_at = |id| Policy {
-            holders_share: holders.get(&id).copied().flatten().unwrap_or(true),
-            owners_name_outsiders: external.get(&id).copied().flatten().unwrap_or(true),
-        };
-        let visible = if creator.caller().as_admin() {
-            let frame = Frame::load_with_participation(
-                &mut trial,
-                &creator,
-                Policy::default(),
-                graph.clone(),
-                &sites,
-                P::ALL,
-                &[],
-            )
-            .await?;
-            !frame.ways(&thread, P::ThreadView).is_empty()
-        } else {
-            true
-        };
-        let ordinary = creator.ordinary(&mut trial).await?;
+        .into());
+    }
+    let sites = [thread.clone(), topic.clone(), project.clone()];
+    let policies = [parent, project.id];
+    let holders =
+        orch_settings::resolver::get_at_nodes::<bool>(trial, &policies, "sharing.allow_holders")
+            .await
+            .map_err(settings_error)?;
+    let external =
+        orch_settings::resolver::get_at_nodes::<bool>(trial, &policies, "sharing.allow_external")
+            .await
+            .map_err(settings_error)?;
+    let policy_at = |id| Policy {
+        holders_share: holders.get(&id).copied().flatten().unwrap_or(true),
+        owners_name_outsiders: external.get(&id).copied().flatten().unwrap_or(true),
+    };
+    let visible = if creator.caller().as_admin() {
         let frame = Frame::load_with_participation(
-            &mut trial,
-            &ordinary,
+            trial,
+            &creator,
             Policy::default(),
-            graph,
+            graph.clone(),
             &sites,
             P::ALL,
             &[],
         )
         .await?;
-        if !visible
-            || (!creator.caller().as_admin() && frame.ways(&thread, P::ThreadView).is_empty())
-            || thread.is_archived()
-        {
-            return Ok([Vec::new(), Vec::new(), Vec::new()]);
-        }
-        Ok([
-            source_permissions(&frame, &thread, policy_at(parent), false),
-            source_permissions(&frame, &topic, policy_at(parent), true),
-            source_permissions(&frame, &project, policy_at(project.id), true),
-        ])
+        !frame.ways(&thread, P::ThreadView).is_empty()
+    } else {
+        true
+    };
+    let ordinary = creator.ordinary(trial).await?;
+    let frame = Frame::load_with_participation(
+        trial,
+        &ordinary,
+        Policy::default(),
+        graph,
+        &sites,
+        P::ALL,
+        &[],
+    )
+    .await?;
+    if !visible
+        || (!creator.caller().as_admin() && frame.ways(&thread, P::ThreadView).is_empty())
+        || thread.is_archived()
+    {
+        return Ok([Vec::new(), Vec::new(), Vec::new()]);
     }
-    .await;
-    access::end_trial(trial).await?;
-    outcome
+    Ok([
+        source_permissions(&frame, &thread, policy_at(parent), false),
+        source_permissions(&frame, &topic, policy_at(parent), true),
+        source_permissions(&frame, &project, policy_at(project.id), true),
+    ])
 }
 
 // Both prospective operations use the normal birth/page producers inside a rolled-back trial.
@@ -392,7 +396,7 @@ pub async fn environment_reader_change(
     policies: &crate::usable::Policies,
 ) -> Result<PageChange, ChangeError> {
     let mut trial = access::begin_trial(conn).await?;
-    let result = async {
+    let result = orch_db::audit::unrecorded(async {
         let (thread, _, _, creator) = prepare_page(
             &mut trial,
             principal,
@@ -406,27 +410,95 @@ pub async fn environment_reader_change(
             Some(environment),
         )
         .await?;
-        let change =
-            crate::doors::reader_change(&mut trial, &creator, thread, environment, policies)
-                .await?;
-        let facts = orch_db::queries::resources::resource_facts(&mut trial, &[environment]).await?;
-        let home = facts.first().ok_or(Error::NotFound(environment))?.home_id;
-        pages::change_resource_under(
-            &mut trial,
-            &creator,
-            orch_access_contract::decisions::ObjectRef {
-                kind: orch_access_contract::permissions::ObjectKind::Environment,
-                id: environment,
-            },
-            &change,
-            policies.sharing_at(home),
-            policies.at(home),
-            &Default::default(),
-        )
-        .await?;
-        Ok(change)
-    }
+        readers_in(&mut trial, &creator, thread, environment, policies).await
+    })
     .await;
     access::end_trial(trial).await?;
     result
+}
+
+/// The first statement that would write the readers' View of the environment ends the judgement of it: the page
+/// change is judged by the rules that make it, and not made.
+struct WouldWrite;
+
+/// The change of the environment's page that gives the readers of the prospective thread `thread` a view of it, and
+/// whether its creator may make it, judged by the rules of the page change itself. Nothing is written.
+async fn readers_in(
+    trial: &mut Conn,
+    creator: &Principal,
+    thread: Id,
+    environment: Id,
+    policies: &crate::usable::Policies,
+) -> Result<PageChange, ChangeError> {
+    let change = crate::doors::reader_change(trial, creator, thread, environment, policies).await?;
+    let facts = orch_db::queries::resources::resource_facts(trial, &[environment]).await?;
+    let home = facts.first().ok_or(Error::NotFound(environment))?.home_id;
+    match pages::change_resource_under_fenced(
+        trial,
+        creator,
+        orch_access_contract::decisions::ObjectRef {
+            kind: orch_access_contract::permissions::ObjectKind::Environment,
+            id: environment,
+        },
+        &change,
+        policies.sharing_at(home),
+        policies.at(home),
+        &Default::default(),
+        || Err(WouldWrite),
+    )
+    .await
+    {
+        Ok(_) | Err(pages::EffectFailure::BeforeEffect(WouldWrite)) => Ok(change),
+        Err(pages::EffectFailure::Native(error)) => Err(error),
+    }
+}
+
+/// What a thread made with these choices would come to, asked together of one prospective thread: what its creator
+/// may give of it (as [`agent_permissions`]) and, where the thread would be let into an existing `environment` that
+/// `readers` hold the policies of, whether its readers may be given a view of that (as [`environment_reader_change`]).
+/// Each answer is its own: one that is refused does not end the other.
+pub struct Previews {
+    /// Source permissions for This thread, This topic and This project.
+    pub agent: Result<[Vec<P>; 3], ChangeError>,
+    /// The change that gives the readers their view of the environment, or why it may not be made.
+    pub readers: Option<Result<PageChange, ChangeError>>,
+}
+
+/// The two previews of a thread's creation in one trial, which makes the prospective thread once.
+pub async fn previews(
+    conn: &mut Conn,
+    principal: &Principal,
+    parent: Id,
+    topic_change: Option<&PageChange>,
+    thread_change: Option<&PageChange>,
+    placement: Placement,
+    environment: Option<(Id, &crate::usable::Policies)>,
+) -> Result<Previews, ChangeError> {
+    let mut trial = access::begin_trial(conn).await?;
+    let outcome = orch_db::audit::unrecorded(async {
+        let made = prepare_page(
+            &mut trial,
+            principal,
+            parent,
+            PagePlan {
+                topic_change,
+                thread_change,
+                copy_from: None,
+                existing_topic: false,
+            },
+            environment.map(|(id, _)| id),
+        )
+        .await?;
+        let readers = match environment {
+            Some((environment, policies)) => {
+                Some(readers_in(&mut trial, &made.3, made.0, environment, policies).await)
+            }
+            None => None,
+        };
+        let agent = projected_in(&mut trial, parent, made, placement).await;
+        Ok(Previews { agent, readers })
+    })
+    .await;
+    access::end_trial(trial).await?;
+    outcome
 }

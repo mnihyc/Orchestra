@@ -205,6 +205,14 @@ pub struct Origin {
 }
 
 tokio::task_local! { static REQUEST_ORIGIN: Origin; }
+tokio::task_local! { static UNRECORDED: (); }
+
+/// Runs `work`, all of whose writes are to be undone (a preview of what a change would come to), so that the lines of
+/// history those writes would make are not made: nothing is read for them and nothing is written, and the line is
+/// answered with a fresh identifier as if it were. Only for work whose transaction is rolled back after it.
+pub async fn unrecorded<T>(work: impl std::future::Future<Output = T>) -> T {
+    UNRECORDED.scope((), work).await
+}
 tokio::task_local! { static AGENT_TURN: (Id,Id); }
 tokio::task_local! { static ADMIN_MODE: Cell<Option<Id>>; }
 tokio::task_local! { static LINK_ORIGIN: LinkAttribution; }
@@ -305,6 +313,9 @@ async fn append_placed(
     origin: &Origin,
     at: DateTime<Utc>,
 ) -> Result<Id, DbError> {
+    if UNRECORDED.try_with(|()| ()).is_ok() {
+        return Ok(orch_types::new_id());
+    }
     let mut entry = entry.clone();
     if let Ok(link) = LINK_ORIGIN.try_with(Clone::clone)
         && matches!(entry.actor, Actor::User(by) if by == link.by)

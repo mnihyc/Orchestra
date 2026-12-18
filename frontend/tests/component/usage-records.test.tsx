@@ -1,4 +1,4 @@
-/** A usage record leads with the thread, omits repeated scope and never exposes its routing model. */
+/** A usage record leads with the thread, omits repeated scope and never exposes its routing model; it is one line of the figures it has, and the rest is behind its button. */
 import type { ReactNode } from 'react';
 import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -48,7 +48,7 @@ for(const locale of ['en','zh-CN'] as const)it(`shows a third program’s suppli
 });
 
 
-for(const locale of ['en','zh-CN'] as const)it(`shows retained request facts in the row and More about this record (${locale})`,async()=>{
+for(const locale of ['en','zh-CN'] as const)it(`keeps retained request facts out of the line and in More about this record (${locale})`,async()=>{
   await setLocale(locale);useAppearance.setState({locale});shown.embeddings=false;
   const user=userEvent.setup();
   const timing=(await import('../doubles/performance')).timingFixture;
@@ -58,10 +58,13 @@ for(const locale of ['en','zh-CN'] as const)it(`shows retained request facts in 
   })});
   show(<Records scope={{kind:'me'}} search={{}} span={{from:'2026-10-15',to:'2026-10-15',days:1,range:'custom'}} depth="reports"/>);
   const table=await screen.findByRole('table',{name:i18n.t('usage.records.title')});
-  for(const key of ['uncached','cached','cacheWrite','status','attempt'] as const)expect(within(table).getByText(i18n.t(`usageRequest.${key}`))).toBeVisible();
+  // The line holds no label of the request: those are one click away.
+  for(const key of ['uncached','cached','cacheWrite','status','attempt','tools','toolTime'] as const)expect(within(table).queryByText(i18n.t(`usageRequest.${key}`))).not.toBeInTheDocument();
+  expect(table.querySelector('dl')).toBeNull();
   await user.click(within(table).getByRole('button',{name:i18n.t('usage.records.aboutRecord')}));
   const details=screen.getByRole('dialog',{name:i18n.t('usage.records.aboutRecord')});
   for(const key of ['uncached','cached','cacheWrite','status','attempt','tools','toolTime','providerId','adapterId','owner'] as const)expect(within(details).getByText(i18n.t(`usageRequest.${key}`))).toBeVisible();
+  expect(within(details).getByText(i18n.t('usage.chip.effort'))).toBeVisible();
   expect(details).toHaveTextContent('Dana');
   expect(details).toHaveTextContent('429');expect(details).toHaveTextContent('70');
   // The provider's and the adapter's request references are not words of the record: each is one Copy ID act in its own row, which puts the reference on the clipboard.
@@ -109,17 +112,42 @@ for (const locale of ['en', 'zh-CN'] as const) for (const source of ['reported',
 });
 
 
-it('puts model, timing and token labels beside their own values in one record grid', async () => {
+it('shows a record as one line of the figures it has: model, tokens, credits and time, with the effort and the speed behind its button', async () => {
   shown.embeddings = false;
-  shown.row = requestRow({ effort: 'high', timing: timingFixture({ reported_tokens: null, speed_milli: { state: 'empty' } }) });
+  shown.row = requestRow({ effort: 'high', credits: '0.037', tokens: { input_tokens: 34717, cached_input_tokens: 0, output_tokens: 0, reasoning_tokens: 0, total_tokens: 34717 }, timing: timingFixture({ reported_tokens: null, speed_milli: { state: 'empty' } }) });
   show(<Records scope={{kind:'system'}} search={{}} span={{from:'2026-10-15',to:'2026-10-15',days:1,range:'custom'}} depth="reports"/>);
   const table = await screen.findByRole('table', { name: 'Records' });
   const row = within(table).getByRole('link', { name: 'Repair redirects' }).closest('tr')!;
-  const grid = within(row).getByText(i18n.t('usage.chip.provider'), { selector: 'dt' }).closest('dl')!;
-  for (const [key, value] of [['usage.chip.provider', 'Team models'], ['usage.chip.effort', 'High'],
-    ['usagePerf.requestSpeed', i18n.t('usagePerf.dash')], ['usageRequest.uncached', i18n.t('usagePerf.dash')]] as const) {
-    const term = within(grid).getByText(i18n.t(key), { selector: 'dt' });
-    expect(term.nextElementSibling?.tagName).toBe('DD');
-    expect(term.nextElementSibling).toHaveTextContent(value);
-  }
+  expect(row).toHaveTextContent('Model A');
+  expect(row).toHaveTextContent(i18n.t('usage.board.tokens', { tokens: '34.7k' }));
+  expect(row).toHaveTextContent('0.037');
+  expect(row.querySelector('dl')).toBeNull();
+  for (const key of ['usage.chip.effort', 'usagePerf.requestSpeed', 'usageRequest.uncached'] as const) expect(within(row).queryByText(i18n.t(key))).not.toBeInTheDocument();
+  await userEvent.click(within(row).getByRole('button', { name: i18n.t('usage.records.aboutRecord') }));
+  const details = screen.getByRole('dialog', { name: i18n.t('usage.records.aboutRecord') });
+  for (const [key, value] of [['usage.chip.effort', 'High'], ['usage.records.provider', 'Team models']] as const) expect(within(details).getByText(i18n.t(key)).nextElementSibling).toHaveTextContent(value);
+});
+
+it('leaves out of a record the figures that are not known or are zero, never writing a dash or a row of zeros', async () => {
+  shown.embeddings = false;
+  shown.row = requestRow({ model: '', model_display: '', credits: '0', tokens: { input_tokens: 0, cached_input_tokens: 0, output_tokens: 0, reasoning_tokens: 0, total_tokens: 0 }, timing: timingFixture({ reported_tokens: null, speed_milli: { state: 'empty' } }) });
+  show(<Records scope={{kind:'me'}} search={{}} span={{from:'2026-10-15',to:'2026-10-15',days:1,range:'custom'}} depth="reports"/>);
+  const table = await screen.findByRole('table', { name: 'Records' });
+  const row = within(table).getByRole('link', { name: 'Repair redirects' }).closest('tr')!;
+  expect(row).not.toHaveTextContent(i18n.t('composer.model.displayUnknown'));
+  expect(row).not.toHaveTextContent(i18n.t('usage.board.tokens', { tokens: '0' }));
+  expect(row).not.toHaveTextContent(i18n.t('usagePerf.dash'));
+  expect(row).not.toHaveTextContent('≈');
+  expect(row.querySelector('dl')).toBeNull();
+  // What is in the line is the thread, where it was and when.
+  expect(row).toHaveTextContent('Sign in');
+  expect(within(row).getByRole('button', { name: i18n.t('usage.records.aboutRecord') })).toBeVisible();
+});
+
+it('says in words for a screen reader that a record had no rate, where it shows no credits', async () => {
+  shown.embeddings = false;
+  shown.row = requestRow({ credits: null });
+  show(<Records scope={{kind:'me'}} search={{}} span={{from:'2026-10-15',to:'2026-10-15',days:1,range:'custom'}} depth="reports"/>);
+  const table = await screen.findByRole('table', { name: 'Records' });
+  expect(within(table).getByText(i18n.t('usage.amounts.noRate'))).toHaveClass('sr-only');
 });

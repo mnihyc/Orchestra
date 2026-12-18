@@ -1623,7 +1623,42 @@ impl Mapper {
             "warning" if failure::row_name(params) == "credential_refused" => {
                 self.error(params, &mut out, ctx);
             }
-            "warning" => self.runtime_warning(params, &mut out, ctx),
+            // Words that Codex addresses to the person, in a notice of their own: shown as its other warnings are.
+            "warning"
+            | "guardianWarning"
+            | "modelProvider/authRecoveryStarted"
+            | "modelProvider/authRecoveryCompleted" => self.runtime_warning(params, &mut out, ctx),
+            // What Codex's own interface keeps up for itself, or a feature Orch does not start: the thread store's
+            // bookkeeping, a running call's transient progress, the input an agent types into a command's terminal,
+            // a request's moderation facts, the realtime voice session. None carries a sentence for the person; the raw
+            // event log holds each frame. Only a notification that the pinned schema does not declare is unfamiliar.
+            "thread/archived"
+            | "thread/unarchived"
+            | "thread/deleted"
+            | "thread/reverted"
+            | "thread/section/changed"
+            | "thread/attachment/updated"
+            | "thread/prediction/updated"
+            | "thread/queue/changed"
+            | "thread/project/updated"
+            | "autoApprovalReview/strictReviewRequired"
+            | "item/commandExecution/terminalInteraction"
+            | "item/fileChange/outputDelta"
+            | "item/mcpToolCall/progress"
+            | "mcpServer/oauthLogin/completed"
+            | "model/verification"
+            | "turn/moderationMetadata"
+            | "thread/realtime/started"
+            | "thread/realtime/itemAdded"
+            | "thread/realtime/item/started"
+            | "thread/realtime/item/transcript/delta"
+            | "thread/realtime/item/completed"
+            | "thread/realtime/transcript/delta"
+            | "thread/realtime/transcript/done"
+            | "thread/realtime/outputAudio/delta"
+            | "thread/realtime/sdp"
+            | "thread/realtime/error"
+            | "thread/realtime/closed" => {}
             _ => out.extend(self.unrecognized(method, params, ctx)),
         }
         self.observe_request(method, params, arrived, &out);
@@ -8353,6 +8388,133 @@ mod tests {
                 .any(|event| matches!(event, SessionEvent::TurnCompleted(_)))
         );
         assert!(rig.mapper.turn_in_progress());
+    }
+
+    /// What the person sees of the notifications that Codex declares for a thread: none of them reaches the line
+    /// "Unrecognized Codex event", which is for a notification that the pinned schema does not declare. Each is either
+    /// shown as words or kept out of the conversation (its frame stays in the raw event log).
+    #[test]
+    fn no_notification_the_pinned_codex_schemas_declare_for_a_thread_is_shown_as_unrecognized() {
+        let mut shown = Vec::new();
+        let mut declared = 0;
+        for version in ["0.167.0", "0.167.2"] {
+            let path = format!(
+                "{}/schema/{version}/app-server.schema.json",
+                env!("CARGO_MANIFEST_DIR")
+            );
+            let schema: Json =
+                serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+            let definitions = &schema["definitions"];
+            for variant in definitions["ServerNotification"]["oneOf"]
+                .as_array()
+                .unwrap()
+            {
+                let method = variant["properties"]["method"]["enum"][0].as_str().unwrap();
+                let reference = variant["properties"]["params"]["$ref"].as_str().unwrap();
+                let params = reference
+                    .trim_start_matches("#/definitions/")
+                    .split('/')
+                    .fold(definitions, |at, part| &at[part]);
+                // Only a notification that names a thread reaches the mapper of a session, and the runtime answers
+                // `serverRequest/resolved` itself, from the requests it holds.
+                if params["properties"].get("threadId").is_none()
+                    || method == "serverRequest/resolved"
+                {
+                    continue;
+                }
+                declared += 1;
+                let mut rig = Rig::new();
+                rig.begin();
+                let events = rig.feed(
+                    method,
+                    json!({"threadId":THREAD,"turnId":TURN,"itemId":"item-1","message":"words for the person"}),
+                );
+                if serde_json::to_string(&events)
+                    .unwrap()
+                    .contains("unrecognized_event")
+                {
+                    shown.push(format!("{version} {method}"));
+                }
+            }
+        }
+        assert!(
+            declared > 40,
+            "the schemas declare their notifications: {declared}"
+        );
+        assert!(
+            shown.is_empty(),
+            "these reach the conversation as unrecognized: {shown:#?}"
+        );
+    }
+
+    #[test]
+    fn words_that_codex_addresses_to_the_person_are_shown_as_its_other_warnings_are() {
+        for (method, extra) in [
+            ("guardianWarning", json!({})),
+            (
+                "modelProvider/authRecoveryStarted",
+                json!({"turnId":TURN,"provider":"openai"}),
+            ),
+            (
+                "modelProvider/authRecoveryCompleted",
+                json!({"turnId":TURN,"provider":"openai"}),
+            ),
+        ] {
+            let mut rig = Rig::new();
+            rig.begin();
+            let message = format!("Codex says, through {method}, what the person should read.");
+            let mut params = json!({"threadId":THREAD,"message":message});
+            params
+                .as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            let events = rig.feed(method, params);
+            assert!(
+                events
+                    .iter()
+                    .any(|event| matches!(event, SessionEvent::ItemCompleted(item)
+                    if item.payload["data"]["change"] == "warning"
+                        && item.payload["data"]["value"]["message"] == message.as_str()
+                        && item.status == ItemStatus::Completed)),
+                "{method} is shown with its words: {events:#?}"
+            );
+            assert!(rig.mapper.turn_in_progress());
+        }
+    }
+
+    #[test]
+    fn what_codex_keeps_for_its_own_interface_stays_out_of_the_conversation() {
+        let mut rig = Rig::new();
+        rig.begin();
+        for (method, params) in [
+            ("thread/queue/changed", json!({"threadId":THREAD})),
+            (
+                "item/mcpToolCall/progress",
+                json!({"threadId":THREAD,"turnId":TURN,"itemId":"call-1","message":"Indexed 40 of 100 files"}),
+            ),
+            (
+                "item/commandExecution/terminalInteraction",
+                json!({"threadId":THREAD,"turnId":TURN,"itemId":"cmd-1","processId":"7","stdin":"q\n"}),
+            ),
+            (
+                "model/verification",
+                json!({"threadId":THREAD,"turnId":TURN,"verifications":["trustedAccessForCyber"]}),
+            ),
+            (
+                "thread/realtime/transcript/delta",
+                json!({"threadId":THREAD,"role":"assistant","delta":"a spoken word"}),
+            ),
+        ] {
+            assert!(
+                rig.feed(method, params).is_empty(),
+                "{method} adds nothing to the conversation"
+            );
+        }
+        assert!(rig.mapper.turn_in_progress());
+        // A notification that the schema does not declare is still counted, as before.
+        let unknown = rig.feed("future/notification", json!({"threadId":THREAD}));
+        assert!(matches!(&unknown[..], [SessionEvent::ItemCompleted(item)]
+            if item.payload["data"]["change"] == "unrecognized_event"));
     }
 
     #[test]

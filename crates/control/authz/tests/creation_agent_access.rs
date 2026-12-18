@@ -648,3 +648,141 @@ async fn a_fork_trial_keeps_the_selected_topic_and_rejects_an_unresolved_project
         "an existing-topic preview cannot invent another topic"
     );
 }
+
+/// What a thread's creation would come to, asked together of one prospective thread, is what each question answers asked
+/// alone, for every kind of person and of context, and the asking leaves nothing behind.
+#[tokio::test]
+async fn the_two_previews_of_a_creation_asked_together_answer_as_each_asked_alone() {
+    use orch_access_contract::permissions::Placement;
+    use orch_authz::usable::{Policies, ResourcePolicy};
+    let w = World::new().await;
+    let outsider = creator(&w, false).await;
+    let member = creator(&w, true).await;
+    let mut conn = w.conn().await;
+    let environment = orch_db::queries::resources::access_fixtures::insert_environment(
+        &mut conn,
+        w.boss,
+        Some(w.project),
+        "A directory to be let into",
+        "connected",
+    )
+    .await
+    .unwrap();
+    drop(conn);
+    let policies = Policies::everywhere(ResourcePolicy::default());
+    let private: PageChange = serde_json::from_value(json!({"whole":"private"})).unwrap();
+    let reset = PageChange {
+        whole: Some(Whole::Reset),
+        ..PageChange::default()
+    };
+    let named: PageChange =
+        serde_json::from_value(json!({"rows":[{"permission":"thread.view","add":[{
+            "holder":{"kind":"user","id":w.maker}
+        }]}]}))
+        .unwrap();
+    for (who, user) in [
+        ("an outsider", outsider),
+        ("a member", member),
+        ("the boss", w.boss),
+    ] {
+        for context in [None, Some(&private), Some(&reset), Some(&named)] {
+            let mut conn = w.conn().await;
+            let principal = Principal::load(&mut conn, Caller::session(user), w.now)
+                .await
+                .unwrap();
+            let before: (i64, i64, i64) = sqlx::query_as(
+                "SELECT (SELECT count(*) FROM nodes),(SELECT count(*) FROM permission_entries),(SELECT count(*) FROM audit_log)",
+            )
+            .fetch_one(&mut *conn)
+            .await
+            .unwrap();
+            let together = creation::previews(
+                &mut conn,
+                &principal,
+                w.project,
+                None,
+                context,
+                Placement::Connected,
+                Some((environment, &policies)),
+            )
+            .await;
+            let after: (i64, i64, i64) = sqlx::query_as(
+                "SELECT (SELECT count(*) FROM nodes),(SELECT count(*) FROM permission_entries),(SELECT count(*) FROM audit_log)",
+            )
+            .fetch_one(&mut *conn)
+            .await
+            .unwrap();
+            assert_eq!(
+                after, before,
+                "{who}: asking leaves no node, entry or line of history"
+            );
+            let agent = creation::agent_permissions(
+                &mut conn,
+                &principal,
+                w.project,
+                None,
+                context,
+                Placement::Connected,
+                Some(environment),
+            )
+            .await;
+            let readers = creation::environment_reader_change(
+                &mut conn,
+                &principal,
+                w.project,
+                None,
+                context,
+                environment,
+                &policies,
+            )
+            .await;
+            match together {
+                // A context the page writer refuses is refused by each question alone as well.
+                Err(refused) => {
+                    let refused = Err::<(), _>(refused);
+                    assert_eq!(
+                        shape(&refused),
+                        shape(&agent.map(|_| ())),
+                        "{who}, {context:?}"
+                    );
+                    assert_eq!(
+                        shape(&refused),
+                        shape(&readers.map(|_| ())),
+                        "{who}, {context:?}"
+                    );
+                }
+                Ok(together) => {
+                    assert_eq!(
+                        shape(&together.agent),
+                        shape(&agent),
+                        "{who}, {context:?}: what may be given to an agent"
+                    );
+                    assert_eq!(
+                        shape(&together.readers.expect("an environment was named")),
+                        shape(&readers),
+                        "{who}, {context:?}: what the readers may be given of the environment"
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// An answer by what it is and not by the identifiers of the places that were made only to ask: what may be given, or
+/// how many holders the change of a page names, or what refused it.
+fn shape<T: serde::Serialize>(answer: &Result<T, pages::ChangeError>) -> String {
+    match answer {
+        Ok(value) => {
+            let value = serde_json::to_value(value).unwrap();
+            match value.pointer("/name/0/holders").and_then(|h| h.as_array()) {
+                Some(holders) => format!("ok, {} holders", holders.len()),
+                None => format!("ok {value}"),
+            }
+        }
+        Err(error) => {
+            let text = format!("{error:?}");
+            let end = text.find(['(', ' ', '{']).unwrap_or(text.len());
+            format!("refused: {}", &text[..end])
+        }
+    }
+}

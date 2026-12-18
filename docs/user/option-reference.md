@@ -382,7 +382,7 @@ Provider revisions describe editable configuration. Factual refreshes, runtime s
 | `state:ServerUpdateAvailability.no_bundled_node` | No active node is marked as bundled with the server; use the shown shell command. |
 | `state:ServerUpdateAvailability.ambiguous_bundled_nodes` | More than one active node claims the server bundle, so no host is guessed. |
 | `state:ServerUpdateAvailability.node_offline` | The bundled node must reconnect before it can receive an update job. |
-| `state:ServerUpdateAvailability.docker_unavailable` | The bundled node lacks the installation’s local Docker updater path; the operator command remains. |
+| `state:ServerUpdateAvailability.updater_unavailable` | The bundled node cannot run the installation’s updater; the operator command remains. |
 | `state:ServerUpdateStage.queued` | The admitted job has not started fetching. |
 | `state:ServerUpdateStage.fetching` | The existing updater is fetching its manifest and assets. |
 | `state:ServerUpdateStage.verifying` | The fetched release has reached its native verification step. |
@@ -953,6 +953,7 @@ Provider revisions describe editable configuration. Factual refreshes, runtime s
 | `option:BindingOptions.environment_readers` | The exact prospective page's View offer on the selected existing environment. A new environment is checked in the creator transaction before the thread is made. |
 | `option:BindingOptions.defaults` | What settings choose. |
 | `option:BindingOptions.providers` | The providers, each with its models and agents. |
+| `option:BindingOptions.pools` | The model pools given to this place, or one above it, that the caller may use and that hold at least one member an agent program can run: offered beside the providers' models. |
 | `option:BindingOptions.environments` | Every existing environment the caller manages. This topic's come first (its default, then those its threads use or that were made for it), and the rest follow. |
 | `option:BindingOptions.environment_default` | What a new thread does about its environment unless told. |
 | `option:BindingOptions.default_environment` | The environment the nearest setting names as the default, wherever it is set, and why the reader cannot use it when they cannot; absent when no setting names one and when an existing thread is bound again. |
@@ -1159,6 +1160,8 @@ Provider revisions describe editable configuration. Factual refreshes, runtime s
 | `option:StartingWork.behind` | The work that actually holds the serial line ahead; finished capture uploads do not hold later starts. |
 | `option:Turn.files_changed` | Known changed paths at the turn end, from complete before/end coverage or the native change journal; absent means unknown. |
 | `option:Turn.files_changed_paths` | The relative changed paths known for this turn, including changes made without a file-tool patch. |
+| `option:Turn.files_added` | The lines the turn's tools reported added, summed over every edit of every file; absent until the turn has ended. |
+| `option:Turn.files_removed` | The lines the turn's tools reported removed. |
 | `option:Turn.files_changed_complete` | True means complete change coverage; false means known scoped changes, which keep independently reported tool edits. |
 | `option:WorkspaceObserveResult.changed_paths_complete` | Whether native watcher coverage is complete for the observed interval; degraded coverage still returns paths it actually saw. |
 | `option:WorkspaceObserve.sealed` | Omit to seal prepared end metadata and observed paths; supply that exact result to publish it without reading newer live files. |

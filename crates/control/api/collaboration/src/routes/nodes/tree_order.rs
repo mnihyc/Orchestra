@@ -2,7 +2,8 @@
 use crate::middleware::requests::{ApiError, ApiResult};
 use orch_api_contract::common::Listed;
 use orch_api_contract::nodes::{
-    HierarchyLocale, HierarchyOrderBy, HierarchyOrdering, HierarchySort, OrgTreeGetQuery, TreeNode,
+    HierarchyLocale, HierarchyOrderBy, HierarchyOrdering, HierarchySort, NodeKind, OrgTreeGetQuery,
+    TreeNode,
 };
 use orch_db::{
     Conn,
@@ -20,22 +21,33 @@ fn by(value: &Json) -> Option<HierarchyOrderBy> {
     serde_json::from_value(value.get("by")?.clone()).ok()
 }
 
-pub(super) async fn resolve(
+/// What a person's sidebar and the settings of an org say of the order its tree is shown in, before the place a page
+/// is of narrows it: the same for every page a read of the tree opens.
+pub(super) struct Preference {
+    by: HierarchyOrderBy,
+    locale: hierarchy::order::Locale,
+    custom: BTreeMap<Id, Vec<Id>>,
+    revision: Hash,
+}
+
+fn locale_of(query: &OrgTreeGetQuery) -> hierarchy::order::Locale {
+    match query.locale.unwrap_or_default() {
+        HierarchyLocale::En => hierarchy::order::Locale::En,
+        HierarchyLocale::ZhCn => hierarchy::order::Locale::ZhCn,
+    }
+}
+
+/// The order asked for by the sort of `query`, as the person's sidebar and the settings of `root` give it; none when the
+/// query names no sort.
+pub(super) async fn preference(
     conn: &mut Conn,
     user: Id,
     root: Id,
     query: &OrgTreeGetQuery,
-) -> ApiResult<Resolved> {
-    let locale = match query.locale.unwrap_or_default() {
-        HierarchyLocale::En => hierarchy::order::Locale::En,
-        HierarchyLocale::ZhCn => hierarchy::order::Locale::ZhCn,
-    };
+) -> ApiResult<Option<Preference>> {
+    let locale = locale_of(query);
     let Some(sort) = query.sort else {
-        return Ok(Resolved {
-            native: hierarchy::order::Order::default(),
-            by: None,
-            revision: Hash::of(b"native identity order"),
-        });
+        return Ok(None);
     };
     let sidebar = identity::interface_value(conn, user, "sidebar")
         .await?
@@ -78,30 +90,51 @@ pub(super) async fn resolve(
             }
         }
     }
-    let custom = serde_json::to_value(custom).map_err(ApiError::internal)?;
+    let revision_custom = serde_json::to_value(&custom).map_err(ApiError::internal)?;
     let revision = Hash::of(
-        &serde_json::to_vec(&(by, locale.collation(), &custom)).map_err(ApiError::internal)?,
+        &serde_json::to_vec(&(by, locale.collation(), &revision_custom))
+            .map_err(ApiError::internal)?,
     );
+    Ok(Some(Preference {
+        by,
+        locale,
+        custom,
+        revision,
+    }))
+}
+
+/// The order of one page of the tree, from the `preference` of its read: the place the page is of (`parent`, the kind
+/// of the place its query names) decides whether threads are ordered by their activity.
+pub(super) fn resolve(
+    preference: Option<&Preference>,
+    parent: Option<NodeKind>,
+    query: &OrgTreeGetQuery,
+) -> ApiResult<Resolved> {
+    let Some(preference) = preference else {
+        return Ok(Resolved {
+            native: hierarchy::order::Order::default(),
+            by: None,
+            revision: Hash::of(b"native identity order"),
+        });
+    };
     let thread_activity = match query.parent_id {
         None => true,
-        Some(parent) => hierarchy::node(conn, parent)
-            .await?
-            .is_some_and(|node| node.kind == "topic"),
+        Some(_) => parent == Some(NodeKind::Topic),
     };
     Ok(Resolved {
         native: hierarchy::order::Order {
-            by: match by {
+            by: match preference.by {
                 HierarchyOrderBy::Newest => hierarchy::order::By::Newest,
                 HierarchyOrderBy::Changed => hierarchy::order::By::Changed,
                 HierarchyOrderBy::Name => hierarchy::order::By::Name,
                 HierarchyOrderBy::Custom => hierarchy::order::By::Custom,
             },
-            locale,
-            custom,
+            locale: preference.locale,
+            custom: serde_json::to_value(&preference.custom).map_err(ApiError::internal)?,
             thread_activity,
         },
-        by: Some(by),
-        revision,
+        by: Some(preference.by),
+        revision: preference.revision,
     })
 }
 impl Resolved {

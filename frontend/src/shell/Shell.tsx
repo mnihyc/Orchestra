@@ -35,7 +35,9 @@ import { ConnectionPart, ThreadStatusParts } from '@/features/workbench/StatusPa
 import { useWorkbench } from '@/features/workbench/store';
 import { type BarId, barHasViews } from '@/features/workbench/layout';
 import { Banners } from '@/shell/Banners';
+import { useRootStaysPut } from '@/shell/rootStaysPut';
 import { MobileNavigation } from '@/shell/MobileNavigation';
+import { noteWideLayout } from '@/features/workbench/phoneSheets';
 import { clearSelectedOrg } from '@/shell/org';
 import { Rail } from '@/shell/Rail';
 import { type KeyActionId, keysAct } from '@/shell/keyActions';
@@ -45,13 +47,14 @@ import { ScreenTitleBar } from '@/shell/TitleBar';
 import { useVisibleLayout, useWorkbenchBars } from '@/features/workbench/availability';
 import { StatusBar } from '@/ui/StatusBar';
 import { SkipMain } from '@/shell/SkipMain';
-import { mark, whenContentShown } from '@/lib/marks';
+import { contentShownFor, mark, whenContentShown } from '@/lib/marks';
 import { pageHtmlReads } from '@/api/htmlReads';
 import { useShellBootstrap } from '@/shell/bootstrap';
 import { useKeepShell } from '@/shell/keepShell';
 import { uncover } from '@/shell/keptShell';
 import { ScreenLoading } from '@/shell/ScreenLoading';
 import { ErrorState } from '@/ui/ErrorState';
+import { SkeletonRows } from '@/ui/Skeleton';
 import { OverlayChoices } from '@/features/workbench/OverlayChoices';
 import { PageRouting } from '@/features/workbench/PageRouting';
 import { holdViewReveals } from '@/features/workbench/openView';
@@ -61,16 +64,55 @@ import { lazyPart } from '@/features/files/lazy';
 import { ContentBoundary } from '@/ui/ContentBoundary';
 import type { FrameServicesProps } from '@/shell/FrameServices';
 
-const FrameServices = lazyPart<FrameServicesProps>(() => import('@/shell/FrameServices'));
+const FrameServices = lazyPart<FrameServicesProps>(() => import(/* first-screen: all */ '@/shell/FrameServices'));
 
-const Sidebar = lazyPart<ViewProps>(() => import('@/features/navigation/Sidebar').then((module) => ({ default: module.Sidebar })));
+const Sidebar = lazyPart<ViewProps>(() => import(/* first-screen: all */ '@/features/navigation/Sidebar').then((module) => ({ default: module.Sidebar })));
 const SidebarActions = lazyPart<Partial<ViewMenuProps>>(() => import('@/features/navigation/Sidebar').then((module) => ({ default: module.NavigationActions })));
 
 function NavigationActions(props: Partial<ViewMenuProps>) {
   return <ContentBoundary><Suspense fallback={null}><SidebarActions {...props} /></Suspense></ContentBoundary>;
 }
 
-registerShippedViews(Sidebar, NavigationActions, NavigationActions);
+/** Fetches the parts the frame draws as it first draws (its services and the left bar) as soon as its own code is here: the document asks for their
+ * files with the first wave, so by the time the frame draws they are in hand and are drawn at once, with no fallback in their place. */
+export function preloadFrameParts(): void {
+  void FrameServices.preload();
+  void Sidebar.preload();
+}
+
+/** The latest the left bar waits for the page's content: a page whose content mark never comes is no page the bar can be held back for. */
+const LEFT_BAR_LATEST_MS = 1_500;
+
+/**
+ * The left bar is the largest drawing of the frame (a tree of rows), and drawn in front of the page's content it keeps the main thread from the
+ * content for as long as it takes (a tenth of a second on a returning Home): it is drawn once the content is shown, in its place a skeleton of rows,
+ * as it was before its part was drawn as soon as it arrived.
+ */
+function LeftBar(props: ViewProps) {
+  const user = useStore(client.session, (state) => state.userId);
+  const reader = useStore(client.session, (state) => state.readerVersion);
+  const [late, setLate] = useState(false);
+  const shown = useAfterContent(user, reader);
+  useEffect(() => {
+    if (shown) return;
+    const timer = setTimeout(() => setLate(true), LEFT_BAR_LATEST_MS);
+    return () => clearTimeout(timer);
+  }, [shown]);
+  return shown || late ? <Sidebar {...props} /> : <SkeletonRows rows={5} />;
+}
+
+function useAfterContent(user: string | null, reader: number | undefined): boolean {
+  const [shown, setShown] = useState(() => user === null || contentShownFor(user, reader));
+  useEffect(() => {
+    if (shown || user === null) return;
+    const away = new AbortController();
+    void whenContentShown(user, reader, away.signal).then((now) => { if (now) setShown(true); });
+    return () => away.abort();
+  }, [shown, user, reader]);
+  return shown;
+}
+
+registerShippedViews(LeftBar, NavigationActions, NavigationActions);
 // Each feature supplies its own views; only registered views are offered.
 registerHelpView();
 registerAskView();
@@ -135,6 +177,7 @@ function TitleBar({ beside }: { beside: boolean }) {
 }
 
 export function Shell({ leavingAdmin = false }: { children: ReactNode; leavingAdmin?: boolean }) {
+  useRootStaysPut();
   useEffect(() => {
     window.addEventListener('dragover', unclaimedFileDrop);
     window.addEventListener('drop', unclaimedFileDrop);
@@ -219,6 +262,7 @@ const ShellFrame = memo(function ShellFrame({ userId, leavingAdmin, ready }: { u
   useEffect(() => { if (admitted) viewAdmission.current?.admit(); }, [admitted, userId, readerVersion]);
   const shape = useShape();
   const beside = shape === 'wide';
+  useLayoutEffect(() => { if (shape !== 'small') noteWideLayout(); }, [shape]);
   const [shortcutList, setShortcutList] = useState(false);
   const showShortcuts = useCallback(() => setShortcutList(true), []);
   const focusMode = useWorkbench((state) => state.focusMode);

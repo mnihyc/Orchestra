@@ -309,7 +309,7 @@ export function Menu({ trigger, entries = [], content, facts, label, side = 'bot
   const { attach: attachScrolls, scrollProps } = useScrolls();
   const triggerRef = useRef<HTMLButtonElement>(null);
   // The menu takes the room it has for the entries it has now, not those it opened with.
-  const { place, attach: attachRoom } = useLayerRoom({ shown: shown && !covered, anchor: triggerRef, side, watch: content ?? entries, gap: 4 });
+  const { place, attach: attachRoom } = useLayerRoom({ shown: shown && !covered, anchor: triggerRef, side, watch: content ?? entries, gap: 4, whole: true });
   const attach = useCallback((node: HTMLElement | null) => { attachScrolls(node); attachRoom(node); }, [attachScrolls, attachRoom]);
   return (
     // A menu lies over the page without closing the page off: a press beside it puts it away and

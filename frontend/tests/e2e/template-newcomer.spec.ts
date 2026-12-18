@@ -3,7 +3,7 @@ import { expect, test } from '@playwright/test';
 import { bodySent, scenario, signIn } from './support.ts';
 import { templateJson, templateSection } from './template-support.ts';
 
-const DOUBLE = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '41871'}`;
+const DOUBLE = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '31871'}`;
 async function templateHosts(body: Record<string, unknown>): Promise<void> {
   const response = await fetch(`${DOUBLE}/__double/resources/template-hosts`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
   if (!response.ok) throw new Error(`the fake API refused the host scenario: ${response.status}`);

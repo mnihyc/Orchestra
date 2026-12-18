@@ -34,6 +34,8 @@ pub(super) struct Options;
 pub(super) struct Selected {
     pub context: prepared::Context,
     pub providers: ProviderCandidates,
+    /// The model pools the key's scope reaches, which the person may use here.
+    pub pools: resources::Listing<usable::Usables>,
     pub inputs: ProviderInputs,
     pub environments: EnvironmentCandidates,
     pub environment_rows: Vec<environment_queries::EnvironmentFull>,
@@ -120,6 +122,7 @@ impl native::Selected for Options {
             let providers =
                 provider_candidates(conn, &principal, &work, context.node.id, bounded).await?;
             let inputs = provider_inputs(conn, &providers).await?;
+            let pools = pool_candidates(conn, &principal, &work, context.node.id, bounded).await?;
             let environments = environment_candidates(
                 conn,
                 &principal,
@@ -139,6 +142,9 @@ impl native::Selected for Options {
                 .chain(providers.agents_seen.items.iter().map(|row| &row.resource))
                 .collect::<Vec<_>>();
             let mut choice_facts = scope::resource_facts(conn, provider_resources).await?;
+            choice_facts.extend(
+                scope::resource_facts(conn, pools.items.iter().map(|row| &row.resource)).await?,
+            );
             let environment_objects = environments
                 .ids
                 .iter()
@@ -384,6 +390,7 @@ impl native::Selected for Options {
                     .chain(providers.agents_seen.items.iter())
                     .filter_map(|row| row.resource.home),
             );
+            ids.extend(pools.items.iter().filter_map(|row| row.resource.home));
             ids.extend(environment_rows.iter().map(|row| row.home_node_id));
             ids.extend(grouping.homes());
             ids.extend(hosts.iter().filter_map(|host| host.host.home_id));
@@ -426,6 +433,7 @@ impl native::Selected for Options {
                 Selected {
                     context,
                     providers,
+                    pools,
                     inputs,
                     environments,
                     environment_rows,
@@ -478,6 +486,17 @@ impl native::Selected for Options {
                 || old.context.sources != fresh.context.sources
                 || !old.names.is_subset(&fresh.names)
                 || !old.visible_names.is_subset(&fresh.visible_names)
+            {
+                return Ok(false);
+            }
+            if old.pools.items.len() != fresh.pools.items.len()
+                || !old.pools.items.iter().all(|old| {
+                    fresh
+                        .pools
+                        .items
+                        .iter()
+                        .any(|row| row.resource.id == old.resource.id)
+                })
             {
                 return Ok(false);
             }

@@ -6,6 +6,8 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type * as Personal from '@/api/personal';
 import type * as Live from '@/realtime/live';
 import { client } from '@/api/client';
+import { threadKeys } from '@/api/threads';
+import { QueryClient } from '@tanstack/react-query';
 import { captureThreadRead } from '@/api/threadRead';
 import { Timeline, type TimelineHandle } from '@/features/timeline/Timeline';
 import { setLocale } from '@/i18n';
@@ -53,7 +55,7 @@ function report(id: string, change: string, value: unknown, more: Record<string,
 }
 
 /** A new thread with one "hello", as the owner saw it, held by the store the way the timeline reads it. */
-function held(said: Item[] = []): string {
+function held(said: Item[] = [], provider: ProviderRef = PROVIDER): string {
   client.session.setState({ status: 'signed_in', userId: 'first-minutes-reader', readerVersion: 1 });
   const source = snapshot(), id = source.thread.id;
   ids.push(id);
@@ -62,7 +64,7 @@ function held(said: Item[] = []): string {
   const items: Item[] = [
     marker('created', { marker: 'created', data: { by, agent: null, provider: null, environment: null, model: null, effort: null } }),
     marker('prepared', { marker: 'source_prepared', data: { by, directory: 'repo', branch: null, head: null, job_id: 'job-1' } }),
-    marker('started', { marker: 'segment_started', data: { agent: AGENT, provider: PROVIDER, ordinal: 1, resumed: false, segment_id: 'segment-1' } } as unknown as MarkerPayload),
+    marker('started', { marker: 'segment_started', data: { agent: AGENT, provider, ordinal: 1, resumed: false, segment_id: 'segment-1' } } as unknown as MarkerPayload),
     report('mcp-starting', 'mcp_startup', { status: 'starting', message: null }, { subject: 'orch' }),
     report('mcp-ready', 'mcp_startup', { status: 'ready', message: null }, { subject: 'orch' }),
     report('mode', 'collaboration_mode', { mode: 'default', settings: { model: 'gpt-6-luna', reasoning_effort: 'medium' } }, { next_turn: true }),
@@ -93,6 +95,13 @@ it('draws the beginning as one line, then his message and the answer, in Normal'
   expect(drawn(view)).not.toMatch(/created this thread|prepared the source/);
 });
 
+it('names the agent once where its provider carries the same name, as a machine\'s own sign-in does', async () => {
+  const id = held([], { ...PROVIDER, name: AGENT.name });
+  show(<Timeline threadId={id} item={null} empty={null} />);
+  expect(await screen.findByRole('button', { name: 'Started with Codex' })).toBeVisible();
+  expect(screen.queryByText(/Started with Codex on/)).not.toBeInTheDocument();
+});
+
 it('opens the start line into the lines it stands for, with its creator and time under the pointer', async () => {
   const id = held();
   show(<Timeline threadId={id} item={null} empty={null} />);
@@ -106,7 +115,8 @@ it('opens the start line into the lines it stands for, with its creator and time
   expect(screen.getByText(/Started Codex with OpenAI-API-R4/)).toBeVisible();
   const start = line.closest('[data-thread-start]');
   if (!(start instanceof HTMLElement)) throw new Error('The expanded start group is required');
-  expect(within(start).getAllByText('Not reported').length).toBeGreaterThan(0);
+  // Facts nobody reported are not drawn in Normal: Diagnostics keeps them.
+  expect(within(start).queryAllByText('Not reported')).toHaveLength(0);
   expect(within(start).queryByRole('button', { name: 'Details' })).not.toBeInTheDocument();
 });
 
@@ -151,6 +161,45 @@ it('draws every line of the turn under Diagnostics, each with its time under the
   expect(line).not.toBeNull();
   expect(line?.querySelector('time')).toBeNull();
   expect(drawn(view)).not.toMatch(/Started with Codex/);
+});
+
+function withFittedLevel(id: string): QueryClient {
+  const queries = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  queries.setQueryData(threadKeys.parameters(id), { model: { options: [] }, composer: { sandbox_fitted: { agent_modes: [], enforceable: ['workspace'], executor: null, fitted: 'workspace',
+    machine_limit: 'open', ready: true, reason: null, requested: 'open', source: 'default', template_limit: null, widest: 'open' } } });
+  return queries;
+}
+const FITTED = '[data-tool-access-fitted]';
+
+it('keeps the sentence about a fitted tool access out of the conversation, inside the opened start line', async () => {
+  const id = held();
+  const view = show(<Timeline threadId={id} item={null} empty={null} />, withFittedLevel(id));
+  const line = await screen.findByRole('button', { name: /Started with Codex on OpenAI-API-R4/ });
+  expect(view.container.querySelector(FITTED)).toBeNull();
+  await userEvent.click(line);
+  expect(view.container.querySelector(FITTED)).toBeVisible();
+});
+
+it('says the fitted tool access with the start line under Diagnostics', async () => {
+  const id = held();
+  wire.state = { timeline: { threads: { [id]: { work_detail: 'diagnostics' } } } };
+  const view = show(<Timeline threadId={id} item={null} empty={null} />, withFittedLevel(id));
+  await waitFor(() => expect(view.container.querySelector(FITTED)).toBeVisible());
+});
+
+it('names the value a setting was set to, and has no clock button at its end (its time is under the pointer)', async () => {
+  const id = held();
+  const by = snapshot().thread.owner;
+  const row = marker('mode-set', { marker: 'setting_changed', data: { by, key: 'approval.mode', label: 'Approval mode', from: 'ask', to: 'bypass' } });
+  const source = snapshot();
+  threadWriter.reset(id, { ...source, items: [{ ...row, thread_id: id, continuation_id: A }] }, false, captureThreadRead(id));
+  const view = show(<Timeline threadId={id} item={null} empty={null} />);
+  const text = await screen.findByText(/set Approval mode to /);
+  expect(text).toBeVisible();
+  expect(text.textContent).not.toMatch(/changed Approval mode/);
+  expect(text.closest('[title]')).not.toBeNull();
+  expect(screen.queryByRole('button', { name: 'Exact time' })).toBeNull();
+  expect(view.container.querySelector('svg.lucide-clock')).toBeNull();
 });
 
 it('draws an answer that was said twice once', async () => {

@@ -216,6 +216,37 @@ it.each(['en', 'zh-CN'] as const)('switches a skill on at its latest version, pi
 });
 
 
+it.each(['en', 'zh-CN'] as const)('says in the choice and on the saved row that a skill with no published version gives threads nothing (%s)', async (locale) => {
+  await setLocale(locale);
+  const user = userEvent.setup();
+  const words = i18n.t('settings.skills.noPublishedVersion');
+  current.skill = { ...skill, latest: null, versions: 0 };
+  // The choice is kept: the skill can be put in a default, and its option says what that gives.
+  const changes: unknown[] = [];
+  draw(<SkillsSettingChoice shape={{ type: 'json' } as never} value={{}} label="Skills" onChange={(next) => changes.push(next)} />);
+  await user.click(screen.getByRole('combobox', { name: i18n.t('settings.skills.add') }));
+  const option = await screen.findByRole('option', { name: /pdf-tools/ });
+  expect(within(option).getByText(words)).toBeVisible();
+  await user.click(option);
+  expect(changes.at(-1)).toEqual({ other: 'latest' });
+  cleanup();
+  // The saved row says it beside the skill, once a read of the skills is in; a skill that is off or pinned says nothing.
+  draw(<SkillsSummary value={{ skill: 'latest' }} />);
+  expect(await screen.findByText(words)).toBeVisible();
+  expect(screen.getByText(/^report-writer/)).toBeVisible();
+  cleanup();
+  draw(<SkillsSummary value={{ skill: 'off', other: 'v1' }} />);
+  expect(await screen.findByText(i18n.t('settings.compact.enabledCount', { count: 1 }))).toBeVisible();
+  expect(screen.queryByText(words)).not.toBeInTheDocument();
+  cleanup();
+  // A skill that has a published version says nothing.
+  current.skill = skill;
+  draw(<SkillsSummary value={{ skill: 'latest' }} />);
+  expect(await screen.findByText(i18n.t('settings.compact.enabledCount', { count: 1 }))).toBeVisible();
+  expect(screen.queryByText(words)).not.toBeInTheDocument();
+});
+
+
 it('puts a skill name first and identifies the manifest source until a new name is authored', async () => {
   show(<AddSkill onClose={vi.fn()} />);
   const source = screen.getByRole('radiogroup', { name: i18n.t('resourceDetails.skill.form.from') });

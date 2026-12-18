@@ -84,8 +84,9 @@ pub fn mount(registry: &mut Registry) {
         .on_with_operation(NodeUnarchivePreview, archive_operation::review, unarchive);
 }
 
-async fn stamp(conn: &mut Conn, id: Id) -> ApiResult<String> {
-    let snapshot = archive_plans::snapshot(conn, id).await?;
+/// What a review fences: archiving fences the work it settles too, bringing back only the places and what they hold.
+async fn stamp(conn: &mut Conn, id: Id, archiving: bool) -> ApiResult<String> {
+    let snapshot = archive_plans::snapshot_for(conn, id, archiving).await?;
     let bytes = serde_json::to_vec(&snapshot).map_err(ApiError::internal)?;
     Ok(hex::encode(Sha256::digest(bytes)))
 }
@@ -241,7 +242,7 @@ pub(super) async fn prepare_make(
         });
     }
     let (copies_kept, live_shares_kept) = archive_plans::shares(conn, id).await?;
-    let stamp = stamp(conn, id).await?;
+    let stamp = stamp(conn, id, archiving).await?;
     let preflight_id = orch_types::new_id();
     let expires_at = ctx.now + Duration::minutes(PLAN_MINUTES);
     let kept = Kept {
@@ -358,7 +359,7 @@ pub(super) async fn prepare_verify(
     // The action's native Thread→Node/Document serialization is owned by effect().
     // Discovery is factual only; the final guarded producer repeats this under those locks.
     hierarchy::deletion_set(conn, id, false).await?;
-    let current = stamp(conn, id).await?;
+    let current = stamp(conn, id, archiving).await?;
     if current == kept.stamp && body.stamp == kept.stamp && body.expected_revision == kept.revision
     {
         return Ok(PreparedReview {

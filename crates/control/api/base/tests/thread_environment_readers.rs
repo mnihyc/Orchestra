@@ -24,13 +24,15 @@ use orch_api_contract::{
 use orch_types::{Id, Json};
 use rig::{MODEL, Scene};
 use serde_json::json;
+use support::Statements;
 use thread_history_scope::Proof;
 
 fn body(s: &Scene, environment: Id) -> CreateThread {
     CreateThread {
         let_into_environment: Some(true),
         name: Some("Readers welcomed at birth".into()),
-        binding: Some(CreateThreadBinding { agent_id: s.on.agent, provider_id: s.on.provider, arrangement: None }),
+        binding: Some(CreateThreadBinding { agent_id: s.on.agent, provider_id: s.on.provider, arrangement: None,
+    pool_id: None, }),
         model: Some(MODEL.into()),
         environment: Some(EnvironmentChoice::Use(environment)),
         prepare_source: Some(false),
@@ -160,6 +162,120 @@ async fn the_prospective_reader_gift_is_refused_before_birth_and_succeeds_atomic
                     .permissions
                     .iter()
                     .any(|permission| permission == "environment.manage")
+            );
+        }
+    }
+}
+
+/// The rows a preview must leave as it found them: places, entries of pages and lines of history.
+async fn kept_rows(s: &Scene) -> (i64, i64, i64) {
+    sqlx::query_as(
+        "SELECT (SELECT count(*) FROM nodes), (SELECT count(*) FROM permission_entries),
+                (SELECT count(*) FROM audit_log)",
+    )
+    .fetch_one(s.rig.db.pool())
+    .await
+    .unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_reader_offer_is_what_the_creation_then_does_for_each_choice_and_asking_it_leaves_no_row()
+ {
+    let s = Scene::new().await;
+    let environment = binding_support::a_directory_on_a_machine(&s, "Offer matrix").await;
+    binding_support::offering_plain(&s, environment).await;
+    binding_support::names(
+        &s,
+        "environment",
+        environment,
+        "environment.manage",
+        &s.eve,
+        json!({}),
+    )
+    .await;
+    let home: Id = sqlx::query_scalar("SELECT home_node_id FROM environments WHERE id=$1")
+        .bind(environment)
+        .fetch_one(s.rig.db.pool())
+        .await
+        .unwrap();
+    let cai = json!([{"kind":"user","id":s.cai.id()}]);
+    let choices = [
+        ("the page as it is", None),
+        ("private", Some(json!({"whole":"private"}))),
+        (
+            "private to Cai",
+            Some(json!({"whole":"private","name":[{"choice":"full_view","holders":cai}]})),
+        ),
+        (
+            "Cai may view",
+            Some(json!({"name":[{"choice":"full_view","holders":cai}]})),
+        ),
+    ];
+    for allow_holders in [false, true] {
+        orch_db::queries::settings::put(
+            &mut *s.rig.world.conn().await,
+            Some(home),
+            "sharing.allow_holders",
+            &orch_db::queries::settings::Stored {
+                value: &json!(allow_holders),
+                locked: false,
+                by: Some(s.ada.id()),
+                at: s.rig.world.now(),
+            },
+            None,
+        )
+        .await
+        .unwrap();
+        for (name, change) in &choices {
+            let access = change.as_ref().map(|change| {
+                ThreadAccess::Change(serde_json::from_value(change.clone()).unwrap())
+            });
+            let before = kept_rows(&s).await;
+            let asked = s
+                .rig
+                .world
+                .app
+                .call(NodeBindingOptionsGet, &[&s.tree.topic.base.id])
+                .token(&s.eve.token)
+                .query(&NodeBindingOptionsGetQuery {
+                    environment_id: Some(environment),
+                    thread_access: access.clone(),
+                    ..Default::default()
+                })
+                .send();
+            let (reply, work) = Statements::queries(asked).await;
+            let options = reply.ok();
+            let offer = options
+                .environment_readers
+                .expect("an existing environment is offered to its readers");
+            assert!(
+                options.agent_access.is_some(),
+                "{name}: the agent's choices"
+            );
+            assert_eq!(kept_rows(&s).await, before, "{name}: asking leaves no row");
+            assert!(
+                !work
+                    .statements
+                    .keys()
+                    .any(|sql| sql.contains("INSERT INTO audit_log")),
+                "{name}: asking writes no line of history"
+            );
+            let mut body = body(&s, environment);
+            body.access = access;
+            let created = s
+                .rig
+                .world
+                .app
+                .call(ThreadCreate, &[&s.tree.topic.base.id])
+                .token(&s.eve.token)
+                .body(&body)
+                .send_bytes()
+                .await;
+            assert_eq!(
+                created.status.is_success(),
+                offer.allowed,
+                "{name} (holders may share: {allow_holders}): the offer says {offer:?}, the creation {:?}",
+                String::from_utf8_lossy(&created.raw)
             );
         }
     }
