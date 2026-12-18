@@ -196,3 +196,25 @@ async fn a_scripted_effect_can_finish_while_its_original_reply_stays_held_withou
     assert_eq!(effects.load(Ordering::SeqCst), 1);
     assert_eq!(node.machine.handler.runs_of(id), 1);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_stopped_engine_does_not_hold_its_owner_for_what_is_left_of_the_pause_of_its_loops() {
+    // The periods of a deployment, as the full-size history program runs with them, and a reaper pause longer than
+    // the patience of a shutdown here (a deployment's is thirty seconds): a stop must not wait for the next look
+    // of a loop that sleeps between two.
+    let world = World::tuned(|config| {
+        let deployed = orch_engine::config::EngineConfig::default();
+        config.sweep_every = deployed.sweep_every;
+        config.recheck_every = deployed.recheck_every;
+        config.post_commit_grace = deployed.post_commit_grace;
+        config.cap_check = deployed.cap_check;
+        config.hosting.reaper_every = PATIENCE * 4;
+    })
+    .await;
+    world
+        .thread("A reaper pause longer than the patience")
+        .await;
+    tokio::time::timeout(PATIENCE * 2, world.shutdown())
+        .await
+        .expect("the engine's loops end with its stop, not with their pause");
+}

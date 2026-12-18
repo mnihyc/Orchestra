@@ -88,7 +88,8 @@ test('the bar that finds in a conversation, in both themes', async ({ page }) =>
   await signIn(page);
   await page.goto(`/thread/${ACME.mainThread}`);
   await page.locator('[data-thread-header]').getByRole('button', { name: 'Find in the conversation', exact: true }).click();
-  const bar = page.getByRole('search', { name: 'Find in the conversation' });
+  // The act keeps its name; the bar it opens is named for the thread it searches.
+  const bar = page.getByRole('search', { name: 'Find in the thread' });
   await bar.getByRole('textbox').fill('redirect');
   await expect(bar.getByRole('status')).toHaveText(/^1 of/);
   await expectAccessibleInBothThemes(page, '[role="search"]');

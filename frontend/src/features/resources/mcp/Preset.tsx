@@ -1,7 +1,6 @@
 import { resourceImpactQuery } from '@/api/resource-impact';
-import { homeMoveEntries } from '@/features/duplicate/move';
-import { resourceDuplicateEntries } from '@/features/duplicate/target';
-import { CopySetupResult, mcpCopySetup } from '@/features/duplicate/CopySetup';
+import { CopySetupResult } from '@/features/duplicate/CopySetup';
+import { mcpActs, mcpManagePermission, type McpRow } from './acts';
 /** An MCP server's page: a preset's configuration, secrets and sharing; for an imported one, where it was found, the machine that keeps its definition, Import again and Forget; and where it is on.
  * Public definitions and revisioned edits use the served resource routes; imported definitions stay on their machine.
  */
@@ -9,14 +8,12 @@ import { useMutation, useQuery } from '@tanstack/react-query';
 import { MCP_TABS, type McpTab } from '@/features/resources/tabs';
 import { Link, useNavigate } from '@tanstack/react-router';
 import { ResourceChip } from '@/features/resource-facts/ResourceFacts';
-import { Plug, Pencil, Trash2 } from 'lucide-react';
+import { Plug } from 'lucide-react';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { deleteMcp, mcpQuery, reimportMcp } from '@/api/resource-tools';
-import type { McpServer } from '@/generated/api-types';
 import { UpdateNotify } from '@/features/change/UpdateNotify';
 import { LibraryCounts } from '@/features/resources/Library';
-import { copyLinkAct, entriesOf, managedAct, shareAct } from '@/features/resources/acts';
 import { ResourceDetails, ResourceTabs as Tabs, ResourceHeadingActs as HeadingActs } from '@/features/resources/DetailSections';
 import { Facts } from '@/features/resources/Facts';
 import { PathValue } from '@/features/resources/TechnicalValue';
@@ -58,11 +55,10 @@ export function McpScreen({ id, tab, onTab }: { id: string; tab?: McpTab; onTab?
   const server = query.data;
   const entry = connection(readObject(JSON.stringify(server.spec)) ?? {});
   const target = server.environment === null ? { kind: 'mcp_server' as const, id, name: server.name } : { kind: 'environment' as const, id: server.environment.id, name: server.environment.name };
-  const manage = holds(server.access, server.environment === null ? 'mcp.manage' : 'environment.manage');
-  const admin = adminSpec(server, server.environment === null ? 'mcp.manage' : 'environment.manage');
+  const manage = holds(server.access, mcpManagePermission(server));
+  const admin = adminSpec(server, mcpManagePermission(server));
   const shown = tab ?? localTab;
-  const edit = managedAct({ id: 'edit', label: t('resources.act.editButton'), icon: <Pencil aria-hidden />, run: () => setEditing(true) }, manage, t('resources.act.manageRequired'));
-  const menu = [...homeMoveEntries(t, 'mcp_server', server), ...resourceDuplicateEntries(t, 'mcp_server', server, { imported: server.imported !== null, setup: mcpCopySetup(server), ...(server.environment === null ? {} : { sourceView: 'environment.view' }) }), ...entriesOf([copyLinkAct(t, { kind: 'mcp_server', id }), shareAct(t, target, server.access)], [managedAct({ id: 'delete', label: t(server.imported === null ? 'resourceDetails.remove' : 'mcpWords.forget'), icon: <Trash2 aria-hidden />, danger: true, run: () => setRemoving(true) }, manage, t('resources.act.manageRequired'))])];
+  const { edit, entries: menu } = mcpActs(t, server, { open: null, edit: () => setEditing(true), remove: () => setRemoving(true) });
   const facts = [
       { name: t('resources.home.label'), value: server.home?.name ?? t('resourceDetails.system') },
       { name: t('resourceDetails.enabled'), value: <Badge tone={server.enabled ? 'accent' : 'neutral'}>{t(server.enabled ? 'resourceDetails.on' : 'resourceDetails.off')}</Badge> },
@@ -106,7 +102,7 @@ export function McpScreen({ id, tab, onTab }: { id: string; tab?: McpTab; onTab?
   </Page>;
 }
 
-export function DeleteMcpDialog({ server, onClose, onRemoved }: { server: McpServer; onClose: () => void; onRemoved: () => void }) {
+export function DeleteMcpDialog({ server, onClose, onRemoved }: { server: McpRow; onClose: () => void; onRemoved: () => void }) {
   const { t } = useTranslation();
   const impact = useQuery(resourceImpactQuery({ object: { kind: 'mcp_server', id: server.id }, model_id: null }, {operation_notice:true}));
   const [notifyChoice,setNotifyChoice]=useState<{review:string;value:boolean}|null>(null);
@@ -117,7 +113,7 @@ export function DeleteMcpDialog({ server, onClose, onRemoved }: { server: McpSer
     ? deleteMcp(server.id, {notify:true, notification_review:notice.preview_id})
     : deleteMcp(server.id), onSuccess: onRemoved });
   return <ConfirmDialog open onOpenChange={(next) => { if (!next) onClose(); }}
-    admin={adminSpec(server, server.environment === null ? 'mcp.manage' : 'environment.manage')}
+    admin={adminSpec(server, mcpManagePermission(server))}
     title={t(server.imported === null ? 'resourceDetails.removeTitle' : 'mcpWords.forgetTitle', { name: impact.data?.name ?? server.name })}
     confirmLabel={t(server.imported === null ? 'resourceDetails.remove' : 'mcpWords.forget')} danger
     pending={remove.isPending} error={remove.error}

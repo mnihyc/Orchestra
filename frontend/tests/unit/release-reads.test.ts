@@ -44,6 +44,7 @@ it('revalidates mutable answers on return while directories searches and live st
     expect(readFreshness(['thread', 'chosen-thread'])).toBe(0);
     expect(readFreshness(['thread-shared-tree', 'thread', 'inventory'])).toBe(120_000);
     expect(readFreshness(['names', 'thread', 'chosen words'])).toBe(20_000);
+    expect(readFreshness(['admin', 'settings'])).toBe(120_000);
     expect(readFreshness(['usage', 'health', 'provider'])).toBe(2_000);
     expect(readFreshness(['permissions'])).toBe(Infinity);
   } finally { readFreshnessSettings(() => ({})); }

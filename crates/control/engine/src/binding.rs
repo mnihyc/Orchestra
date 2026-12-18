@@ -62,6 +62,8 @@ use std::sync::Arc;
 
 mod agent_access;
 mod machine_programs;
+/// A model pool as the model of a thread.
+pub mod model_pool;
 pub use agent_access::BirthAgentAccess;
 pub use machine_programs::read::Prepared as MachineProgramFacts;
 
@@ -252,6 +254,9 @@ pub struct RuntimeFacts {
     pub agent_id: Option<Id>,
     /// Credential forms declared by that account's own source harness, never inferred from its client.
     pub issuer_forms: Option<Vec<CredentialForm>>,
+    /// The name of the profile that keeps a subscription's native sign-in, when it is not the profile being placed: the
+    /// one profile that may use the sign-in where its owner allows no copy of it.
+    pub issuer_name: Option<String>,
     /// Why the machine's declared forwarding service cannot run or issue a key, when it cannot.
     pub forwarder_problem: Option<String>,
     /// Why the provider's machine cannot host the harness, when it cannot.
@@ -575,9 +580,14 @@ async fn runtime_facts_in(
     } else {
         None
     };
+    let issuer_name = issuer
+        .as_ref()
+        .filter(|issuer| issuer.id != agent.id)
+        .map(|issuer| issuer.name.clone());
     Ok(RuntimeFacts {
         agent_id: Some(agent.id),
         issuer_forms,
+        issuer_name,
         forwarder_problem,
         provider_problem,
         environment_problem,
@@ -770,7 +780,7 @@ pub fn sentence(why: &Incompatible) -> String {
     use orch_agent_contract::arrangement::NotAllowedBy;
     match why {
         Incompatible::HarnessMismatch => {
-            "This provider is a subscription of another harness than this agent profile runs."
+            "This provider is a subscription of another agent program than this agent profile runs."
                 .to_owned()
         }
         Incompatible::NoCommonProtocol => {
@@ -927,9 +937,14 @@ pub struct Birth {
     /// Settings the creator gives the thread at once, by key, besides its
     /// model and effort.
     pub settings: Vec<(String, Json)>,
+    /// Settings the creator chose for the thread itself, by key: each is written once the thread and its page exist,
+    /// after the check that writing it afterwards would ask of the creator, in the same transaction.
+    pub own_settings: Vec<(String, Json)>,
     /// The page the thread starts with when it does not follow the defaults:
     /// the rows its creator changes in the same request.
     pub page: Option<orch_access_contract::pages::PageChange>,
+    /// The model pool the thread keeps instead of one model: its model is what the pool chose to begin with.
+    pub model_pool: Option<Id>,
 }
 
 /// A thread that was created.
@@ -1559,6 +1574,9 @@ impl Engine {
     ) -> Result<CreatedThread, CreateThreadError> {
         let conn: &mut orch_db::Conn = &mut *tx;
         let person = principal.user();
+        // Threads made together in one topic are made one after the other: they write the same rows, and held
+        // in different orders by each they ended in a deadlock that refused all but one.
+        orch_db::queries::transaction_guard::hold_births(&mut *conn, new.topic).await?;
         if !matches!(creator, ThreadCreator::Program(_)) {
             let decision = nodes::check(
                 &mut *conn,
@@ -1616,8 +1634,10 @@ impl Engine {
         let settings = resolved::load(&mut *conn, new.topic).await?;
         // A missing choice has a default only when it is unambiguous. The ordinary model and
         // provider admission below still governs that choice; an explicit value never changes.
+        // A thread taken in from a session keeps no model when the session's own was not offered or not
+        // reported: its first line says so, and a person chooses.
         let mut chosen = new.clone();
-        if chosen.model.is_none() && settings.model.is_none() {
+        if chosen.model.is_none() && settings.model.is_none() && adopted.is_none() {
             chosen.model = resources::sole_enabled_model(conn, provider.id).await?;
         }
         let new = &chosen;
@@ -1934,6 +1954,9 @@ impl Engine {
             .await
             .map_err(|error| CreateThreadError::Setting(error.to_string()))?;
         }
+        if let Some(pool) = birth.model_pool {
+            orch_db::queries::model_pools::bind(&mut *unit.conn, thread, pool).await?;
+        }
         if let Some(change) = &birth.page {
             let outcome = orch_authz::pages::change(
                 &mut *unit.conn,
@@ -1950,6 +1973,64 @@ impl Engine {
                     "A locked access rule prevents a Private execution helper here.".into(),
                 ));
             }
+        }
+        for (key, value) in &birth.own_settings {
+            let needs =
+                orch_settings::validation::needs(&mut *unit.conn, key, Target::Node(thread))
+                    .await
+                    .map_err(|error| CreateThreadError::Setting(error.to_string()))?;
+            let policy = crate::setting_operations::policy_at(&mut *unit.conn, thread).await?;
+            if !crate::setting_operations::need_allowed(
+                &mut *unit.conn,
+                principal,
+                needs.value,
+                policy,
+            )
+            .await?
+            {
+                return Err(match needs.value {
+                    orch_settings::validation::Need::OnNode { permission, node } => {
+                        CreateThreadError::Denied(Box::new(Refusal::of(
+                            permission,
+                            ObjectRef {
+                                kind: ObjectKind::Thread,
+                                id: node,
+                            },
+                            Vec::new(),
+                        )))
+                    }
+                    orch_settings::validation::Need::OnEnvironment {
+                        permission,
+                        environment,
+                    } => CreateThreadError::Denied(Box::new(Refusal::of(
+                        permission,
+                        ObjectRef {
+                            kind: ObjectKind::Environment,
+                            id: environment,
+                        },
+                        Vec::new(),
+                    ))),
+                    _ => CreateThreadError::Setting(format!(
+                        "the setting {key} is not the creator's to write"
+                    )),
+                });
+            }
+            orch_settings::write::write(
+                &mut *unit.conn,
+                &orch_settings::write::Write {
+                    actor: Actor::User(person),
+                    target: Target::Node(thread),
+                    key,
+                    value: value.clone(),
+                    locked: None,
+                    expected_revision: None,
+                    may_lock: false,
+                    origin: &Origin::default(),
+                },
+                now,
+            )
+            .await
+            .map_err(|error| CreateThreadError::Setting(error.to_string()))?;
         }
         // All preceding creation work is a rollbackable database prefix. The actual
         // Thread now exists, so its self contribution and new Environment sources can
@@ -2345,6 +2426,24 @@ pub fn options(facts: &Facts<'_>, machine: Option<Vec<ArrangementType>>) -> Vec<
     options_placed(facts, &place, machine)
 }
 
+/// Why a profile other than the one that keeps a subscription's sign-in cannot use it, where the provider's owner is what
+/// stands in the way: the sign-in stays with its own profile, named, since the owner allows no copy of it for another one.
+/// Where a copy is what such a profile needs and something else refuses it, what the copy needs.
+fn own_sign_in_only(
+    facts: &Facts<'_>,
+    available: bool,
+    needs_copy: bool,
+    allowed: &Result<(), arrangement::NotAllowedBy>,
+) -> Option<String> {
+    match (&facts.runtime.issuer_name, allowed) {
+        (Some(own), Err(arrangement::NotAllowedBy::Provider)) if available => Some(format!(
+            "{} allows only its own profile's sign-in, {own}.",
+            facts.provider.name
+        )),
+        _ => needs_copy.then(|| "This native harness needs a credential copy at its selected runtime; a shared form and credential_shared permission are required.".to_owned()),
+    }
+}
+
 /// As [`options`], on a place that is handed over instead of read from the facts (see
 /// [`choose_placed`]).
 #[must_use]
@@ -2384,17 +2483,45 @@ pub fn options_placed(
     let mut listed: Vec<ArrangementOption> = all
         .into_iter()
         .map(|(kind, candidate)| {
-            let needs_copy=kind==ArrangementType::Separated && candidate.as_ref().is_ok_and(|chosen|chosen.protocol.is_none())
-                && !native_login_here(kind,facts.provider,facts.runtime.agent_id);
-            let candidate=if needs_copy {candidate.and_then(|mut chosen| {
-                chosen.form=Some(usable_forms(&provider.issues,&facts.descriptor.credentials.accepts,Some(Custody::Shared))
-                    .into_iter().next().ok_or(Incompatible::NoCredentialForm)?);
-                Ok(chosen)
-            })} else {candidate};
+            // A native harness of a profile other than the one that keeps the login works on a copy of it, with the
+            // provider or beside the tools alike (`credential_path`): the copy needs a shared form and consent to share.
+            let needs_copy = matches!(kind, ArrangementType::Separated | ArrangementType::Together)
+                && candidate
+                    .as_ref()
+                    .is_ok_and(|chosen| chosen.protocol.is_none())
+                && !native_login_here(kind, facts.provider, facts.runtime.agent_id);
+            let candidate = if needs_copy {
+                candidate.and_then(|mut chosen| {
+                    chosen.form = Some(
+                        usable_forms(
+                            &provider.issues,
+                            &facts.descriptor.credentials.accepts,
+                            Some(Custody::Shared),
+                        )
+                        .into_iter()
+                        .next()
+                        .ok_or(Incompatible::NoCredentialForm)?,
+                    );
+                    Ok(chosen)
+                })
+            } else {
+                candidate
+            };
             let problem = runtime_problem(facts, place, kind, candidate.as_ref().ok());
             let version_detail = if kind == ArrangementType::Separated && problem.is_none() {
-                program.and_then(|program| machine_programs::mismatch(facts.descriptor,&program.machine,&program.programs,reported,&program.overrides,&candidate))
-            } else { None };
+                program.and_then(|program| {
+                    machine_programs::mismatch(
+                        facts.descriptor,
+                        &program.machine,
+                        &program.programs,
+                        reported,
+                        &program.overrides,
+                        &candidate,
+                    )
+                })
+            } else {
+                None
+            };
             let (candidate, detail) = match (candidate, problem) {
                 (Ok(_), Some(detail)) => (Err(Incompatible::AgentNotOnThatMachine), Some(detail)),
                 (Err(Incompatible::AgentNotOnThatMachine), detail) => {
@@ -2402,12 +2529,36 @@ pub fn options_placed(
                 }
                 (candidate, _) => (candidate, None),
             };
-            let translated = candidate.as_ref().ok().and_then(|chosen| chosen.protocol.as_deref())
-                .is_some_and(|protocol| !facts.provider.protocols.iter().any(|direct| direct == protocol));
-            let allowed = policy.permission.allows(kind)
-                .and(if translated && !facts.settings.translation_allowed { Err(arrangement::NotAllowedBy::Policy) } else { Ok(()) })
-                .and_then(|()|if needs_copy {policy.permission.allows(ArrangementType::CredentialShared)} else {Ok(())});
+            let translated = candidate
+                .as_ref()
+                .ok()
+                .and_then(|chosen| chosen.protocol.as_deref())
+                .is_some_and(|protocol| {
+                    !facts
+                        .provider
+                        .protocols
+                        .iter()
+                        .any(|direct| direct == protocol)
+                });
+            let allowed = policy
+                .permission
+                .allows(kind)
+                .and(if translated && !facts.settings.translation_allowed {
+                    Err(arrangement::NotAllowedBy::Policy)
+                } else {
+                    Ok(())
+                })
+                .and_then(|()| {
+                    if needs_copy {
+                        policy.permission.allows(ArrangementType::CredentialShared)
+                    } else {
+                        Ok(())
+                    }
+                });
             let permitted = allowed.is_ok();
+            let detail = detail
+                .or(version_detail)
+                .or_else(|| own_sign_in_only(facts, candidate.is_ok(), needs_copy, &allowed));
             let (arrangement, cannot) = match candidate {
                 Ok(found) => (Some(found), None),
                 Err(why) => (None, Some(why)),
@@ -2423,7 +2574,7 @@ pub fn options_placed(
                         .map(|by| Incompatible::ArrangementNotAllowed { by })
                 }),
                 rank: 0,
-                detail:detail.or(version_detail).or_else(||needs_copy.then(||"This native harness needs a credential copy at its selected runtime; a shared form and credential_shared permission are required.".into())),
+                detail,
             }
         })
         .collect();
@@ -3216,21 +3367,9 @@ impl Engine {
         if let Decision::Refused(refusal) = decision {
             return Err(RebindError::Denied(Box::new(refusal)));
         }
-        let directory = match to.directory.clone() {
-            Some(directory) => directory,
-            None => {
-                let topic_name = threads::node_name(&mut *conn, thread.topic_id)
-                    .await?
-                    .unwrap_or_default();
-                let uses = threads::binding::environment_uses(
-                    &mut *conn,
-                    &[environment.id],
-                    thread.topic_id,
-                )
-                .await?;
-                default_directory(&topic_name, uses.first())
-            }
-        };
+        // Left empty, a thread works in the environment's own folder, as it does when it is made there; the
+        // folder named after the topic is a suggestion the person takes by naming it.
+        let directory = to.directory.clone().unwrap_or_default();
         let binding =
             if let (Some(agent_id), Some(provider_id)) = (thread.agent_id, thread.provider_id) {
                 let agent = resources::agent(&mut *conn, agent_id)

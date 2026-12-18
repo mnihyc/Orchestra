@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
+import { ApiError } from '@/api/client';
 import { applyArchivePlan, previewArchive, readNode } from '@/api/nodes';
 import { NodeDialogHost } from '@/features/navigation/NodeDialogHost';
 import { openNodeDialog } from '@/features/navigation/NodeDialogs';
@@ -43,6 +44,23 @@ for (const locale of ['en', 'zh-CN'] as const) {
     expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
     await userEvent.click((await screen.findAllByRole('button', { name: i18n.t('places.toast.undo') }))[0]!);
     await waitFor(() => expect(applyArchivePlan).toHaveBeenLastCalledWith(undo));
+  });
+}
+
+const problem = (code: string, status: number) => new ApiError({ type: `orch:error:${code}`, code: code as never, title: '', detail: '', status, request_id: code }, null);
+
+for (const [name, failure, says] of [
+  ['a newer revision prevents is said as a newer revision', problem('conflict.stale_revision', 409), 'placeReview.undoChanged'],
+  ['is refused for another reason says that it could not be undone and why', problem('authz.denied', 403), 'placeReview.undoRefused'],
+] as const) {
+  it(`an Undo that ${name}`, async () => {
+    vi.mocked(previewArchive).mockResolvedValue(plan(ACME.upgradeDeps, 0));
+    show(<NodeDialogHost />);
+    act(() => openNodeDialog({ type: 'archive', node: place }));
+    await waitFor(() => expect(applyArchivePlan).toHaveBeenCalledOnce());
+    vi.mocked(applyArchivePlan).mockRejectedValueOnce(failure);
+    await userEvent.click((await screen.findAllByRole('button', { name: i18n.t('places.toast.undo') }))[0]!);
+    expect((await screen.findAllByText(i18n.t(says))).length).toBeGreaterThan(0);
   });
 }
 

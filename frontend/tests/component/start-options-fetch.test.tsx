@@ -24,7 +24,7 @@ const savedSetups = new Map<string, LastSetup>();
 const seedServerSetup = (person: string, setup: LastSetup) => savedSetups.set(person, setup);
 function show(ui: ReactNode, cache?: QueryClient) { return renderWithProviders(ui, modelMemoryClient(savedSetups.get(client.session.getState().userId ?? '') ?? null, cache)); }
 
-interface Request { params: { path: { id: string }; query: { environment_id?: string; environment_new: boolean; template_id?: string; host_id?: string; host_auto?: boolean } }; signal?: AbortSignal }
+interface Request { params: { path: { id: string }; query: { environment_id?: string; environment_new: boolean; template_id?: string; host_id?: string; host_auto?: boolean; detail?: string; provider_id?: string } }; signal?: AbortSignal }
 interface Reply { data?: StartOptions; error?: unknown; response: Response }
 const calls = vi.hoisted(() => ({ get: vi.fn<(_path: string, _request: Request) => Promise<Reply>>() }));
 vi.mock('@/api/client', async (load) => {
@@ -58,6 +58,16 @@ function Form({ at = 'topic', known, initial = NO_PICKS, audience }: { at?: stri
     <button onClick={state.retry}>Retry</button>
   </section>;
 }
+/** A dialog's reader: the place asked choice first, as the New thread dialog asks it. */
+function ChoiceFirst({ at = 'topic', known }: { at?: string; known?: string }) {
+  const state = useStartOptions(at, NO_PICKS, { suggest: true }, true, undefined, known, false, true);
+  return <section>
+    <span data-dialog-provider>{state.resolved?.provider?.entry.provider.name ?? ''}</span>
+    <span data-dialog-state>{state.loading ? 'initial' : state.resolved === null ? 'unresolved' : state.refreshing ? 'checking' : 'ready'}</span>
+  </section>;
+}
+/** What each request asked for: the whole form, the choice form, or one provider in full. */
+const forms = () => calls.get.mock.calls.map(([, request]) => request.params.query.detail ?? (request.params.query.provider_id === undefined ? 'whole' : `full:${request.params.query.provider_id}`));
 const before = client.session.getState();
 beforeEach(() => {
   savedSetups.clear();
@@ -70,6 +80,79 @@ function ParentNode({ node, read }: { node: Node; read: Promise<Node> }) {
   useQuery({ queryKey: nodeKey(node.id), queryFn: () => read });
   return <Form at={node.id} />;
 }
+
+it('draws a dialog that asks choice first from the whole form its page has read, and reads both forms behind it once that form is no longer current', async () => {
+  const pending = deferred<StartOptions>();
+  // The page's own whole form answers; whatever the dialog asks afterwards is left unanswered for now.
+  calls.get.mockImplementation((_path, request) => request.params.query.detail === undefined && request.params.query.provider_id === undefined
+    ? Promise.resolve(success(options())) : pending.promise.then(success));
+  // A page with its own start box, and a dialog over it that is opened later.
+  function Page() {
+    const [open, setOpen] = useState(false);
+    return <><Form known="e1" /><button onClick={() => setOpen((was) => !was)}>Open or close the dialog</button>{open && <ChoiceFirst known="e1" />}</>;
+  }
+  vi.useFakeTimers({ toFake: ['Date'] });
+  try {
+    show(<Page />);
+    await waitFor(() => expect(document.querySelector('[data-provider]')).toHaveTextContent('Provider p1'));
+    expect(forms()).toEqual(['whole']);
+    await userEvent.click(screen.getByRole('button', { name: 'Open or close the dialog' }));
+    // The dialog stands ready with the page's own answer, and asks nothing while that answer is as young as a status
+    // read is taken as current.
+    await waitFor(() => expect(document.querySelector('[data-dialog-state]')).toHaveTextContent('ready'));
+    expect(document.querySelector('[data-dialog-provider]')).toHaveTextContent('Provider p1');
+    await act(async () => { await Promise.resolve(); });
+    expect(forms()).toEqual(['whole']);
+    // Opened again six seconds later, it is drawn from the page's answer as before: nothing the dialog asked has
+    // answered, and it stands ready.
+    await userEvent.click(screen.getByRole('button', { name: 'Open or close the dialog' }));
+    vi.setSystemTime(Date.now() + 6_000);
+    await userEvent.click(screen.getByRole('button', { name: 'Open or close the dialog' }));
+    await waitFor(() => expect(document.querySelector('[data-dialog-state]')).toHaveTextContent('ready'));
+    expect(document.querySelector('[data-dialog-provider]')).toHaveTextContent('Provider p1');
+    // Both forms are now read behind it, side by side, once each.
+    await waitFor(() => expect(forms().slice(1).sort()).toEqual(['choice', 'full:p1']));
+    await act(async () => { pending.resolve(options({ providers: [provider('p1'), provider('p2'), provider('p3')] })); await Promise.resolve(); });
+    await waitFor(() => expect(document.querySelector('[data-dialog-state]')).toHaveTextContent('ready'));
+    expect(forms().filter((form) => form !== 'whole').sort()).toEqual(['choice', 'full:p1']);
+  } finally { vi.useRealTimers(); }
+});
+
+it('asks the provider a person used last in full beside the choice form, not after it', async () => {
+  seedServerSetup('binding-reader', { place: 'topic', picks: { ...NO_PICKS, provider: 'p1', environment: 'e1' } });
+  const choice = deferred<StartOptions>(), full = deferred<StartOptions>();
+  calls.get.mockImplementation((_path, request) => (request.params.query.detail === 'choice' ? choice : full).promise.then(success));
+  show(<ChoiceFirst />);
+  // The choice form has not answered, and the provider's full entry is asked already, for the same environment.
+  await waitFor(() => expect(forms().sort()).toEqual(['choice', 'full:p1']));
+  expect(requested()).toEqual(['e1', 'e1']);
+  expect(document.querySelector('[data-dialog-state]')).toHaveTextContent('initial');
+  await act(async () => { choice.resolve(options()); await Promise.resolve(); });
+  await act(async () => { full.resolve(options({ providers: [provider('p1')] })); await Promise.resolve(); });
+  await waitFor(() => expect(document.querySelector('[data-dialog-state]')).toHaveTextContent('ready'));
+  // The read made ahead is the provider's one read: it is not asked again once the choice form names it.
+  expect(forms().sort()).toEqual(['choice', 'full:p1']);
+});
+
+it('fails nothing where the provider used last is gone: the one the choice form names is read instead', async () => {
+  seedServerSetup('binding-reader', { place: 'topic', picks: { ...NO_PICKS, provider: 'gone', environment: 'e1' } });
+  calls.get.mockImplementation((_path, request) => Promise.resolve(request.params.query.provider_id === 'gone' ? refused()
+    : success(request.params.query.detail === 'choice' ? options() : options({ providers: [provider('p1')] }))));
+  show(<ChoiceFirst />);
+  await waitFor(() => expect(document.querySelector('[data-dialog-state]')).toHaveTextContent('ready'));
+  expect(document.querySelector('[data-dialog-provider]')).toHaveTextContent('Provider p1');
+  expect(forms().sort()).toEqual(['choice', 'full:gone', 'full:p1']);
+});
+
+it('asks a provider in full only after the choice form where the person has used none before', async () => {
+  const choice = deferred<StartOptions>();
+  calls.get.mockImplementation((_path, request) => request.params.query.detail === 'choice' ? choice.promise.then(success) : Promise.resolve(success(options({ providers: [provider('p1')] }))));
+  show(<ChoiceFirst known="e1" />);
+  await waitFor(() => expect(forms()).toEqual(['choice']));
+  await act(async () => { choice.resolve(options()); await Promise.resolve(); });
+  await waitFor(() => expect(document.querySelector('[data-dialog-state]')).toHaveTextContent('ready'));
+  expect(forms()).toEqual(['choice', 'full:p1']);
+});
 
 it('reads the selected template and host through the real API client and keeps the scheduler in its own cache flight', async () => {
   calls.get.mockImplementation((_path, request) => Promise.resolve(success(request.params.query.template_id === 'alternate'

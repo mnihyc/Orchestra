@@ -13,6 +13,8 @@ pub use orch_api_base::test_observers;
 
 pub use orch_api_base::public_addresses;
 
+pub mod first_screens;
+
 pub mod archives {
     pub use orch_api_base::archives::{ArchiveRead, ArchiveReads};
 
@@ -431,6 +433,12 @@ pub mod backplane {
         }
         #[cfg(test)]
         #[tokio::test]
+        async fn a_signed_in_program_is_registered_once_named_for_its_machine_and_not_again_once_deleted()
+         {
+            orch_api_base::backplane::binding_tests::__api_run_a_signed_in_program_is_registered_once_named_for_its_machine_and_not_again_once_deleted().await
+        }
+        #[cfg(test)]
+        #[tokio::test]
         async fn a_profile_pointed_at_another_home_is_never_reused_for_the_default_sign_in() {
             orch_api_base::backplane::binding_tests::__api_run_a_profile_pointed_at_another_home_is_never_reused_for_the_default_sign_in().await
         }
@@ -649,6 +657,16 @@ pub mod backplane {
         async fn the_reports_of_a_unit_that_enrolled_before_its_environment_names_it_are_held_not_refused_or_counted()
          {
             orch_api_base::backplane::machine_report_tests::__api_run_the_reports_of_a_unit_that_enrolled_before_its_environment_names_it_are_held_not_refused_or_counted().await
+        }
+        #[cfg(test)]
+        #[tokio::test]
+        async fn fifty_threads_of_one_machine_report_at_once_and_none_waits_for_another() {
+            orch_api_base::backplane::machine_report_tests::__api_run_fifty_threads_of_one_machine_report_at_once_and_none_waits_for_another().await
+        }
+        #[cfg(test)]
+        #[tokio::test]
+        async fn threads_that_wait_for_their_rows_do_not_hold_the_machines_other_notices() {
+            orch_api_base::backplane::machine_report_tests::__api_run_threads_that_wait_for_their_rows_do_not_hold_the_machines_other_notices().await
         }
     }
     #[cfg(test)]

@@ -14,6 +14,7 @@ import { PersonThingProvider } from '@/features/people/personContext';
 import type { Thread } from '@/generated/api-types';
 import { formatNumber } from '@/lib/format';
 import { useRunningClock } from '@/lib/time';
+import { useOpeningTaken } from '@/realtime/stores/thread';
 import { useViewChoice } from '@/lib/viewChoices';
 import { Banner } from '@/ui/Banner';
 import { Button } from '@/ui/Button';
@@ -53,7 +54,9 @@ const Audience = memo(function Audience({ id, name, ownerId, enabled }: { id: st
   const owner = page.data?.owner?.id ?? ownerId;
   const holders = page.data !== undefined && definitions.data !== undefined && page.data.object.id === id
     ? threadAudience(page.data, indexCatalogue(definitions.data), owner, now) : [];
-  const settings = useQuery({ ...parametersQuery(id), enabled: enabled && known && holders.length > 0 && !page.isError && !definitions.isError, retry: false, refetchOnMount: false });
+  // The thread's opening carries its model controls (which say whether its owner reads along): they are not asked beside it.
+  const opened = useOpeningTaken(id);
+  const settings = useQuery({ ...parametersQuery(id), enabled: enabled && opened && known && holders.length > 0 && !page.isError && !definitions.isError, retry: false, refetchOnMount: false });
   const [dismissed, dismiss] = useViewChoice<string | null>('thread', 'audience-dismissed', null, id);
   const readsOn = !settings.isError && settings.data?.composer?.owner_reads === true;
   const share = <Button variant="ghost" size="sm" className="shrink-0" onClick={() => openAccess(target, { share: true })}>{t('thread.audience.sharing')}</Button>;

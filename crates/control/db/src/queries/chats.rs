@@ -50,7 +50,7 @@ pub async fn begin_mention_preview(conn: &mut Conn) -> Result<(), DbError> {
 /// Remove every trial post/input/custody/outbox change before the final current Read.
 /// The outer transaction keeps only its earlier locks and authority/read bookkeeping.
 pub async fn discard_mention_preview(conn: &mut Conn) -> Result<(), DbError> {
-    sqlx::query("ROLLBACK TO SAVEPOINT orch_chat_mention_preview")
+    crate::pool::rollback_query("ROLLBACK TO SAVEPOINT orch_chat_mention_preview")
         .execute(&mut *conn)
         .await?;
     sqlx::query("RELEASE SAVEPOINT orch_chat_mention_preview")
@@ -2055,6 +2055,16 @@ pub async fn lock_named(conn: &mut Conn, name: &str) -> Result<(), DbError> {
     Ok(())
 }
 
+/// Takes the lock of [`lock_named`] for sharing: any number of requests that ask for the same text in this way hold it
+/// together, and wait only for a request that takes it alone.
+pub async fn lock_named_shared(conn: &mut Conn, name: &str) -> Result<(), DbError> {
+    sqlx::query("SELECT pg_advisory_xact_lock_shared(hashtextextended($1, 0))")
+        .bind(name)
+        .execute(conn)
+        .await?;
+    Ok(())
+}
+
 // ------------------------------------------------------------------ blobs
 
 /// Which of the blobs `hashes` the store knows, with their sizes.
@@ -2138,6 +2148,7 @@ pub async fn end_moved_group(
     by: Id,
     at: DateTime<Utc>,
 ) -> Result<bool, DbError> {
+    crate::pool::discard_attempt_facts();
     sqlx::query("UPDATE permission_entries SET removed_at=$3,removed_by=$2,revision=revision+1 WHERE object_kind='chat' AND object_id=$1 AND removed_at IS NULL")
         .bind(id).bind(by).bind(at).execute(&mut *conn).await?;
     let done = sqlx::query("DELETE FROM chats WHERE id=$1 AND kind='group'")

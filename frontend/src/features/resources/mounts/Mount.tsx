@@ -1,17 +1,15 @@
-import { homeMoveEntries } from '@/features/duplicate/move';
-import { resourceDuplicateEntries } from '@/features/duplicate/target';
 /** Mount overview, where it appears, whether its data may be written, used-by and sharing.
  * Locations and uses are read separately; a failed read never becomes an empty list.
  */
 import { useQuery } from '@tanstack/react-query';
 import { MOUNT_TABS, type MountTab } from '@/features/resources/tabs';
 import { Link, useNavigate } from '@tanstack/react-router';
-import { Box, Copy, Pencil, Trash2 } from 'lucide-react';
+import { Box } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { EmptyState } from '@/ui/EmptyState';
 import { mountQuery, mountUsesQuery } from '@/api/resource-tools';
-import { copyLinkAct, entriesOf, managedAct, shareAct } from '@/features/resources/acts';
+import { mountActs } from './acts';
 import { useResourceCleanup } from '@/features/storage/acts';
 import { Cleanup } from '@/features/storage/Cleanup';
 import { DetailPages, ResourceDetails, ResourceTabs as Tabs, ResourceHeadingActs as HeadingActs } from '@/features/resources/DetailSections';
@@ -75,9 +73,7 @@ export function MountScreen({ id, tab, onTab }: { id: string; tab?: MountTab; on
   const manage = holds(mount.access, 'mount.manage');
   const target = { kind: 'mount' as const, id, name: mount.name };
   const shown = tab ?? localTab;
-  const edit = managedAct({ id: 'edit', label: t('resources.act.editButton'), icon: <Pencil aria-hidden />, run: () => setEditing(true) }, manage, t('resources.act.manageRequired'));
-  const copy = managedAct({ id: 'copy-data', label: t('mountCopy.copy'), icon: <Copy aria-hidden />, run: () => setCopying(true) }, mount.locations.some((location) => location.can_remove && location.source !== null), t('mountCopy.noSource'));
-  const menu = [...homeMoveEntries(t, 'mount', mount), ...resourceDuplicateEntries(t, 'mount', mount), ...entriesOf([copy], [copyLinkAct(t, { kind: 'mount', id }), shareAct(t, target, mount.access)], [managedAct({ id: 'delete', label: t('resourceDetails.remove'), icon: <Trash2 aria-hidden />, danger: true, run: () => setRemoving(true) }, manage, t('resources.act.manageRequired'))], [cleanup.act({ kind: 'mount', id }, manage)])];
+  const { edit, entries: menu } = mountActs(t, mount, { open: null, edit: () => setEditing(true), copyData: () => setCopying(true), remove: () => setRemoving(true) }, cleanup);
   const overview = <><Section id="mount-about" title={t('resourceDetails.overview')}><Facts compact label={t('resourceDetails.overview')} rows={[
       { name: t('resources.home.label'), value: mount.home?.name ?? t('resourceDetails.system') },
       { name: t('resourceDetails.mount.target'), value: <div className="flex min-w-0 flex-col gap-1"><code>{mount.target}</code><ApplicationTip target={{object:{kind:'mount',id},model_id:null}}/></div> },

@@ -11,6 +11,9 @@ beforeEach(() => { localStorage.clear(); });
 it('keeps the reads a page asked in their order, without the shell read every opening carries', () => {
   expect(nextPlan(['/me/bootstrap', '/everything?kinds=provider', '/orgs/o/tree?parent_id=o', '/everything?kinds=provider'], undefined, 5))
     .toEqual({ reads: ['/everything?kinds=provider', '/orgs/o/tree?parent_id=o'], unstable: [], at: 5 });
+  // The application's own address asks its shell as the landing, chosen anew by each document from what the device remembers.
+  expect(nextPlan(['/me/landing?thread=01a23685-e6ec-75b1-85bb-d812411d02bc', '/nodes/n/permissions', '/me/landing'], undefined, 6))
+    .toEqual({ reads: ['/nodes/n/permissions'], unstable: [], at: 6 });
 });
 
 it('drops a read the page no longer asks and leaves out a read whose query changes between openings', () => {
@@ -107,4 +110,16 @@ it('tells the opening every read the client asks, as its path and query below th
   await client.api.GET('/orgs/{id}/tree', { params: { path: { id: 'o1' }, query: { sort: 'navigation', parent_id: 'o1' } } });
   await client.api.POST('/auth/logout');
   expect(asked.mock.calls).toEqual([['/orgs/o1/tree?sort=navigation&parent_id=o1']]);
+});
+
+it('lets go of a read whose answer is not JSON: only JSON reads can be a page\'s first screen', async () => {
+  const asked = vi.fn<(read: string) => void>();
+  const forgotten = vi.fn<(read: string) => void>();
+  const fetch = vi.fn((request: Request) => Promise.resolve(new URL(request.url).pathname.endsWith('/stream')
+    ? new Response('{"type":"options"}\n', { headers: { 'content-type': 'application/x-ndjson' } }) : Response.json({ ok: true })));
+  const client = createApiClient({ baseUrl: 'http://orch.test/api/v1', fetch, askedRead: asked, forgotRead: forgotten });
+  await client.api.GET('/orgs/{id}/tree', { params: { path: { id: 'o1' }, query: { sort: 'navigation', parent_id: 'o1' } } });
+  await client.api.GET('/search/stream', { params: { query: { q: 'handler' } }, parseAs: 'stream' });
+  expect(asked.mock.calls.map(([read]) => read)).toEqual(['/orgs/o1/tree?sort=navigation&parent_id=o1', '/search/stream?q=handler']);
+  expect(forgotten.mock.calls).toEqual([['/search/stream?q=handler']]);
 });

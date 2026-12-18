@@ -1,5 +1,5 @@
 /** Apply authorized rows to their detail, embedded references and loaded list pages without another request. */
-import type { QueryClient, QueryKey } from '@tanstack/react-query';
+import { type QueryClient, type QueryKey, replaceEqualDeep } from '@tanstack/react-query';
 import { matches as matchesName } from '@/features/finder/ranking';
 import { ApiError } from '@/api/client';
 import type { MachineExecutionApproval, MachineProgram, MachineProgramCapability, MachinePrograms, Thread } from '@/generated/api-types';
@@ -156,7 +156,10 @@ function overlay(before: Record<string, unknown>, row: Record<string, unknown>):
     if (record(next.facts)) next.facts = { ...next.facts, spend: [], available_resets: null, extra_usage: null };
     if (record(next.choice_usage)) next.choice_usage = { ...next.choice_usage, performance: [] };
   }
-  return next;
+  // A row that changes nothing of what is held leaves it the very object it was: nothing is written, and a read on its way
+  // (a list read again after an act) is not taken for older than a write that said nothing new, and thrown away.
+  const kept = Object.keys(next);
+  return kept.length === Object.keys(before).length && kept.every((key) => next[key] === before[key]) ? before : next;
 }
 
 /** registered_root identifies the thread form: its workspace_root is the current native spelling,
@@ -229,6 +232,8 @@ function replace(before: unknown, change: RowChange['row'], thread?: Thread): un
   if (!record(before)) return before;
   let next = before;
   if (before.id === change.id) {
+    // A bare reference (a kind and an id, nothing of a row) names the thing; its kind says which directory or list it is in, which a row of the thing does not know.
+    if (change.value !== null && Object.keys(before).length === 2 && 'kind' in before) return before;
     // A separately authorized thread can still name its bound provider. Revoking the rich
     // provider view removes that view, not a required name/reference inside another DTO.
     if (change.value === null) return 'access' in before || 'resource' in before ? null : before;
@@ -375,10 +380,24 @@ export function missingInventoryProjection(cache:QueryClient,change:RowChange['r
   return visible;
 }
 
-function contains(value: unknown, id: string): boolean {
-  if (Array.isArray(value)) return value.some((one: unknown) => contains(one, id))
-    || ('privateRows' in value && contains(value.privateRows, id));
-  return record(value) && (value.id === id || Object.values(value).some((one) => (Array.isArray(one) || record(one)) && contains(one, id)));
+/**
+ * Whether a row of this id lies anywhere in a held answer. A change of one row asks it of every answer the page holds, and a change
+ * far away of every row it carries: it walks with plain loops, so that a walk makes no list of the values of each object it meets
+ * and no closure for each list.
+ */
+export function contains(value: unknown, id: string): boolean {
+  if (Array.isArray(value)) {
+    for (const one of value as unknown[]) if (contains(one, id)) return true;
+    return 'privateRows' in value && contains(value.privateRows, id);
+  }
+  if (!record(value)) return false;
+  if (value.id === id) return true;
+  for (const key in value) {
+    if (!Object.prototype.hasOwnProperty.call(value, key)) continue;
+    const one = value[key];
+    if (typeof one === 'object' && one !== null && contains(one, id)) return true;
+  }
+  return false;
 }
 
 function listChange(before: unknown, key: QueryKey, change: RowChange['row'], thread?: Thread): unknown {
@@ -577,7 +596,8 @@ function writeRow(cache: QueryClient, change: RowChange['row'], thread?: Thread)
       const relatedList = typeof key[0] === 'string' && (LISTS[change.kind] ?? []).includes(key[0]) || key[2] === 'resources';
       if (!relatedList && !contains(query.state.data, change.id)) continue;
       const next = listChange(query.state.data, key, change, thread);
-      if (next !== query.state.data) cache.setQueryData(key, next);
+      // A row that says nothing new of what a projection holds leaves it as it is: a write would retire the read of it that is under way.
+      if (next !== query.state.data && replaceEqualDeep(query.state.data, next) !== query.state.data) cache.setQueryData(key, next);
     }
   }
   if (thread !== undefined) cache.setQueryData(['node', thread.id], thread);

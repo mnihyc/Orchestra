@@ -1,0 +1,1 @@
+web-e2e tests/e2e/left-bar.spec.ts tests/e2e/openings.spec.ts tests/e2e/first-visit-stages.spec.ts tests/e2e/act-stages.spec.ts tests/e2e/frame-review.spec.ts tests/e2e/start-requests.spec.ts tests/e2e/first-wave-edge.spec.ts tests/e2e/resource-row-acts.spec.ts --retries=0 --reporter=line
