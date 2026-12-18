@@ -53,6 +53,7 @@ fn body(s: &Scene) -> CreateThread {
             agent_id: s.on.agent,
             provider_id: s.on.provider,
             arrangement: None,
+            pool_id: None,
         }),
         model: Some(MODEL.into()),
         environment: Some(EnvironmentChoice::Use(s.on.environment)),

@@ -14,6 +14,9 @@ for (const locale of ['en', 'zh-CN'] as const) for (const theme of ['light', 'da
     // 中文：先保存实际账户语言，再挂载预览，避免应用初始化把中文切回英文。
     await language(page, request, locale, theme);
     await page.reload();
+    // The document's language comes from the device's own record before the application has any words (1fef1fefd1), so it is no sign that
+    // the translation library has started: the preview changes that library's language, and is mounted once the words are in.
+    await page.waitForFunction(() => performance.getEntriesByName('orch/start/words', 'mark').length > 0);
     await expect(page.locator('html')).toHaveAttribute('lang', locale);
     await page.evaluate(async ({ locale, theme }) => {
       const path = '/tests/component/summary-box-harness.tsx';
@@ -24,7 +27,7 @@ for (const locale of ['en', 'zh-CN'] as const) for (const theme of ['light', 'da
     const fixture = locale === 'en' ? {
       previous: 'The review is ready', updated: 'The review was accepted; publish next',
       complete: 'Complete refresh', fail: 'Fail refresh', noSummarizer: 'Show no summarizer', written: 'Written help',
-      help: 'Set up your place, model and environment, then start shared work with an agent.',
+      help: 'Set up your place, a model and an environment, then start shared work with an agent.',
     } : {
       previous: '审阅已就绪', updated: '审阅已通过，接下来发布',
       complete: '完成刷新', fail: '刷新失败', noSummarizer: '显示未设置摘要器', written: '人工帮助摘要',

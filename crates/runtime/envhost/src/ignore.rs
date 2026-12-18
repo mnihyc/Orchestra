@@ -474,6 +474,94 @@ impl IgnoreRules {
     }
 }
 
+/// The rules as they stand for many paths of one tree. [`IgnoreRules::is_ignored`] finds every directory above a
+/// path again from the root and looks for its rule file there, for each path it is asked about: for the sixty
+/// thousand files of a recorded state that is millions of lookups. Here each directory is looked at once.
+pub struct Scopes<'a> {
+    rules: &'a Arc<IgnoreRules>,
+    workspace: &'a Workspace,
+    /// The scope of each directory met so far; `None` where the directory itself is left out.
+    known: BTreeMap<RelPath, Option<Scope>>,
+}
+
+impl<'a> Scopes<'a> {
+    #[must_use]
+    pub fn new(rules: &'a Arc<IgnoreRules>, workspace: &'a Workspace) -> Self {
+        Self {
+            rules,
+            workspace,
+            known: BTreeMap::new(),
+        }
+    }
+
+    /// As [`IgnoreRules::is_ignored`] answers for the same path.
+    pub fn is_ignored(&mut self, path: &RelPath, is_dir: bool) -> bool {
+        if path.has_component(orch_agent_contract::session::INSTRUCTION_ROOT_MARKER) {
+            return true;
+        }
+        if path.has_component(ORCH_DIR) {
+            return false;
+        }
+        let Some(parent) = path.parent() else {
+            return self
+                .scope(&RelPath::root())
+                .is_none_or(|scope| scope.problem.is_some());
+        };
+        match self.scope(&parent) {
+            None => true,
+            Some(scope) => scope.is_ignored(path, is_dir),
+        }
+    }
+
+    /// The scope of a directory, made from the scope of the one above it.
+    fn scope(&mut self, directory: &RelPath) -> Option<&Scope> {
+        if !self.known.contains_key(directory) {
+            // The directories above it that are not known yet, the nearest to the root first.
+            let mut missing = vec![directory.clone()];
+            while let Some(above) = missing.last().and_then(RelPath::parent) {
+                if self.known.contains_key(&above) {
+                    break;
+                }
+                missing.push(above);
+            }
+            for here in missing.into_iter().rev() {
+                let made = match here.parent() {
+                    None => self
+                        .workspace
+                        .root_dir()
+                        .ok()
+                        .map(|root| self.rules.scope(&root)),
+                    Some(above) => match self.known.get(&above).and_then(Option::as_ref) {
+                        None => None,
+                        Some(scope) if scope.problem.is_some() => Some(scope.clone()),
+                        Some(scope) if scope.is_ignored(&here, true) => None,
+                        Some(scope) => Some(self.enter(scope, &here)),
+                    },
+                };
+                self.known.insert(here, made);
+            }
+        }
+        self.known.get(directory).and_then(Option::as_ref)
+    }
+
+    /// The scope inside `here`. A directory that is not there now holds no rules of its own; one that cannot be
+    /// opened hides what is below it, as it does for a single path.
+    fn enter(&self, scope: &Scope, here: &RelPath) -> Scope {
+        let unreadable = || Scope {
+            problem: Some(IgnoreRules::problem(here, "unreadable", None)),
+            ..scope.clone()
+        };
+        match self.workspace.locate(here, Locate::THROUGH) {
+            Ok(located) if located.meta.is_some() => match self.workspace.open_dir(&located) {
+                Ok(dir) => scope.enter(here, &dir),
+                Err(_) => unreadable(),
+            },
+            Ok(_) | Err(crate::error::HostError::NotFound(_)) => scope.clone(),
+            Err(_) => unreadable(),
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Scope {
     rules: Arc<IgnoreRules>,
@@ -737,6 +825,62 @@ mod tests {
                 }
             );
         }
+    }
+
+    #[test]
+    fn many_paths_of_one_tree_get_the_answers_of_single_questions() {
+        let root = tempfile::tempdir().unwrap();
+        for dir in ["sub/deep", "left-out/inner", "kept/more", "blocked"] {
+            std::fs::create_dir_all(root.path().join(dir)).unwrap();
+        }
+        std::fs::write(root.path().join(".orch_ignore"), "left-out/\n*.tmp\n").unwrap();
+        std::fs::write(root.path().join("sub/.orch_ignore"), "!keep.tmp\n*.cache\n").unwrap();
+        std::fs::write(root.path().join("sub/deep/.orch_ignore"), "only-here\n").unwrap();
+        // A rule file that is a link leaves what is below its directory unavailable.
+        std::fs::write(root.path().join("elsewhere"), "*.x\n").unwrap();
+        std::os::unix::fs::symlink("../elsewhere", root.path().join("blocked/.orch_ignore"))
+            .unwrap();
+        // A file where a recorded directory was.
+        std::fs::write(root.path().join("was-a-directory"), "now a file").unwrap();
+        let ws = workspace(root.path(), true);
+        let rules = Arc::new(rules(&["*.log"], true));
+        let mut many = Scopes::new(&rules, &ws);
+        for (probe, is_dir) in [
+            ("a.log", false),
+            ("a.txt", false),
+            ("x.tmp", false),
+            ("sub", true),
+            ("sub/keep.tmp", false),
+            ("sub/other.tmp", false),
+            ("sub/y.cache", false),
+            ("sub/deep", true),
+            ("sub/deep/only-here", false),
+            ("sub/deep/keep.tmp", false),
+            ("sub/deep/z.cache", false),
+            ("sub/deep/plain", false),
+            ("left-out", true),
+            ("left-out/inner", true),
+            ("left-out/inner/file", false),
+            ("kept/more/file", false),
+            ("kept/more/file.log", false),
+            ("blocked/file", false),
+            ("was-a-directory/file", false),
+            // Directories of a recorded state that are not there now.
+            ("gone/away/file", false),
+            ("gone/away/file.log", false),
+            ("sub/gone/keep.tmp", false),
+            ("sub/gone/y.cache", false),
+            (".orch/kept/file.log", false),
+        ] {
+            assert_eq!(
+                many.is_ignored(&path(probe), is_dir),
+                rules.is_ignored(&ws, &path(probe), is_dir),
+                "{probe}"
+            );
+        }
+        assert!(many.is_ignored(&path("sub/y.cache"), false));
+        assert!(!many.is_ignored(&path("sub/keep.tmp"), false));
+        assert!(!many.is_ignored(&path("gone/away/file"), false));
     }
 
     #[test]

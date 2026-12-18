@@ -404,3 +404,202 @@ async fn a_review_cannot_be_reused_by_another_actor_or_after_it_expires() {
     assert_eq!(expired.code, ErrorCode::PreflightExpired);
     assert_eq!(sync(&s, id).await.thread.topic_id, s.tree.topic.base.id);
 }
+
+/// A thread whose first message could not be delivered: its start was refused, the message waits, and the engine
+/// tries the start again by itself.
+async fn undelivered(s: &Scene) -> Id {
+    use orch_link_contract::commands::{CommandError, CommandKind, ErrorCode as Code};
+    let id = s.thread().await.base.id;
+    s.rig.seen.refuse(
+        CommandKind::TurnStart,
+        CommandError::new(Code::Timeout, "the start was not taken").retryable(),
+    );
+    s.say(&s.ada, id, "Keep this", Delivery::Queue, "first")
+        .await
+        .ok();
+    let turn = s.rig.turn_start(id, 0).await;
+    s.rig.wait_turn(turn.turn_id, "failed").await;
+    id
+}
+
+#[tokio::test]
+async fn bringing_back_what_an_archive_ended_is_not_stopped_by_what_the_thread_wrote_after_it() {
+    use orch_api_contract::nodes::{
+        NodeArchive, NodeArchiveBody, NodeArchivePreview, NodeUnarchive,
+    };
+    use support::FullArchiveReply as _;
+    let s = Scene::new().await;
+    let id = undelivered(&s).await;
+    let plan = s
+        .rig
+        .world
+        .app
+        .call(NodeArchivePreview, &[&id])
+        .token(&s.ada.token)
+        .send()
+        .await
+        .ok();
+    let archived = s
+        .rig
+        .world
+        .app
+        .call(NodeArchive, &[&id])
+        .token(&s.ada.token)
+        .body(&NodeArchiveBody {
+            preflight_id: plan.preflight_id,
+            stamp: plan.stamp.clone(),
+            expected_revision: plan.revision,
+        })
+        .send()
+        .await
+        .full_archive();
+    assert!(archived.status.is_success(), "{:?}", archived.status);
+    let undo = archived
+        .body
+        .unwrap()
+        .undo
+        .expect("an archive offers its Undo");
+    // The start of the message that was not delivered was still under way when the thread was archived: when it ends,
+    // it writes what became of it to the thread's row, as every start does.
+    sqlx::query(
+        "UPDATE threads SET state='blocked', blocked_reason='error', seq_state=seq_state+7 WHERE node_id=$1",
+    )
+    .bind(id)
+    .execute(s.rig.db.pool())
+    .await
+    .unwrap();
+    let undone = s
+        .rig
+        .world
+        .app
+        .call(NodeUnarchive, &[&id])
+        .token(&s.ada.token)
+        .body(&NodeArchiveBody {
+            preflight_id: undo.preflight_id,
+            stamp: undo.stamp.clone(),
+            expected_revision: undo.revision,
+        })
+        .send()
+        .await;
+    assert!(
+        undone.status.is_success(),
+        "Undo of the archive answered {}: {}",
+        undone.status,
+        String::from_utf8_lossy(&undone.raw)
+            .chars()
+            .take(300)
+            .collect::<String>()
+    );
+    let archived_at: Option<chrono::DateTime<chrono::Utc>> =
+        sqlx::query_scalar("SELECT archived_at FROM nodes WHERE id=$1")
+            .bind(id)
+            .fetch_one(s.rig.db.pool())
+            .await
+            .unwrap();
+    assert!(archived_at.is_none(), "the thread is back");
+}
+
+#[tokio::test]
+async fn a_review_stands_while_the_thread_and_the_others_in_its_environment_write() {
+    let s = Scene::new().await;
+    let id = s.thread().await.base.id;
+    let other = s.thread_by(&s.ada, "Another").await.base.id;
+    let to = destination(&s).await;
+    let plan = preview(&s, id, to).await;
+    assert!(plan.movement.blockers.is_empty());
+    // The thread writes what a thread writes (each line takes a step of its sequence) and another thread working in
+    // its environment starts a turn: neither is a change of what the review showed.
+    sqlx::query("UPDATE threads SET seq_state=seq_state+7,next_seq=next_seq+7 WHERE node_id=$1")
+        .bind(id)
+        .execute(s.rig.db.pool())
+        .await
+        .unwrap();
+    sqlx::query("UPDATE threads SET state='running' WHERE node_id=$1")
+        .bind(other)
+        .execute(s.rig.db.pool())
+        .await
+        .unwrap();
+    let moved = s
+        .rig
+        .world
+        .app
+        .call(ThreadMove, &[&id])
+        .token(&s.ada.token)
+        .body(&confirmation(&plan))
+        .send()
+        .await;
+    assert_eq!(
+        moved.status,
+        200,
+        "the move answered {}: {}",
+        moved.status,
+        String::from_utf8_lossy(&moved.raw)
+            .chars()
+            .take(300)
+            .collect::<String>()
+    );
+    assert_eq!(sync(&s, id).await.thread.topic_id, to);
+}
+
+#[tokio::test]
+async fn a_review_of_moving_a_project_stands_while_a_thread_in_it_writes() {
+    use crate::support::FullMoveReply as _;
+    use orch_api_contract::nodes::{
+        MovePreviewBody, NodeMoveBody, NodeMovePlan, ProjectMove, ProjectMovePreview,
+    };
+    let s = Scene::new().await;
+    let id = s.thread().await.base.id;
+    let project = s.tree.project.base.id;
+    let research = places::make_department(
+        &s.rig.world,
+        &s.ada,
+        s.tree.org.base.id,
+        "Research",
+        "research",
+    )
+    .await
+    .base
+    .id;
+    let review: NodeMovePlan = s
+        .rig
+        .world
+        .app
+        .call(ProjectMovePreview, &[&project])
+        .token(&s.ada.token)
+        .body(&MovePreviewBody {
+            parent_id: research,
+        })
+        .send()
+        .await
+        .full_move()
+        .ok();
+    // A thread inside it writes its row, as every turn and every late answer does.
+    sqlx::query("UPDATE threads SET seq_state=seq_state+7,next_seq=next_seq+7 WHERE node_id=$1")
+        .bind(id)
+        .execute(s.rig.db.pool())
+        .await
+        .unwrap();
+    let moved = s
+        .rig
+        .world
+        .app
+        .call(ProjectMove, &[&project])
+        .token(&s.ada.token)
+        .body(&NodeMoveBody {
+            parent_id: research,
+            expected_revision: review.revision,
+            preflight_id: Some(review.preflight_id),
+        })
+        .send()
+        .await;
+    assert_eq!(
+        moved.status,
+        200,
+        "the move answered {}: {}",
+        moved.status,
+        String::from_utf8_lossy(&moved.raw)
+            .chars()
+            .take(300)
+            .collect::<String>()
+    );
+}

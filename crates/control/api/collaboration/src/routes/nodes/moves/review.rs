@@ -90,7 +90,7 @@ pub(super) async fn effects(
     hierarchy::move_under(conn, node, parent, ctx.now).await?;
     epoch::bump(conn).await.map_err(ApiError::internal)?;
     let result = crate::routes::access::share_preview::effects(conn, principal, &before).await;
-    sqlx::query("ROLLBACK TO SAVEPOINT move_access_preview")
+    orch_db::pool::rollback_query("ROLLBACK TO SAVEPOINT move_access_preview")
         .execute(&mut *conn)
         .await
         .map_err(DbError::from)?;
@@ -108,7 +108,9 @@ async fn fingerprint(ctx: &Ctx, conn: &mut Conn, plan: &NodeMovePlan) -> ApiResu
             object.remove(field);
         }
     }
-    let subtree = archive_plans::snapshot(conn, plan.node.id).await?;
+    // The places in it and what they hold: moving settles no work, so what a thread writes while the review waits (a
+    // start, a late answer) is no change of what the review shows, and a busy thread is judged again when the move is made.
+    let subtree = archive_plans::snapshot_for(conn, plan.node.id, false).await?;
     let epoch = epoch::current(conn).await.map_err(ApiError::internal)?;
     let ancestors: Vec<_> = hierarchy::with_ancestors(conn, &[plan.to.id])
         .await?

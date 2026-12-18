@@ -49,6 +49,8 @@ pub(super) struct Fetched {
 pub(super) struct Value {
     native: PreparedRebind,
     origin: source::Origin,
+    /// The model pool the thread keeps from now on; none lets it go of the pool it had.
+    pool: Option<Id>,
 }
 
 pub(super) struct Accepted {
@@ -91,6 +93,62 @@ async fn problem(ctx: &Ctx, conn: &mut Conn, id: Id, error: RebindError) -> ApiE
         error.without_content()
     } else {
         error
+    }
+}
+
+/// The model a thread is put on when its binding names a model pool: the member the pool's policy chooses among
+/// those of the provider the binding names, by what a model alone has to pass.
+async fn pooled_model(
+    ctx: &Ctx,
+    conn: &mut Conn,
+    principal: &Principal,
+    pool: Id,
+    body: &ThreadBindingSetBody,
+) -> ApiResult<String> {
+    use orch_engine::binding::model_pool::{Pick, Picked, no_member_sentence};
+    let thread = ctx.id("id")?;
+    let row = thread_rows::thread(conn, thread)
+        .await?
+        .ok_or_else(ApiError::not_found)?;
+    let settings = orch_engine::resolved::load(conn, thread)
+        .await
+        .map_err(ApiError::internal)?;
+    let picked = ctx
+        .app
+        .engine
+        .pick_pool_member(
+            conn,
+            &Pick {
+                node: thread,
+                pool,
+                caller: principal.caller().clone(),
+                request: orch_types::new_id(),
+                provider: Some(body.provider_id),
+                switch_from: None,
+                effort: body.effort.as_deref().or(settings.effort.as_deref()),
+                models_allowed: settings.models_allowed.as_deref(),
+                environment: row.environment_id,
+                source: serde_json::json!({"kind": "bind", "node": thread, "purpose": "agent"}),
+            },
+        )
+        .await
+        .map_err(ApiError::engine)?;
+    match picked {
+        Picked::Member(served) => Ok(served.model),
+        Picked::None { pool, members } => {
+            let mut names = std::collections::HashMap::new();
+            for (provider, _, _) in &members {
+                if let Some(row) =
+                    orch_db::queries::resources::thread_engine::provider(conn, *provider).await?
+                {
+                    names.insert(*provider, row.name);
+                }
+            }
+            Err(ApiError::invalid(
+                "pool_id",
+                &no_member_sentence(&pool, &members, &names),
+            ))
+        }
     }
 }
 
@@ -262,10 +320,14 @@ impl effects::Effect for Bind {
                 .origin
                 .deadline(ctx.app.clock.as_ref(), principal.caller())
                 .map_err(engine_error)?;
+            let mut asked = request(&body);
+            if let Some(pool) = body.pool_id {
+                asked.model = Some(pooled_model(ctx, conn, &principal, pool, &body).await?);
+            }
             let native = match ctx
                 .app
                 .engine
-                .preparing_rebind(conn, &principal, ctx.id("id")?, &request(&body))
+                .preparing_rebind(conn, &principal, ctx.id("id")?, &asked)
                 .await
             {
                 Ok(value) => value,
@@ -275,6 +337,7 @@ impl effects::Effect for Bind {
                 Value {
                     native,
                     origin: fetched.origin.clone(),
+                    pool: body.pool_id,
                 },
                 facts,
             ))
@@ -322,6 +385,11 @@ impl effects::Apply for Bind {
                     return Err(problem(ctx, conn, value.native.thread().node_id, why).await);
                 }
             };
+            ctx.app
+                .engine
+                .bind_model_pool(conn, result.thread, value.pool)
+                .await
+                .map_err(ApiError::engine)?;
             let row = thread_rows::thread(conn, result.thread)
                 .await?
                 .ok_or_else(ApiError::not_found)?;

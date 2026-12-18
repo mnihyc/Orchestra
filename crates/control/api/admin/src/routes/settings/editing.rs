@@ -451,7 +451,19 @@ impl<K: Input> effects::Apply for Editor<K> {
                         format!("the standing instructions would come to {characters} characters with their headings, and {limit} is the most"))
                         .with("limit", limit).with("characters", characters).with("scope", scope).into());
             }
-            if written.changed {
+            // A model written to a thread binds it to that model, whichever door it comes through: the thread lets go
+            // of the model pool it was bound to, as a switch to a model does. Writing the model the pool serves now is
+            // that choice too.
+            let let_go = matches!(value.edit, Edit::Set(_))
+                && value.key == keys::AGENT_MODEL
+                && value.before.is_some()
+                && {
+                    if let Some(before) = first.take() {
+                        before.check()?;
+                    }
+                    orch_db::queries::model_pools::unbind(conn, value.node).await?
+                };
+            if written.changed || let_go {
                 if value.key == keys::ENV_MOUNTS {
                     let environments = orch_db::queries::environments::hosting::environments_under(
                         conn, value.node,
@@ -505,7 +517,7 @@ impl<K: Input> effects::Apply for Editor<K> {
                 lock_changed: value.edit.changes_lock(),
                 provider: value.provider,
             };
-            let changed = written.changed;
+            let changed = written.changed || let_go;
             let output = Outcome {
                 node: value.node,
                 key: value.key.clone(),
@@ -594,6 +606,16 @@ pub(super) async fn run<K: Input>(
                 .await
         {
             tracing::warn!(node=%output.node,%error,"inherited workspace changes remain pending");
+        }
+        if orch_engine::resolved::runs_with(&output.key)
+            && let Err(error) = completed
+                .ctx
+                .app
+                .engine
+                .admission_scope_changed(output.node)
+                .await
+        {
+            tracing::warn!(node=%output.node,%error,"blocked threads see the changed setting at the next recheck");
         }
     }
     let full = reply::render::<Setting<K>>(&completed.ctx, &completed.accepted, output).await?;

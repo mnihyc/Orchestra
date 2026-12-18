@@ -1,0 +1,3 @@
+test -p orch-api-core --test forks --test moves_tags --test node_move_operation_scopes --test provider_harness
+test -p orch-stress
+contracts

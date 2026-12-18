@@ -10,6 +10,9 @@ import { writeViewChoice } from '@/lib/viewChoices';
 
 const marked = vi.hoisted(() => vi.fn<(name: string) => void>());
 vi.mock('@/lib/marks', async (loadOriginal) => ({ ...await loadOriginal<object>(), mark: marked }));
+// The address's reads are fetched through the module that also holds the frame (one script of the start, not two); the frame's own
+// readers are not what this case is about, so it is left out of the run.
+vi.mock('@/shell/Shell', () => ({ Shell: () => null, preloadFrameParts: () => undefined }));
 
 const ORG = '01950000-0000-7000-8000-0000000000aa';
 const THREAD = '01950000-0000-7000-8000-0000000000bb';

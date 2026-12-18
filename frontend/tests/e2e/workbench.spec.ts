@@ -192,8 +192,11 @@ test('a view is moved from its menu, by keyboard and put back, and the arrangeme
   await expect(tabs(page, 'Main area').getByRole('tab', { name: /^Chat\b/ })).toBeVisible();
   await page.goto(`/thread/${ACME.repro}`);
   await expect(tabs(page, 'Bottom panel').getByRole('tab', { name: /^Outline\b/ })).toBeVisible();
+  // A view moved out of a bar is fixed on the thread it showed and stays where it was put on every page, named by that thread:
+  // it is not taken away with the conversation. Wait for the page that drew it, so that an absence is not read off a frame still being drawn.
   await page.goto('/inbox');
-  await expect(page.getByRole('tab', { name: /^Outline\b/ })).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: 'Inbox', exact: true })).toBeVisible();
+  await expect(tabs(page, 'Bottom panel').getByRole('tab', { name: 'Outline · Main thread', exact: true })).toBeVisible();
   await page.goto(`/thread/${ACME.mainThread}`);
   await page.getByRole('button', { name: 'Layout', exact: true }).click();
   await page.getByRole('menuitem', { name: 'Reset layout', exact: true }).click();

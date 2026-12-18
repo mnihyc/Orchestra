@@ -1,13 +1,15 @@
 /** The signed-in shell's code can start loading while the session is being restored. */
 import { type ComponentProps, useState } from 'react';
 import { lazyPart } from '@/features/files/lazy';
+import { loadFrameCode } from './frameCode';
 import type { Shell } from './Shell';
 
 let prepared: typeof Shell | undefined;
 
 export async function loadShellFrame() {
-  const module = await import('./Shell');
+  const module = await loadFrameCode();
   prepared = module.Shell;
+  module.preloadFrameParts();
   return module;
 }
 

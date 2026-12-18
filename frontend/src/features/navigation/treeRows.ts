@@ -26,7 +26,7 @@ import type { DocsByNode, ShortcutsByNode } from '@/features/navigation/treeDocs
 import type { Shortcut } from '@/api/shortcuts';
 import type { TreeOrder } from '@/features/navigation/treeOrder';
 import type { Chat } from '@/api/chat-contract';
-import type { ChatState, HiddenItem, TreeNode } from '@/generated/api-types';
+import type { ChatState, HiddenItem, TreeFoldCounts, TreeNode } from '@/generated/api-types';
 import type { OrgTree } from '@/realtime/stores/tree';
 import { nativeOrder } from './nativeOrder';
 import { hasFoldedChildren, visibleTreeFold } from '@/lib/treeFold';
@@ -220,7 +220,9 @@ function layoutOf(tree: OrgTree, order: Shape['order'], rootId: string, expanded
     && held.locale === locale && sameView(held.view, view)) {
     const changed = new Set<string>();
     if (held.nodes !== tree.nodes) {
-      for (const [id, node] of tree.nodes) {
+      // By the rows themselves (a row's id is its key), so that the walk makes no pair for each row of a large tree.
+      for (const node of tree.nodes.values()) {
+        const id = node.id;
         if (held.nodes.get(id) === node) continue;
         let at: string | null = id;
         while (at !== null && !changed.has(at)) {
@@ -301,8 +303,8 @@ function shapeOf(tree: OrgTree, locale: string, showArchived: boolean, memory: L
   const held = memory.shape;
   if (held !== null && held.locale === locale && held.showArchived === showArchived && held.sortedBy === sortedBy && held.nativeVersion===tree.orderVersion && held.nodes.size === tree.nodes.size) {
     let moved = false;
-    for (const [id, node] of tree.nodes) {
-      const before = held.nodes.get(id);
+    for (const node of tree.nodes.values()) {
+      const before = held.nodes.get(node.id);
       if (before !== node && (before === undefined || !standsAsBefore(before, node))) {
         moved = true;
         break;
@@ -395,16 +397,68 @@ export interface Inside {
   urgency: number;
 }
 
+/** What a node's own facts of the work below it say: nothing is walked for it. */
+export function insideFromFold(folded: TreeFoldCounts): Inside {
+  const at = folded.urgency !== null && isThreadUrgency(folded.urgency) ? URGENCY.indexOf(folded.urgency) : -1;
+  return { waiting: folded.waiting, unread: folded.unread, mentions: folded.mentions, urgency: at < 0 ? URGENCY.length : at };
+}
+
+/** What a row of a node shows of the work and the talk in it, and where the row stands. */
+export interface Standing {
+  urgent: WorkState | null;
+  waiting: number;
+  unread: boolean;
+  mentions: number;
+  chat: ChatMark;
+  chatMentions: number;
+}
+
+/** How a row stands among the rows: whether it is open and holds rows, and what the reader chose and has read. */
+export interface StandingOf {
+  open: boolean;
+  expandable: boolean;
+  threads: boolean;
+  chatRows: boolean;
+  attention: Attention;
+  chats: ChatStanding;
+}
+
+/**
+ * What a row of a node shows of what it holds: the state of a thread, or of a place the most urgent of its threads; how many
+ * decisions wait; whether something is unread; the mentions; the glyph of its own chat. `held` is what lies in a place (not
+ * given for a thread), `groupHeld` what the group chats homed at a thread carry. Both the layout and a row that reads its own
+ * node say it through this, so that they say the same.
+ */
+export function standingOf(node: TreeNode, nodes: ReadonlyMap<string, TreeNode>, held: Inside | null, groupHeld: Inside | null, how: StandingOf): Standing {
+  const { open, expandable, threads, chatRows, attention, chats } = how;
+  const isThread = node.kind === 'thread';
+  const chat = chatStanding(node.chat, chats);
+  // A row hides what is in it while it is closed; a topic whose threads are out of the tree hides them also while it is open.
+  const hides = !open || (!threads && node.kind === 'topic');
+  // Its own chat has a row of its own on screen while it is open and chats have rows: until then its glyph speaks for it.
+  const chatOnScreen = chatRows && open && expandable;
+  // Closed, a place says of its own chat what it says of everything else it hides, and the glyph says nothing twice.
+  const folded = !open && !isThread;
+  return {
+    // A thread says what it does itself; a topic what the most urgent of its threads does, open or closed; any other
+    // row only what it hides.
+    urgent: isThread ? (node.thread === null ? null : threadDisplayState(node.thread.display) ?? null) : held !== null ? (URGENCY[held.urgency] ?? null) : null,
+    waiting: held === null ? (node.thread?.pending_approvals ?? 0) : hides ? held.waiting : 0,
+    // A thread says of itself that it is unread; any other row says it of what it hides.
+    unread: held === null ? isUnread(node, nodes, attention) || (!open && groupHeld?.unread === true) : (hides && held.unread) || (folded && chat.unread),
+    mentions: (held !== null && hides ? held.mentions : 0) + (folded ? chat.mentions : 0) + (isThread && !open ? groupHeld?.mentions ?? 0 : 0),
+    chat: !chat.has || chatOnScreen ? 'none' : !chat.followed ? 'quiet' : chat.unread && !folded ? 'unread' : 'read',
+    chatMentions: chatOnScreen || folded ? 0 : chat.mentions,
+  };
+}
+
 /** Works out, once for each node however many rows ask, what lies under it that needs a look: its own chat is not among it. */
 function insideOf(order: Shape['order'], nodes: ReadonlyMap<string, TreeNode>, attention: Attention, chats: ChatStanding, groups: ReadonlyMap<string, readonly GroupChat[]> = new Map(), known = new Map<string, Inside>(), showArchived = false): (node: TreeNode) => Inside {
   const inside = (node: TreeNode): Inside => {
     const held = known.get(node.id);
     if (held !== undefined) return held;
     const folded = visibleTreeFold(node.folded, showArchived);
-    if (folded !== null) {
-      const at=folded.urgency!==null&&isThreadUrgency(folded.urgency)?URGENCY.indexOf(folded.urgency):-1;
-      return {waiting:folded.waiting,unread:folded.unread,mentions:folded.mentions,urgency:at<0?URGENCY.length:at};
-    }
+    if (folded !== null) return insideFromFold(folded);
     const sum: Inside = { waiting: 0, unread: false, mentions: 0, urgency: URGENCY.length };
     for (const group of groups.get(node.id) ?? []) {
       const held = chatStanding({ id: group.id, seq: group.last_message_seq, my: group.my }, chats);
@@ -600,15 +654,7 @@ export function buildRows(
       const isThread = node.kind === 'thread';
       const held = isThread ? null : inside(node);
       const groupHeld = isThread ? inside(node) : null;
-      // A row hides what is in it while it is closed; a topic whose threads are out of the tree hides them also while it is open.
-      const hides = !open || (!threads && node.kind === 'topic');
-      // Its own chat has a row of its own on screen while it is open and chats have rows: until then its glyph speaks for it.
-      const chatOnScreen = chatRows && open && expandable;
-      // Closed, a place says of its own chat what it says of everything else it hides, and the glyph says nothing twice.
-      const folded = !open && !isThread;
-      // A thread says what it does itself; a topic what the most urgent of its threads does, open or closed; any other
-      // row only what it hides.
-      const urgent: WorkState | null = isThread ? (node.thread === null ? null : threadDisplayState(node.thread.display) ?? null) : held !== null ? (URGENCY[held.urgency] ?? null) : null;
+      const standing = standingOf(node, tree.nodes, held, groupHeld, { open, expandable, threads, chatRows, attention, chats });
       const parent = node.parent_id === null ? undefined : source.nodes.get(node.parent_id);
       rows.push({
         id,
@@ -617,19 +663,7 @@ export function buildRows(
         expandable,
         expanded: open,
         item: remembered(
-          {
-            type: 'node',
-            node,
-            parentName: parent === undefined || parent.deleted ? null : parent.name,
-            urgent,
-            folder: node.kind === 'project' && inProject,
-            waiting: held === null ? (node.thread?.pending_approvals ?? 0) : hides ? held.waiting : 0,
-            // A thread says of itself that it is unread; any other row says it of what it hides.
-            unread: held === null ? isUnread(node, tree.nodes, attention) || (!open && groupHeld?.unread === true) : (hides && held.unread) || (folded && chat.unread),
-            mentions: (held !== null && hides ? held.mentions : 0) + (folded ? chat.mentions : 0) + (isThread && !open ? groupHeld?.mentions ?? 0 : 0),
-            chat: !chat.has || chatOnScreen ? 'none' : !chat.followed ? 'quiet' : chat.unread && !folded ? 'unread' : 'read',
-            chatMentions: chatOnScreen || folded ? 0 : chat.mentions,
-          },
+          { type: 'node', node, parentName: parent === undefined || parent.deleted ? null : parent.name, folder: node.kind === 'project' && inProject, ...standing },
           memory,
           id,
         ),
@@ -831,8 +865,11 @@ export function needsOf(
   attention: Attention,
   showArchived: boolean,
   chats: ChatStanding = NO_CHATS,
-  below: Below = belowOf(tree.nodes),
+  below?: Below | (() => Below),
 ): Needs {
+  // What lies under what is worked out when a place has no facts of its own to say what it holds, and not before.
+  let under: Below | undefined = typeof below === 'function' ? undefined : below;
+  const belowRows = (): Below => (under ??= typeof below === 'function' ? below() : belowOf(tree.nodes));
   const seen = new Set<string>();
   const needs: Needs = { unread: false, waiting: 0, mentions: 0 };
   const pending: TreeNode[] = [];
@@ -856,7 +893,7 @@ export function needsOf(
     needs.mentions += chat.mentions;
     const folded = visibleTreeFold(row.folded, showArchived);
     if(folded!==null){needs.unread ||= folded.unread;needs.waiting+=folded.waiting;needs.mentions+=folded.mentions;}
-    else pending.push(...(below.get(row.id) ?? []));
+    else pending.push(...(belowRows().get(row.id) ?? []));
   }
   return needs;
 }
