@@ -6,7 +6,7 @@ import { ACME, id } from '../doubles/fixtures.ts';
 import { asAdmin, signInForManagement } from './admin-mode-support.ts';
 import { PEOPLE, expectAccessible, scenario, signIn } from './support.ts';
 
-const DOUBLE = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '41871'}`;
+const DOUBLE = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '31871'}`;
 
 test.beforeEach(async () => { await scenario(); });
 
@@ -98,10 +98,10 @@ test('at 400 pixels filters fold away and complete rows use the page instead of 
   await page.getByRole('button', { name: 'Expand all', exact: true }).click();
   const card = tree.locator('[data-everything-row]').filter({ hasText: 'A long project name that stays readable on a narrow screen 1' }).first();
   await expect(card).toBeVisible();
-  // A narrow pane wraps a row's facts under its name instead of keeping a table's columns.
+  // A narrow pane sets a row's facts under its name instead of keeping a table's columns; the usual ones come without their words.
   await expect(card).toHaveCSS('display', 'flex');
-  await expect(card.getByText('Owner', { exact: true })).toBeVisible();
-  await expect(card.getByText('Last activity', { exact: true })).toBeVisible();
+  await expect(card.locator('[data-column="owner"]')).toBeVisible();
+  await expect(card.locator('[data-column="last_activity"]')).toBeVisible();
   await expect.poll(() => tree.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await filters.click();
@@ -115,6 +115,71 @@ test('at 400 pixels filters fold away and complete rows use the page instead of 
   await page.getByRole('button', { name: 'Columns', exact: true }).click();
   await page.getByRole('menuitemcheckbox', { name: 'Created', exact: true }).click();
   await expect(card.getByText('Created', { exact: true })).toBeVisible();
+});
+
+test('a row that names its place is one line of cells in a wide pane, and the place takes one line beside the name in a narrow one', async ({ page }) => {
+  const step = { id: ACME.org, kind: 'org' as const, name: 'Acme', redacted: false };
+  await inventory('vera', [inventoryRow({ id: ACME.org, kind: 'org', name: 'Acme', href: '/org/acme', has_children: true }),
+    ...Array.from({ length: 3 }, (_, number) => inventoryRow({ id: id(52, number + 1), kind: 'project', name: `Plan ${number + 1}`, parent_id: ACME.org,
+      place_label: 'Acme', path: [step, { id: id(52, number + 1), kind: 'project' as const, name: `Plan ${number + 1}`, redacted: false }], href: `/project/${id(52, number + 1)}` })),
+  ]);
+  await signIn(page, PEOPLE.vera);
+  for (const width of [1440, 400]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto('/everything');
+    await page.getByRole('button', { name: 'Expand all', exact: true }).click();
+    const tree = page.getByRole('treegrid', { name: 'Everything I can see' });
+    const row = tree.locator('[data-everything-row]').filter({ hasText: 'Plan 1' }).first();
+    await expect(row).toBeVisible();
+    const place = row.locator('[data-row-place]');
+    await expect(place).toHaveCount(1);
+    const room = await place.boundingBox();
+    if (room === null) throw new Error('the place of the row must be drawn');
+    // One line of small text: its basis is a width and never a height.
+    expect(room.height, `the place at ${width}`).toBeLessThanOrEqual(28);
+    if (width === 1440) {
+      const own = await row.boundingBox(), collapsed = await tree.locator('[data-everything-row]').filter({ hasText: 'Acme' }).first().boundingBox();
+      if (own === null || collapsed === null) throw new Error('the rows must be drawn');
+      // As tall as a row without a place: the name, the place and the other cells share one line.
+      expect(own.height, 'a placed row at 1440').toBeLessThanOrEqual(collapsed.height + 2);
+    }
+  }
+});
+
+test('at 400 pixels an expanded row is its name and one line of its figures, and the words come with the columns a person adds', async ({ page }) => {
+  await page.setViewportSize({ width: 400, height: 860 });
+  const step = { id: ACME.org, kind: 'org' as const, name: 'Acme', redacted: false };
+  const owner = { id: id(1, 3), kind: 'human' as const, username: 'vera', display_name: 'Vera Keen', avatar: { text: 'V', color: 3 } };
+  await inventory('vera', [inventoryRow({ id: ACME.org, kind: 'org', name: 'Acme', href: '/org/acme', has_children: true }),
+    ...Array.from({ length: 3 }, (_, number) => inventoryRow({ id: id(53, number + 1), kind: 'project', name: `Plan ${number + 1}`, parent_id: ACME.org, owner,
+      place_label: 'Acme', last_activity: '2026-10-15T09:00:00.000Z', path: [step, { id: id(53, number + 1), kind: 'project' as const, name: `Plan ${number + 1}`, redacted: false }], href: `/project/${id(53, number + 1)}` })),
+  ]);
+  await signIn(page, PEOPLE.vera);
+  await page.goto('/everything');
+  await page.getByRole('button', { name: 'Expand all', exact: true }).click();
+  const tree = page.getByRole('treegrid', { name: 'Everything I can see' });
+  const row = tree.locator('[data-everything-row]').filter({ hasText: 'Plan 1' }).first();
+  await expect(row).toBeVisible();
+  const figures = async () => {
+    const boxes = await row.locator('td[data-column]').evaluateAll((cells) => cells.map((cell) => { const box = cell.getBoundingClientRect(); return { top: box.top, middle: box.top + box.height / 2, left: box.left, right: box.right, bottom: box.bottom }; }));
+    const name = await row.locator('a[data-open]').boundingBox(), whole = await row.boundingBox();
+    if (name === null || whole === null) throw new Error('the row must be drawn');
+    return { boxes, name, whole };
+  };
+  const usual = await figures();
+  expect(usual.boxes).toHaveLength(3);
+  // The name's line and one line of figures: about as high as the phone's other lists (their rows are 77 px), not a card.
+  expect(usual.whole.height, 'the row').toBeLessThanOrEqual(72);
+  expect(Math.max(...usual.boxes.map((box) => box.middle)) - Math.min(...usual.boxes.map((box) => box.middle)), 'the figures share one line').toBeLessThan(2);
+  for (const box of usual.boxes) expect(box.top, 'a figure stands under the name').toBeGreaterThanOrEqual(usual.name.y + usual.name.height - 2);
+  expect(Math.min(...usual.boxes.map((box) => box.left)), 'the figures begin at the row').toBeGreaterThanOrEqual(0);
+  expect(Math.max(...usual.boxes.map((box) => box.right)), 'the figures end in the pane').toBeLessThanOrEqual(400);
+  // Kind, Owner and Last activity are known without their words; a column that is added brings its word.
+  for (const column of ['kind', 'owner', 'last_activity']) expect((await row.locator(`td[data-column="${column}"] > span`).first().boundingBox())?.width, `the word of ${column}`).toBeLessThanOrEqual(1);
+  await page.getByRole('button', { name: 'Columns', exact: true }).click();
+  await page.getByRole('menuitemcheckbox', { name: 'Created', exact: true }).click();
+  await expect(row.getByText('Created', { exact: true })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
 
 test('administrator mode keeps the table columns chosen by the person', async ({ page }) => {

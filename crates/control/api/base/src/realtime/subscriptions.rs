@@ -823,7 +823,21 @@ impl Inner {
         self.recheck_delivery(sub, st, epoch, true).await
     }
 
+    /// The checks of one delivery's boundary, on one connection of the pool: the credential's guard, the person's
+    /// deadline, the epoch of authority and the decision of the feed ask in turn, and each used to wait in the pool's
+    /// line of its own.
     async fn recheck_delivery(
+        self: &Arc<Self>,
+        sub: &Arc<Subscription>,
+        st: &mut SubState,
+        epoch: i64,
+        personal: bool,
+    ) -> Result<bool, Fail> {
+        self.lending(self.recheck_checks(sub, st, epoch, personal))
+            .await
+    }
+
+    async fn recheck_checks(
         self: &Arc<Self>,
         sub: &Arc<Subscription>,
         st: &mut SubState,
@@ -859,7 +873,7 @@ impl Inner {
         // Read before deciding: a change of authority that commits after it moves the epoch
         // again, and is asked about then.
         let authority = {
-            let mut conn = self.db.acquire().await?;
+            let mut conn = self.conn().await?;
             orch_db::queries::access::authority_epoch(&mut conn).await?
         };
         // What may have been taken away from what was sent: a change of who may do what, or of
@@ -916,7 +930,11 @@ impl Inner {
                         })
                         .encode()
                         .map_err(Fail::other)?;
-                        sub.connection().outbox.push_resync(sub.tag(), text);
+                        sub.connection().outbox.push_resync(
+                            sub.tag(),
+                            text,
+                            crate::realtime::deltas::ResyncCause::AuthorityMoved,
+                        );
                     }
                     if sub.source().is_some() || matches!(sub.feed(), Feed::ThreadRaw(_)) {
                         st.reload = true;
@@ -1100,13 +1118,19 @@ pub(crate) async fn subscribe(
     };
     // The epochs are read before the decision: if they move meanwhile, the
     // decision is asked again with the next one.
-    let epoch = crate::realtime::sync::read_epoch(inner).await?;
-    let authority = {
-        let mut conn = inner.db.acquire().await?;
-        orch_db::queries::access::authority_epoch(&mut conn).await?
-    };
-    let until = viewing(connection, watches::earliest_end(inner, connection)).await?;
-    let access = decide_for(inner, connection, &feed).await?;
+    // They are asked of the database in turn: on one connection.
+    let (epoch, authority, until, access) = inner
+        .lending(async {
+            let epoch = crate::realtime::sync::read_epoch(inner).await?;
+            let authority = {
+                let mut conn = inner.conn().await?;
+                orch_db::queries::access::authority_epoch(&mut conn).await?
+            };
+            let until = viewing(connection, watches::earliest_end(inner, connection)).await?;
+            let access = decide_for(inner, connection, &feed).await?;
+            Ok::<_, Fail>((epoch, authority, until, access))
+        })
+        .await?;
     match access {
         Access::Allowed | Access::Inspecting => {}
         Access::Forbidden => {

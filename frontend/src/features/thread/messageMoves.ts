@@ -60,7 +60,8 @@ export function useMessageNav(threadId: string, where: { top: string | null; vis
   const base = atMove === null ? topSeq : atMove.seq ?? items.get(atMove.id)?.seq_created ?? null;
   const anchor = atMove?.id ?? where.top;
   const middle = topSeq === null ? null : messageAt(messages, topSeq);
-  const pinned = middle !== null && !where.visible.has(middle.id) && where.top !== middle.id ? middle : null;
+  // A turn's own message in view says all there is to say of its turn; the prompt names a turn only once its message has left the view.
+  const pinned = middle !== null && !where.visible.has(middle.id) ? middle : null;
   const current = demand?.scope === scope && !demand.controller.signal.aborted ? demand : null;
   const moving = current?.loading === true;
   const go = (id: string, seq = items.get(id)?.seq_created ?? null) => {

@@ -96,7 +96,16 @@ async fn ten_simultaneous_openings_finish_within_half_again_the_time_of_one() {
 
 fn locks(plan: &serde_json::Value) -> u64 {
     let own = if plan["Node Type"] == "LockRows" {
-        plan["Actual Rows"].as_u64().unwrap() * plan["Actual Loops"].as_u64().unwrap()
+        // The server writes the average rows of a loop with decimals (`0.00`), which is no whole number.
+        let rows = plan["Actual Rows"].as_f64().unwrap() * plan["Actual Loops"].as_f64().unwrap();
+        #[allow(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "a count of rows is never negative and far below the range of a whole number"
+        )]
+        {
+            rows.round() as u64
+        }
     } else {
         0
     };
@@ -737,6 +746,55 @@ async fn a_resources_list_is_one_prepared_statement_whose_plan_its_connection_ke
     );
 }
 
+#[tokio::test]
+async fn a_resources_list_read_in_a_transaction_is_planned_once_for_its_connection() {
+    use orch_db::queries::everything as rows;
+    use sqlx::Connection as _;
+    let (world, reader, _) = fixture(1, true).await;
+    let mut conn = world.conn().await;
+    let kinds = vec!["provider".to_owned()];
+    let (projection, expected) = usable_providers(&world, &reader, &mut conn, &kinds).await;
+    let mut tx = conn.begin().await.unwrap();
+    for _ in 0..8 {
+        let listed = rows::level(
+            &mut tx,
+            &providers_list(&reader, &projection, &kinds, &world),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            listed.into_iter().map(|row| row.id).collect::<Vec<_>>(),
+            expected
+        );
+    }
+    let mode: String = sqlx::query_scalar("SELECT current_setting('plan_cache_mode')")
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap();
+    assert_eq!(
+        mode, "auto",
+        "the transaction's other statements are planned as before"
+    );
+    tx.commit().await.unwrap();
+    let plans: Vec<(i64, i64)> = sqlx::query_as(
+        "SELECT custom_plans, generic_plans FROM pg_prepared_statements
+          WHERE statement LIKE '%reader_projection AS MATERIALIZED%'
+            AND statement NOT LIKE '%pg_prepared_statements%'",
+    )
+    .persistent(false)
+    .fetch_all(&mut *conn)
+    .await
+    .unwrap();
+    let [(custom, generic)] = plans.as_slice() else {
+        panic!("expected one prepared Resources statement, found {plans:?}");
+    };
+    assert_eq!(
+        (*custom, *generic),
+        (0, 8),
+        "a connection plans the list once, not once for each of its first five calls"
+    );
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn restoring_the_team_members_session_with_the_shell_tree_and_a_resource_list_stays_within_the_servers_share()
  {
@@ -1111,6 +1169,53 @@ async fn an_org_chat_opening_judges_its_summaries_model_once_and_publishes_witho
         judgments, 1,
         "the opening resolves its model once and checks its sources directly at publication"
     );
+}
+
+#[tokio::test]
+async fn an_org_chat_opening_reads_its_default_models_candidates_together_once() {
+    use orch_api_contract::chats::{NodeChatOpeningGet, NodeChatOpeningGetQuery};
+    use orch_api_contract::nodes::NodeKind;
+    let (world, reader, [org, ..]) = fixture(1, true).await;
+    let (reply, work) = Statements::queries(
+        world
+            .app
+            .call(NodeChatOpeningGet, &[&org])
+            .token(&reader.token)
+            .query(&NodeChatOpeningGetQuery {
+                scope: Some(NodeKind::Thread),
+                limit: Some(100),
+                ..Default::default()
+            })
+            .send(),
+    )
+    .await;
+    let opening = reply.ok();
+    assert!(
+        !opening.summaries.is_empty(),
+        "the chat's summaries come with its opening"
+    );
+    let count = |fragment: &str| -> usize {
+        work.statements
+            .iter()
+            .filter(|(sql, _)| sql.contains(fragment))
+            .map(|(_, count)| count.statements)
+            .sum()
+    };
+    // The catch-up, the title and the place's summary each ask for a default model; every provider and model it
+    // judges is read with the others, once.
+    let endpoints = count("SELECT upstreams FROM providers WHERE id=$1");
+    let models = count("WHERE provider_id = $1 AND model_name = $2");
+    let batches = count("JOIN unnest($1::uuid[], $2::text[]) AS wanted(provider_id, model_name)");
+    eprintln!(
+        "org chat opening statements={} endpoint reads={endpoints} model reads={models} model batches={batches}",
+        work.totals.statements
+    );
+    assert_eq!(
+        endpoints, 0,
+        "endpoint defaults are read for every candidate together"
+    );
+    // The model reads by name that remain are the opening's other parts', which this case does not bound.
+    assert_eq!(batches, 1, "once for the opening's views");
 }
 
 #[tokio::test]
@@ -1704,4 +1809,217 @@ async fn a_team_opening_reads_the_goal_and_holding_job_with_the_selected_thread(
     let finished = reply.ok().sync.thread;
     assert!(finished.lock.is_none());
     assert!(finished.goal.is_none());
+}
+
+/// What each statement of the serving pool's connections has been run (and planned) so far, by connection.
+async fn runs_by_connection(world: &World) -> BTreeMap<i32, BTreeMap<(Vec<String>, String), i64>> {
+    let pool = world.app.app.db.pool();
+    let mut idle = Vec::new();
+    while let Some(conn) = pool.try_acquire() {
+        idle.push(conn);
+    }
+    let mut seen = BTreeMap::new();
+    for conn in &mut idle {
+        // Not prepared by name, so that these questions are never among the statements they list.
+        let (pid, rows): (i32, Vec<(Vec<String>, String, i64)>) = (
+            sqlx::query_scalar("SELECT pg_backend_pid()")
+                .persistent(false)
+                .fetch_one(&mut **conn)
+                .await
+                .unwrap(),
+            sqlx::query_as(
+                "SELECT parameter_types::text[], statement, generic_plans + custom_plans
+                   FROM pg_prepared_statements WHERE NOT from_sql",
+            )
+            .persistent(false)
+            .fetch_all(&mut **conn)
+            .await
+            .unwrap(),
+        );
+        seen.insert(
+            pid,
+            rows.into_iter()
+                .map(|(types, sql, runs)| ((types, sql), runs))
+                .collect(),
+        );
+    }
+    seen
+}
+
+/// The first screens' statements that a new connection plans before it serves (`orch_db::first_screens`) are the ones
+/// the first screens send: Home, the Providers and machine lists and the settings, a thread's opening and a session
+/// restored with its thread, for a member of a team and for an administrator. A first screen whose statements changed
+/// has its new ones planned only once the list is written again: `ORCH_WRITE_FIRST_SCREENS=1` writes it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn new_connections_plan_what_the_first_screens_send() {
+    use orch_api_contract::auth::AuthSessionThreadOpen;
+    use orch_api_contract::common::CSRF_HEADER;
+    let (world, reader, [org, _, _, thread, _]) = fixture(1, true).await;
+    let before = runs_by_connection(&world).await;
+    for admin in [false, true] {
+        if admin {
+            world.make_admin(&reader.person).await;
+        }
+        let cookie = world.sign_in(&reader.person).await.browser();
+        for reads in first_screen_reads(&world, org) {
+            opened(&world, &cookie, reader.id(), &reads).await;
+        }
+        let opening = world
+            .app
+            .call(ThreadOpeningGet, &[&thread])
+            .token(&reader.token)
+            .send_bytes()
+            .await;
+        assert!(opening.status.is_success());
+        let restored = world
+            .app
+            .call(AuthSessionThreadOpen, &[&thread])
+            .header(CSRF_HEADER, "1")
+            .header("cookie", &cookie)
+            .send_bytes()
+            .await;
+        assert_eq!(restored.status.as_u16(), 200);
+    }
+    let after = runs_by_connection(&world).await;
+    let mut sent = std::collections::BTreeSet::new();
+    for (pid, statements) in &after {
+        for (statement, runs) in statements {
+            let earlier = before
+                .get(pid)
+                .and_then(|known| known.get(statement))
+                .copied()
+                .unwrap_or(0);
+            if *runs > earlier {
+                sent.insert(statement.clone());
+            }
+        }
+    }
+    let listed: std::collections::BTreeSet<(Vec<String>, String)> =
+        orch_api_core::first_screens::STATEMENTS
+            .iter()
+            .map(|(types, sql)| {
+                (
+                    types.iter().map(|name| (*name).to_owned()).collect(),
+                    (*sql).to_owned(),
+                )
+            })
+            .collect();
+    if sent == listed {
+        return;
+    }
+    if std::env::var_os("ORCH_WRITE_FIRST_SCREENS").is_some() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/src/first_screens.rs");
+        std::fs::write(path, first_screens_source(&sent)).unwrap();
+        eprintln!("wrote {} first-screen statements to {path}", sent.len());
+        return;
+    }
+    let unlisted: Vec<_> = sent
+        .difference(&listed)
+        .map(|(_, sql)| sql.chars().take(100).collect::<String>())
+        .collect();
+    let unsent: Vec<_> = listed
+        .difference(&sent)
+        .map(|(_, sql)| sql.chars().take(100).collect::<String>())
+        .collect();
+    panic!(
+        "the first screens send {} statements that new connections do not plan and no longer send {} that they plan; \
+         write the list again with ORCH_WRITE_FIRST_SCREENS=1.\nnot planned: {unlisted:#?}\nno longer sent: {unsent:#?}",
+        unlisted.len(),
+        unsent.len()
+    );
+}
+
+/// What each first screen of the team fixture reads first, as its page asks.
+fn first_screen_reads(world: &World, org: Id) -> Vec<Vec<String>> {
+    vec![
+        home_reads(world, org).to_vec(),
+        vec![
+            "/me/bootstrap".to_owned(),
+            format!("/everything?{PROVIDERS_QUERY}"),
+            format!("/orgs/{org}/tree?sort=navigation&locale=en&parent_id={org}"),
+            "/harness-kinds".to_owned(),
+        ],
+        vec![
+            "/me/bootstrap".to_owned(),
+            format!("/orgs/{org}/tree?sort=navigation&locale=en&parent_id={org}"),
+            "/everything?scope=mine&parent=resources&kinds=machine&resource_rows=true&resource_view=usable&sort=name&direction=asc&limit=50".to_owned(),
+        ],
+    ]
+}
+
+/// The list as the source file of `orch_api_core::first_screens::STATEMENTS` is written.
+fn first_screens_source(sent: &std::collections::BTreeSet<(Vec<String>, String)>) -> String {
+    let mut out = String::from(
+        "//! The statements the first screens of the team fixture send, each with the parameter types its read binds: a new\n\
+         //! connection of the API prepares and plans them before it serves (`orch_db::pool::Db::warm`). Written by the case\n\
+         //! `everything_scale::simultaneous::new_connections_plan_what_the_first_screens_send` with\n\
+         //! `ORCH_WRITE_FIRST_SCREENS=1`, which fails while the first screens send other statements. Not edited by hand.\n\n\
+         /// Each statement's parameter types, as PostgreSQL names them, and its text.\n\
+         #[rustfmt::skip]\n\
+         pub static STATEMENTS: orch_db::first_screens::Statements = &[\n",
+    );
+    for (types, sql) in sent {
+        // A raw string whose delimiter no run of `#` after a quote in the statement can end.
+        let mut hashes = 1;
+        while sql.contains(&format!("\"{}", "#".repeat(hashes))) {
+            hashes += 1;
+        }
+        let fence = "#".repeat(hashes);
+        let names: Vec<String> = types.iter().map(|name| format!("{name:?}")).collect();
+        out.push_str(&format!(
+            "(&[{}], r{fence}\"{sql}\"{fence}),\n",
+            names.join(", ")
+        ));
+    }
+    out.push_str("];\n");
+    out
+}
+
+/// Every statement new connections plan for the first screens prepares, with its parameter types, on the schema as
+/// the migrations leave it: one that no longer does is left for its read to plan.
+#[tokio::test]
+async fn every_first_screen_statement_prepares_on_the_current_schema() {
+    use sqlx::Executor as _;
+    use sqlx::SqlSafeStr as _;
+    let world = World::new().await;
+    let mut conn = world.conn().await;
+    let mut refused = Vec::new();
+    for (types, sql) in orch_api_core::first_screens::STATEMENTS {
+        let oids: Vec<Option<i64>> = sqlx::query_scalar(
+            "SELECT to_regtype(name)::oid::int8 FROM unnest($1::text[]) AS name",
+        )
+        .bind(types.to_vec())
+        .persistent(false)
+        .fetch_all(&mut *conn)
+        .await
+        .unwrap();
+        let Some(oids) = oids.into_iter().collect::<Option<Vec<_>>>() else {
+            refused.push(format!(
+                "a type of {types:?} is unknown: {}",
+                sql.chars().take(100).collect::<String>()
+            ));
+            continue;
+        };
+        let infos: Vec<_> = oids
+            .into_iter()
+            .map(|oid| {
+                sqlx::postgres::PgTypeInfo::with_oid(sqlx::postgres::types::Oid(
+                    u32::try_from(oid).unwrap(),
+                ))
+            })
+            .collect();
+        if let Err(error) = (&mut *conn)
+            .prepare_with((*sql).into_sql_str(), &infos)
+            .await
+        {
+            refused.push(format!(
+                "{error}: {}",
+                sql.chars().take(100).collect::<String>()
+            ));
+        }
+    }
+    assert!(
+        refused.is_empty(),
+        "first-screen statements that no longer prepare: {refused:#?}"
+    );
 }

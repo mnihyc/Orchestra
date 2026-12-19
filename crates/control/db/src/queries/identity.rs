@@ -284,6 +284,7 @@ pub async fn create_user(
     new: &NewUser<'_>,
     at: DateTime<Utc>,
 ) -> Result<Created, DbError> {
+    crate::pool::discard_attempt_facts();
     sqlx::query(
         "INSERT INTO users (id, kind, username, display_name, email, email_verified_at, password_hash,
                             is_system_admin, avatar_color, locale, created_by, created_at, updated_at, timezone_mode)
@@ -687,6 +688,7 @@ pub async fn set_system_admin(
     admin: bool,
     at: DateTime<Utc>,
 ) -> Result<Standing, DbError> {
+    crate::pool::discard_attempt_facts();
     lock_admins(conn).await?;
     let (is_admin, status): (bool, String) =
         // KEY SHARE conflicts with UPDATE, so guards allow counters/FKs while
@@ -720,6 +722,7 @@ pub async fn set_suspended(
     suspended: bool,
     at: DateTime<Utc>,
 ) -> Result<Standing, DbError> {
+    crate::pool::discard_attempt_facts();
     lock_admins(conn).await?;
     let (is_admin, status): (bool, String) =
         // KEY SHARE conflicts with UPDATE; the status UPDATE alone would take
@@ -2900,6 +2903,7 @@ pub async fn create_service_account_before<E: From<DbError>>(
     at: DateTime<Utc>,
     before: impl FnOnce() -> Result<(), E>,
 ) -> Result<(), E> {
+    crate::pool::discard_attempt_facts();
     let org_taken: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM orgs WHERE parent_id IS NULL AND slug = $1)",
     )
@@ -2941,6 +2945,7 @@ pub async fn disable_service_account(
     by: Id,
     at: DateTime<Utc>,
 ) -> Result<(i64, i64), DbError> {
+    crate::pool::discard_attempt_facts();
     sqlx::query("UPDATE users SET status = 'suspended', updated_at = $2 WHERE id = $1")
         .bind(id)
         .bind(at)
@@ -3051,6 +3056,7 @@ pub mod testing {
 
     /// A user named `username`, with nothing else set.
     pub async fn insert_user(conn: &mut Conn, id: Id, username: &str) -> Result<(), DbError> {
+        crate::pool::discard_attempt_facts();
         sqlx::query(
             "INSERT INTO users (id, username, display_name, avatar_color) VALUES ($1, $2, $2, 3)",
         )
@@ -3109,6 +3115,7 @@ pub mod testing {
 
     /// Suspends `user` everywhere.
     pub async fn suspend(conn: &mut Conn, user: Id) -> Result<(), DbError> {
+        crate::pool::discard_attempt_facts();
         sqlx::query("UPDATE users SET status = 'suspended' WHERE id = $1")
             .bind(user)
             .execute(conn)
@@ -3118,6 +3125,7 @@ pub mod testing {
 
     /// Makes `user` an admin of the system.
     pub async fn make_admin(conn: &mut Conn, user: Id) -> Result<(), DbError> {
+        crate::pool::discard_attempt_facts();
         sqlx::query("UPDATE users SET is_system_admin = true WHERE id = $1")
             .bind(user)
             .execute(conn)

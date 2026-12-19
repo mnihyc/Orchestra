@@ -115,6 +115,7 @@ pub async fn begin_reading(db: &crate::Db) -> Result<crate::Tx, DbError> {
     db.begin_isolated_locked(
         "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ",
         Some("LOCK TABLE ONLY raw_events IN ACCESS SHARE MODE"),
+        None,
     )
     .await
 }
@@ -421,6 +422,7 @@ async fn append_new(conn: &mut Conn, next: &NewRawEvent<'_>) -> Result<Option<i6
                 return Ok(n);
             }
             Err(error) => {
+                crate::pool::discard_attempt();
                 attempt.rollback().await?;
                 error
             }

@@ -78,7 +78,7 @@ use orch_types::Seq;
 use std::collections::HashMap;
 /// Whether `org` is a root organization that is there.
 pub(crate) async fn decide(inner: &Inner, _user: Id, org: Id) -> Result<Access, Fail> {
-    let mut conn = inner.db.acquire().await?;
+    let mut conn = inner.conn().await?;
     let Some(row) = hierarchy::org(&mut conn, org).await? else {
         return Ok(Access::NotFound);
     };
@@ -155,7 +155,7 @@ pub(crate) async fn read(
     after: Seq,
     upto: Seq,
 ) -> Result<Rows, Fail> {
-    let mut conn = inner.db.acquire().await?;
+    let mut conn = inner.conn().await?;
     let Some(principal) = principal_of(inner, &mut conn, person).await? else {
         return Ok(Rows::Nothing);
     };

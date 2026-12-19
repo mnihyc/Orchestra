@@ -308,3 +308,111 @@ async fn a_completed_new_sign_in_recovers_a_rejected_provider_and_releases_its_w
     assert!(status(&world).await.1.is_none());
     world.turn_start(waiting, 0).await;
 }
+
+/// The epochs a feed is checked against: what says who may do what, and the cache's own.
+async fn epochs(world: &World) -> (i64, i64) {
+    let mut conn = world.pool.acquire().await.unwrap();
+    (
+        orch_db::queries::access::authority_epoch(&mut conn)
+            .await
+            .unwrap(),
+        orch_db::queries::access::epoch(&mut conn).await.unwrap(),
+    )
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_provider_moving_between_refused_and_ready_moves_the_cache_epoch_and_no_authority_epoch()
+{
+    let world = World::new().await;
+    let waiting = world.thread("Waiting for sign-in").await;
+    let (authority, cache) = epochs(&world).await;
+    rejected(&world).await;
+    assert_eq!(status(&world).await.0, "error");
+    let (refused_authority, refused_cache) = epochs(&world).await;
+    assert!(
+        refused_cache > cache,
+        "what was decided about the provider is asked again"
+    );
+    world
+        .engine()
+        .submit_input(
+            &Caller::session(world.ada),
+            waiting,
+            queued("Go after sign-in"),
+        )
+        .await
+        .unwrap();
+    world.wait_blocked(waiting, "provider_unavailable").await;
+    world.say_of_provider_taken_in(Event::ProviderLogin(serde_json::from_value(json!({ "state": "completed", "method": "device_code", "shows": [], "asks": null, "expires_at": null, "error": null })).unwrap())).await;
+    assert_eq!(status(&world).await.0, "ready");
+    let (recovered_authority, recovered_cache) = epochs(&world).await;
+    assert!(recovered_cache > refused_cache);
+    // Nobody's permission changed: no open feed is checked again for it, and none is told to load again.
+    assert_eq!(
+        (refused_authority, recovered_authority),
+        (authority, authority),
+        "a provider's standing is not a change of who may do what"
+    );
+}
+
+fn not_signed_in() -> TurnError {
+    TurnError {
+        reason: Some("signed_out".into()),
+        message: "The program is not signed in.".into(),
+        said: Some("Not logged in \u{b7} Please run /login".into()),
+        ..refusal()
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_program_that_says_it_is_not_signed_in_leaves_its_provider_waiting_for_a_sign_in_and_not_refused()
+ {
+    let world = World::new().await;
+    let thread = world.thread("Not signed in").await;
+    let (start, _) = world.running_turn(thread, "Go").await;
+    world
+        .say(
+            thread,
+            Event::TurnCompleted(TurnCompleted {
+                turn_id: start.turn_id,
+                status: TurnOutcome::Failed,
+                error: Some(not_signed_in()),
+            }),
+        )
+        .await;
+    world.wait_turn(start.turn_id, "failed").await;
+    let (state, detail, _) = status(&world).await;
+    assert_eq!(
+        (state.as_str(), detail.as_deref()),
+        ("needs_setup", Some(orch_engine::provider_setup::SIGNED_OUT)),
+        "no vendor refused anything: there was nothing to refuse"
+    );
+    // The failed turn says where to sign in, in the words of the Add machine dialog.
+    let said: String = world
+        .scalar(
+            "SELECT error->>'message' FROM turns WHERE id=$1",
+            start.turn_id,
+        )
+        .await;
+    assert!(said.contains(" is not signed in on "), "{said}");
+    assert!(
+        said.contains(": run `") && said.ends_with("` there once and sign in"),
+        "{said}"
+    );
+    let code: String = world
+        .scalar(
+            "SELECT error->>'code' FROM turns WHERE id=$1",
+            start.turn_id,
+        )
+        .await;
+    assert_eq!(code, "provider_unauthorized");
+    // The managers are told in the same words, once.
+    let told: Vec<String> = sqlx::query_scalar(
+        "SELECT body FROM notifications WHERE user_id = $1 AND kind = 'provider.attention'",
+    )
+    .bind(world.ada)
+    .fetch_all(world.pool.pool())
+    .await
+    .unwrap();
+    assert_eq!(told, [said]);
+}

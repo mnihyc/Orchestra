@@ -1886,6 +1886,34 @@ pub(crate) async fn prepare_with_pool_access(
         .as_ref()
         .and_then(|to| to.model.clone())
         .or_else(|| source.model.clone());
+    // A model pool the result keeps: the provider and the model are the member it begins on, which the pool must
+    // offer to the one who asks.
+    let pool_asked = request.to.as_ref().and_then(|to| to.pool_id);
+    if let Some(pool_id) = pool_asked
+        && !crate::binding::model_pool::offers_member(
+            &mut *conn,
+            &principal,
+            pool_id,
+            provider.id,
+            model.as_deref().unwrap_or_default(),
+        )
+        .await?
+    {
+        blockers.add(
+            code::UNAVAILABLE,
+            "the model pool does not offer that provider and model",
+        );
+    }
+    // The pool the thread keeps changes when another is named, and when a model is named and the thread lets go of it.
+    let pool_changes = {
+        let bound = orch_db::queries::model_pools::of_thread(&mut *conn, thread_id)
+            .await?
+            .map(|bound| bound.pool_id);
+        match pool_asked {
+            Some(pool_id) => bound != Some(pool_id),
+            None => bound.is_some() && request.to.as_ref().is_some_and(|to| to.model.is_some()),
+        }
+    };
     let destination = if target_topic == source.thread.topic_id {
         source.thread.node_id
     } else {
@@ -2308,7 +2336,7 @@ pub(crate) async fn prepare_with_pool_access(
         .arrangement
         .as_ref()
         .is_some_and(|chosen| Some(chosen.kind) != source.arrangement);
-    let changes_binding = provider_changes || agent_changes || arrangement_changes;
+    let changes_binding = provider_changes || agent_changes || arrangement_changes || pool_changes;
     if replace && !(changes_binding || environment_changes || directory_changes) {
         blockers.add(
                 code::NOTHING_TO_CHANGE,
@@ -2382,12 +2410,12 @@ pub(crate) async fn prepare_with_pool_access(
             }
             if matches!(target.landing, Landing::Same)
                 && let Answer::Refused(missing) = access
-                    .environment_manage(&mut *conn, person, source.workspace()?.id)
+                    .environment_place(&mut *conn, person, source.workspace()?.id)
                     .await
                     .map_err(EngineError::from)?
             {
                 blockers.lack(
-                    "putting another thread in this environment takes managing it",
+                    "putting another thread in this environment takes using it",
                     missing,
                 );
             }

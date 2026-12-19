@@ -352,6 +352,135 @@ async fn descendant_assignments_keep_membership_group_time_closed_and_move_seman
     assert!(marks(&mut conn, &f, &Focus::default()).await.is_empty());
 }
 
+/// How many rows of the three count tables differ from a count made anew from `participation_entries`, in either
+/// direction: none where the tables are exact.
+async fn counts_off(conn: &mut Conn) -> i64 {
+    sqlx::query_scalar(
+        "WITH timed AS (SELECT c.*,t.time_shift,t.time_bucket FROM participation_entries c
+                         CROSS JOIN LATERAL orch_participation_time_keys(c.expires_at) t),
+              direct AS (SELECT subject_kind,subject_id,object_kind,object_id,time_shift,time_bucket,owner_org,count(*)::bigint total
+                           FROM timed GROUP BY 1,2,3,4,5,6,7),
+              home AS (SELECT subject_kind,subject_id,home_id,time_shift,time_bucket,owner_org,count(*)::bigint total
+                         FROM timed WHERE home_id IS NOT NULL GROUP BY 1,2,3,4,5,6),
+              node AS (SELECT subject_kind,subject_id,a.node_id,p.path[1] scope_root,time_shift,time_bucket,owner_org,count(*)::bigint total
+                         FROM timed c JOIN participation_paths p ON p.node_id=c.home_id AND p.live
+                         CROSS JOIN LATERAL unnest(p.path) a(node_id) GROUP BY 1,2,3,4,5,6,7),
+              kept_direct AS (SELECT subject_kind,subject_id,object_kind,object_id,time_shift,time_bucket,owner_org,total FROM participation_direct_counts),
+              kept_home AS (SELECT subject_kind,subject_id,home_id,time_shift,time_bucket,owner_org,total FROM participation_home_counts),
+              kept_node AS (SELECT subject_kind,subject_id,node_id,scope_root,time_shift,time_bucket,owner_org,total FROM participation_node_counts)
+         SELECT (SELECT count(*) FROM ((TABLE direct EXCEPT ALL TABLE kept_direct) UNION ALL (TABLE kept_direct EXCEPT ALL TABLE direct)) x)
+              + (SELECT count(*) FROM ((TABLE home EXCEPT ALL TABLE kept_home) UNION ALL (TABLE kept_home EXCEPT ALL TABLE home)) x)
+              + (SELECT count(*) FROM ((TABLE node EXCEPT ALL TABLE kept_node) UNION ALL (TABLE kept_node EXCEPT ALL TABLE node)) x)",
+    )
+    .fetch_one(&mut *conn)
+    .await
+    .unwrap()
+}
+
+/// The rows and the sum of the totals of the three count tables, to see that a statement left them alone.
+async fn counts_kept(conn: &mut Conn) -> (i64, i64, i64) {
+    sqlx::query_as(
+        "SELECT (SELECT count(*) FROM participation_entries),
+                (SELECT count(*) FROM participation_direct_counts) + (SELECT count(*) FROM participation_home_counts) + (SELECT count(*) FROM participation_node_counts),
+                (SELECT COALESCE(sum(total),0)::bigint FROM participation_direct_counts) + (SELECT COALESCE(sum(total),0)::bigint FROM participation_home_counts)
+                  + (SELECT COALESCE(sum(total),0)::bigint FROM participation_node_counts)",
+    )
+    .fetch_one(&mut *conn)
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn the_counts_are_exact_however_entries_are_written_and_a_statement_that_changes_nothing_counts_nothing()
+ {
+    let db = TestDb::fresh().await;
+    let mut conn = db.pool.acquire().await.unwrap();
+    let f = fixture(&mut conn).await;
+    let later = f.at.get() + Duration::days(3);
+    // What the fixture itself made is counted exactly before anything is written here.
+    assert_eq!(counts_off(&mut conn).await, 0);
+    let before = counts_kept(&mut conn).await;
+
+    // One entry a statement, as a creation writes them: an owner, a timed reader and a group.
+    let [own, timed, group_grant, group] = std::array::from_fn(|_| new_id());
+    sqlx::query("INSERT INTO permission_entries(id,object_kind,object_id,page,permission,holder_kind,holder_id,source) VALUES($1,'document',$2,'live','access.own','user',$3,'creation')")
+        .bind(own).bind(f.document).bind(f.person).execute(&mut *conn).await.unwrap();
+    sqlx::query("INSERT INTO permission_entries(id,object_kind,object_id,page,permission,holder_kind,holder_id,source,expires_at) VALUES($1,'document',$2,'live','doc.view','user',$3,'page',$4)")
+        .bind(timed).bind(f.document).bind(f.person).bind(later).execute(&mut *conn).await.unwrap();
+    sqlx::query("INSERT INTO permission_entries(id,object_kind,object_id,page,permission,holder_kind,holder_id,source) VALUES($1,'document',$2,'live','doc.view','group',$3,'page')")
+        .bind(group_grant).bind(f.document).bind(group).execute(&mut *conn).await.unwrap();
+    let one_by_one = counts_kept(&mut conn).await;
+    assert_eq!(
+        one_by_one.0,
+        before.0 + 3,
+        "each entry of a person or a group is a participation"
+    );
+    assert!(one_by_one.2 > before.2);
+    assert_eq!(counts_off(&mut conn).await, 0);
+
+    // Statements that change no row leave every count as it stands: they are the common case, since a refresh
+    // deletes nothing and merges nothing for most writes.
+    for nothing in [
+        "UPDATE permission_entries SET note = note WHERE false",
+        "DELETE FROM permission_entries WHERE false",
+        "INSERT INTO permission_entries(id,object_kind,object_id,page,permission,holder_kind,holder_id,source) SELECT gen_random_uuid(),'document',object_id,'live','doc.view','group',gen_random_uuid(),'page' FROM permission_entries WHERE false",
+        "DELETE FROM participation_entries WHERE false",
+        "UPDATE participation_entries SET expires_at = expires_at WHERE false",
+    ] {
+        sqlx::query(nothing).execute(&mut *conn).await.unwrap();
+        assert_eq!(counts_kept(&mut conn).await, one_by_one, "{nothing}");
+    }
+    assert_eq!(counts_off(&mut conn).await, 0);
+
+    // Several entries in one statement count as the same entries would one by one.
+    sqlx::query(
+        "INSERT INTO permission_entries(id,object_kind,object_id,page,permission,holder_kind,holder_id,source,expires_at)
+         SELECT gen_random_uuid(),'document',$1,'live','doc.view','group',gen_random_uuid(),'page',CASE WHEN n % 2 = 0 THEN $2::timestamptz END
+           FROM generate_series(1,5) n",
+    )
+    .bind(f.document)
+    .bind(later)
+    .execute(&mut *conn)
+    .await
+    .unwrap();
+    let together = counts_kept(&mut conn).await;
+    assert_eq!(together.0, one_by_one.0 + 5);
+    assert_eq!(counts_off(&mut conn).await, 0);
+
+    // A deadline moved and a deadline taken away: the counts follow the entry to its new time keys.
+    sqlx::query("UPDATE permission_entries SET expires_at = $2 WHERE id = $1")
+        .bind(timed)
+        .bind(later + Duration::days(30))
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+    assert_eq!(counts_off(&mut conn).await, 0);
+    sqlx::query("UPDATE permission_entries SET expires_at = NULL WHERE object_kind = 'document' AND object_id = $1 AND holder_kind = 'group' AND expires_at IS NOT NULL")
+        .bind(f.document).execute(&mut *conn).await.unwrap();
+    assert_eq!(
+        counts_kept(&mut conn).await.0,
+        together.0,
+        "a moved deadline adds and removes no participation"
+    );
+    assert_eq!(counts_off(&mut conn).await, 0);
+
+    // One entry removed, then the rest together: what was written here is gone from every count.
+    sqlx::query("DELETE FROM permission_entries WHERE id = $1")
+        .bind(group_grant)
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+    assert_eq!(counts_kept(&mut conn).await.0, together.0 - 1);
+    assert_eq!(counts_off(&mut conn).await, 0);
+    sqlx::query("DELETE FROM permission_entries WHERE object_kind = 'document' AND object_id = $1")
+        .bind(f.document)
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+    assert_eq!(counts_kept(&mut conn).await, before);
+    assert_eq!(counts_off(&mut conn).await, 0);
+}
+
 #[tokio::test]
 async fn time_prefixes_are_an_exact_strict_future_cover_including_negative_and_infinite_deadlines()
 {
@@ -594,4 +723,74 @@ async fn selected_provider_marks_match_full_owner_group_and_scope_boundaries() {
         assert_eq!(full, expected);
         assert_eq!(selected, full);
     }
+}
+
+/// Custom and generic plan counts of this connection's prepared summaries statements, summed over their shapes.
+async fn summary_plans(conn: &mut Conn) -> (i64, i64) {
+    let (custom, generic): (Option<i64>, Option<i64>) = sqlx::query_as(
+        "SELECT sum(custom_plans)::bigint, sum(generic_plans)::bigint FROM pg_prepared_statements
+          WHERE statement LIKE '-- Ordinary assignment summaries%'",
+    )
+    .persistent(false)
+    .fetch_one(&mut *conn)
+    .await
+    .unwrap();
+    (custom.unwrap_or(0), generic.unwrap_or(0))
+}
+
+#[tokio::test]
+async fn a_transaction_reads_its_summaries_on_one_plan_with_the_same_answers() {
+    use sqlx::Connection as _;
+    let db = TestDb::fresh().await;
+    let mut conn = db.pool.acquire().await.unwrap();
+    let f = fixture(&mut conn).await;
+    sqlx::query("INSERT INTO subscriptions (user_id,node_id,level,source) VALUES ($1,$2,'important','manual')")
+        .bind(f.person).bind(f.deep).execute(&mut *conn).await.unwrap();
+    access::testing::give_role(
+        &mut conn,
+        f.destination,
+        "user",
+        f.person,
+        "viewer",
+        f.person,
+        None,
+    )
+    .await
+    .unwrap();
+    let closed = Focus {
+        closed: vec![f.branch],
+        ..Focus::default()
+    };
+    // Outside a transaction each call is planned for its own sets, as before.
+    let planned = (
+        marks(&mut conn, &f, &Focus::default()).await,
+        marks(&mut conn, &f, &closed).await,
+    );
+    assert!(!planned.0.is_empty() && planned.0 != planned.1);
+    let (custom, generic) = summary_plans(&mut conn).await;
+    assert!(custom > 0, "the summaries were planned for their sets");
+    let mut tx = conn.begin().await.unwrap();
+    let rounds = 6;
+    for _ in 0..rounds {
+        assert_eq!(marks(&mut tx, &f, &Focus::default()).await, planned.0);
+        assert_eq!(marks(&mut tx, &f, &closed).await, planned.1);
+    }
+    let (custom_after, generic_after) = summary_plans(&mut tx).await;
+    assert_eq!(
+        custom_after, custom,
+        "no summaries call of the transaction is planned again"
+    );
+    assert!(
+        generic_after >= generic + rounds * 2,
+        "every call of the transaction runs on its connection's one plan ({generic} -> {generic_after})"
+    );
+    let mode: String = sqlx::query_scalar("SELECT current_setting('plan_cache_mode')")
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap();
+    assert_eq!(
+        mode, "auto",
+        "the transaction's own statements keep their planning"
+    );
+    tx.rollback().await.unwrap();
 }

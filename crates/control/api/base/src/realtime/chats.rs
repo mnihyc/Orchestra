@@ -60,6 +60,8 @@ use orch_db::audit::Origin;
 
 use orch_db::queries::chats as rows;
 
+use orch_db::queries::feeds;
+
 use orch_realtime_contract::feeds::EventData;
 
 use orch_realtime_contract::feeds::Feed;
@@ -112,9 +114,16 @@ async fn load_for(
 /// node, or as an admin who reads it without being in it (which is told, so
 /// that such a connection is left out of the chat's presence).
 pub(crate) async fn decide(inner: &Inner, user: Id, chat: Id) -> Result<Access, Fail> {
-    let mut conn = inner.db.acquire().await?;
-    if rows::chat(&mut conn, chat).await?.is_none() {
+    let mut conn = inner.conn().await?;
+    let Some(row) = rows::chat(&mut conn, chat).await? else {
         return Ok(Access::NotFound);
+    };
+    // A node's chat goes with its node: the chat of a place that was deleted (or lies in one) ends as `deleted`, as the
+    // place's own feed does. Its settings can no longer be read, and that failure ended the whole connection.
+    if let Some(node) = row.node_id
+        && !feeds::gone_nodes(&mut conn, &[node]).await?.is_empty()
+    {
+        return Ok(Access::Gone);
     }
     Ok(match load_for(inner, &mut conn, user, chat).await? {
         Some((_, loaded)) if loaded.standing.inspects() => Access::Inspecting,
@@ -181,7 +190,7 @@ pub(crate) async fn read(
     after: Seq,
     upto: Seq,
 ) -> Result<Rows, Fail> {
-    let mut conn = orch_db::queries::feeds::begin_reading(&inner.db).await?;
+    let mut conn = inner.begin_reading().await?;
     let Some(principal) = principal_of(inner, &mut conn, person).await? else {
         return Ok(Rows::Revoked);
     };

@@ -202,6 +202,170 @@ async fn provider_health_keeps_late_replacements_expiry_and_exact_time_boundarie
     tx.rollback().await.unwrap();
 }
 
+/// Requests `lo..=hi` of one statement, every column a function of its number and `salt`, so that a statement can be
+/// made again: outcomes (also none), the speed and first-token figures at their edges (none, zero, ordinary, past the
+/// last bucket), hidden reasoning and short streams, many requests at one instant, instants before 1970 and around
+/// 2^56 microseconds, and two providers.
+async fn mixed_requests(conn: &mut Conn, salt: &str, lo: i32, hi: i32, providers: (Id, Id)) {
+    sqlx::query("INSERT INTO usage_events(id,change_seq,at,origin,purpose,scope,counted,org_id,project_id,topic_id,provider_id,model,input_tokens,total_tokens,credits,outcome,first_token_ms,speed_milli,generation_ms,streamed_output_tokens,measurement_states)
+      SELECT md5(s.salt||g.n)::uuid,0,
+        CASE abs(hashtext(s.salt||'a'||g.n))%6
+          WHEN 0 THEN timestamptz '2026-11-01 00:00:00+00'+(abs(hashtext(s.salt||'b'||g.n))%120)*interval '1 second'
+          WHEN 1 THEN timestamptz '2026-11-01 00:00:00+00'+(abs(hashtext(s.salt||'b'||g.n))%7)*interval '1 microsecond'
+          WHEN 2 THEN timestamptz '2019-03-04 05:06:07.123456+00'+(abs(hashtext(s.salt||'b'||g.n))%900000)*interval '1 minute'
+          WHEN 3 THEN timestamptz '1969-12-31 23:59:59.999999+00'-(abs(hashtext(s.salt||'b'||g.n))%5000)*interval '1 microsecond'
+          WHEN 4 THEN to_timestamp(0)+((1::bigint<<56)-3+(abs(hashtext(s.salt||'b'||g.n))%7))*interval '1 microsecond'
+          ELSE timestamptz '2026-11-01 00:00:00+00'+(abs(hashtext(s.salt||'b'||g.n))%86400)*interval '1 second' END,
+        'forwarder','turn','request',false,md5('org')::uuid,md5('project')::uuid,md5('topic')::uuid,
+        CASE WHEN abs(hashtext(s.salt||'p'||g.n))%4=0 THEN $3 ELSE $2 END,'m',8000,10000,0,
+        CASE abs(hashtext(s.salt||'o'||g.n))%9 WHEN 0 THEN NULL WHEN 1 THEN 'provider_busy' WHEN 2 THEN 'rate_limited' WHEN 3 THEN 'failed'
+          WHEN 4 THEN 'cancelled' WHEN 5 THEN 'some_other_code' ELSE 'done' END,
+        CASE abs(hashtext(s.salt||'f'||g.n))%7 WHEN 0 THEN NULL WHEN 1 THEN 0 WHEN 2 THEN 1 WHEN 3 THEN 5000000 ELSE 20+abs(hashtext(s.salt||'g'||g.n))%4000 END,
+        CASE abs(hashtext(s.salt||'s'||g.n))%7 WHEN 0 THEN NULL WHEN 1 THEN 0 WHEN 2 THEN 1 WHEN 3 THEN 2000000000 ELSE 500+abs(hashtext(s.salt||'t'||g.n))%90000 END,
+        CASE abs(hashtext(s.salt||'m'||g.n))%4 WHEN 0 THEN NULL ELSE abs(hashtext(s.salt||'n'||g.n))%9000 END,
+        CASE abs(hashtext(s.salt||'k'||g.n))%4 WHEN 0 THEN NULL ELSE abs(hashtext(s.salt||'l'||g.n))%500 END,
+        CASE abs(hashtext(s.salt||'r'||g.n))%8 WHEN 0 THEN '{\"reasoning_hidden\":true}'::jsonb WHEN 1 THEN '{\"reasoning_hidden\":false}'::jsonb
+          WHEN 2 THEN '{\"speed_milli\":{\"state\":\"empty\"}}'::jsonb WHEN 3 THEN '{\"speed_milli\":{\"state\":\"measured\"}}'::jsonb
+          WHEN 4 THEN '{\"reasoning_hidden\":true,\"speed_milli\":{\"state\":\"empty\"}}'::jsonb ELSE '{}'::jsonb END
+      FROM (SELECT $1::text AS salt) s, generate_series($4::int,$5::int) g(n)")
+        .bind(salt).bind(providers.0).bind(providers.1).bind(lo).bind(hi)
+        .execute(conn).await.unwrap();
+}
+
+/// Both providers' health over the whole span of the ledger, and over three narrow spans (a cluster of instants, the
+/// instants before 1970, those around 2^56 microseconds) is the ledger's own.
+async fn same_health_everywhere(conn: &mut Conn, providers: (Id, Id)) {
+    let at = |y, m, d| Utc.with_ymd_and_hms(y, m, d, 0, 0, 0).unwrap();
+    let boundary = DateTime::<Utc>::from_timestamp_micros(1_i64 << 56).unwrap();
+    for provider in [providers.0, providers.1] {
+        for (from, until) in [
+            (at(1900, 1, 1), at(4400, 1, 1)),
+            (at(2026, 11, 1), at(2026, 11, 1) + Duration::seconds(120)),
+            (at(1969, 12, 31), at(1970, 1, 1)),
+            (
+                boundary - Duration::microseconds(4),
+                boundary + Duration::microseconds(5),
+            ),
+        ] {
+            same_health_window(conn, provider, from, until).await;
+        }
+    }
+}
+
+/// The first half of a history: statements of a thousand, of one, of seven and of fifty requests, and one of none.
+async fn requests_in_statements(conn: &mut Conn, providers: (Id, Id)) {
+    mixed_requests(conn, "thousand", 1, 1000, providers).await;
+    for i in 1..=40 {
+        mixed_requests(conn, &format!("single-{i}"), i, i, providers).await;
+    }
+    mixed_requests(conn, "seven", 1, 7, providers).await;
+    mixed_requests(conn, "fifty", 1, 50, providers).await;
+    mixed_requests(conn, "none", 1, 0, providers).await;
+}
+
+/// The second half: updates of every figure the fold reads (and one of figures it does not), deletes, a provider
+/// emptied, and requests written again into the nodes that are left at zero. Health is the ledger's after each.
+async fn requests_changed(conn: &mut Conn, providers: (Id, Id)) {
+    for change in [
+        "UPDATE usage_events SET outcome='failed' WHERE id IN (SELECT id FROM usage_events WHERE outcome='done' ORDER BY id LIMIT 40)",
+        "UPDATE usage_events SET first_token_ms=first_token_ms+17,speed_milli=speed_milli+1000 WHERE id IN (SELECT id FROM usage_events WHERE speed_milli IS NOT NULL AND first_token_ms IS NOT NULL ORDER BY id LIMIT 40)",
+        "UPDATE usage_events SET at=at+interval '3 days' WHERE id IN (SELECT id FROM usage_events ORDER BY id DESC LIMIT 40)",
+        "UPDATE usage_events SET provider_id=$1 WHERE id IN (SELECT id FROM usage_events WHERE provider_id=$2 ORDER BY id LIMIT 40)",
+        "UPDATE usage_events SET measurement_states='{\"reasoning_hidden\":true,\"speed_milli\":{\"state\":\"empty\"}}'::jsonb WHERE id IN (SELECT id FROM usage_events ORDER BY id LIMIT 40)",
+        "UPDATE usage_events SET outcome=NULL WHERE id IN (SELECT id FROM usage_events WHERE outcome IS NOT NULL ORDER BY id LIMIT 25)",
+        "UPDATE usage_events SET outcome='done' WHERE id IN (SELECT id FROM usage_events WHERE outcome IS NULL ORDER BY id LIMIT 10)",
+        "UPDATE usage_events SET model='other',input_tokens=input_tokens+1",
+        "DELETE FROM usage_events WHERE id IN (SELECT id FROM usage_events ORDER BY id LIMIT 100)",
+        "DELETE FROM usage_events WHERE provider_id=$1",
+    ] {
+        let query = sqlx::query(change);
+        let query = if change.contains("$2") {
+            query.bind(providers.1).bind(providers.0)
+        } else if change.contains("$1") {
+            query.bind(providers.1)
+        } else {
+            query
+        };
+        query.execute(&mut *conn).await.unwrap();
+        same_health_everywhere(conn, providers).await;
+    }
+    mixed_requests(conn, "again", 1, 300, providers).await;
+    same_health_everywhere(conn, providers).await;
+}
+
+#[tokio::test]
+async fn provider_health_of_mixed_statements_updates_and_deletes_is_the_ledgers_in_every_node() {
+    let (_fixture, db) = world().await;
+    let mut tx = db.begin().await.unwrap();
+    let providers = (new_id(), new_id());
+    requests_in_statements(&mut tx, providers).await;
+    same_health_everywhere(&mut tx, providers).await;
+    requests_changed(&mut tx, providers).await;
+    tx.rollback().await.unwrap();
+}
+
+/// The text of `migrations/<file>` from the line that starts with `from` to the line that starts with `to`.
+fn migration_part(file: &str, from: &str, to: &str) -> String {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../migrations")
+        .join(file);
+    let text = std::fs::read_to_string(path).expect("the migration is shipped");
+    let start = text.find(from).expect("the part starts here");
+    let end = start + text[start..].find(to).expect("the part ends here");
+    text[start..end].to_string()
+}
+
+#[tokio::test]
+async fn the_update_of_the_health_fold_leaves_the_tree_of_a_ledger_with_rows_as_it_is_and_keeps_it_the_ledgers()
+ {
+    let (_fixture, db) = world().await;
+    let mut tx = db.begin().await.unwrap();
+    // The fold as 0014 shipped it, put back over the schema of now.
+    for (from, to) in [
+        (
+            "CREATE FUNCTION usage_health_add(",
+            "CREATE AGGREGATE usage_health_merge",
+        ),
+        (
+            "CREATE FUNCTION usage_health_changed(",
+            "CREATE TRIGGER usage_health_changed",
+        ),
+        (
+            "CREATE FUNCTION usage_health_inserted(",
+            "CREATE TRIGGER usage_health_inserted",
+        ),
+    ] {
+        let shipped = migration_part("0014_usage.sql", from, to).replacen(
+            "CREATE FUNCTION",
+            "CREATE OR REPLACE FUNCTION",
+            1,
+        );
+        sqlx::raw_sql(sqlx::AssertSqlSafe(shipped))
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+    }
+    let providers = (new_id(), new_id());
+    requests_in_statements(&mut tx, providers).await;
+    same_health_everywhere(&mut tx, providers).await;
+    let tree = "SELECT provider_id,level,prefix,totals FROM usage_health_tree ORDER BY 1,2,3";
+    let before: Vec<(Id, i16, i64, Json)> = sqlx::query_as(tree).fetch_all(&mut *tx).await.unwrap();
+    assert!(before.len() > 1000, "the ledger has made a tree to keep");
+    let update = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../migrations/0026_provider_health_fold.sql"),
+    )
+    .expect("the update is shipped");
+    sqlx::raw_sql(sqlx::AssertSqlSafe(update))
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    let after: Vec<(Id, i16, i64, Json)> = sqlx::query_as(tree).fetch_all(&mut *tx).await.unwrap();
+    assert_eq!(before, after, "the update changes no node");
+    requests_changed(&mut tx, providers).await;
+    tx.rollback().await.unwrap();
+}
+
 /// A small deterministic source of choices, so that a failing ledger can be made again.
 struct Dice(u64);
 

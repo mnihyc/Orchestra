@@ -129,7 +129,7 @@ impl Shared {
 
 /// Whether `user` may follow the document: whoever may read it.
 pub(crate) async fn decide(inner: &Inner, user: Id, document: Id) -> Result<Access, Fail> {
-    let mut conn = inner.db.acquire().await?;
+    let mut conn = inner.conn().await?;
     if rows::get(&mut conn, document).await?.is_none() {
         return Ok(Access::NotFound);
     }
@@ -191,7 +191,7 @@ pub(crate) async fn head(
 
 /// Reads the rows in `(after, upto]`, as the document's own request returns them.
 async fn load(inner: &Inner, document: Id, after: Seq, upto: Seq) -> Result<Shared, Fail> {
-    let mut conn = inner.db.acquire().await?;
+    let mut conn = inner.conn().await?;
     let Some(row) = rows::get(&mut conn, document)
         .await?
         .filter(|row| row.deleted_at.is_none())
@@ -266,7 +266,7 @@ pub(crate) async fn read(
     let Some(highest) = shared.highest else {
         return Ok(Rows::Nothing);
     };
-    let mut conn = orch_db::queries::feeds::begin_reading(&inner.db).await?;
+    let mut conn = inner.begin_reading().await?;
     let Some(principal) = principal_of(inner, &mut conn, person).await? else {
         return Ok(Rows::Revoked);
     };

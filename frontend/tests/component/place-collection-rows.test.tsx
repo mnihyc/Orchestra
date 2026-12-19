@@ -26,9 +26,11 @@ vi.mock('@/features/navigation/places', async (original) => ({ ...await original
   PlaceLink: ({ place, children, className }: { place: { id: string }; children: ReactNode; className?: string }) =>
     <a href={`/project/${place.id}`} className={className}>{children}</a>,
 }));
+// The cards read the rows under their project from the tree the page holds: here the team's whole tree, held already.
 vi.mock('@/realtime/stores/tree', async (original) => ({ ...await original<object>(), useOrgTree: () => ({
   nodes: new Map(acmeTree().map((node) => [node.id, node])), loaded: true, error: null,
-}) }));
+}), useRowsBelow: () => new Map(acmeTree().map((node) => [node.id, node])) }));
+vi.mock('@/realtime/live', async (original) => ({ ...await original<object>(), useTreeBelow: () => ({ loaded: true, complete: true, error: null }) }));
 vi.mock('@/features/topic/TagPicker', () => ({ TagPicker: () => null }));
 const base = org(ACME.research, 'acme.research', 'Research', userRef(me(1, 'ada', 'Ada')), {
   parent_id: ACME.org, description: 'The full research description is available on request.', member_count: 0,

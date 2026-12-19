@@ -88,9 +88,20 @@ async fn logical_open_stays_lazy_and_warm_reads_actual_control_facts_without_mod
         "observation cannot manufacture a missing native session"
     );
     adapter.warm_session(thread).await.unwrap();
-    let rows = collect_through(&mut events, "item.completed", WAIT)
+    let mut rows = collect_through(&mut events, "item.completed", WAIT)
         .await
         .unwrap();
+    // The opening's own report of the tool configuration (b06b3b61e7) comes before the readback.
+    while rows
+        .last()
+        .is_some_and(|row| row.body["payload"]["data"]["change"] == "mcp_configuration")
+    {
+        rows.extend(
+            collect_through(&mut events, "item.completed", WAIT)
+                .await
+                .unwrap(),
+        );
+    }
     scripts.completed().await;
     let marker = &rows.last().unwrap().body["payload"]["data"];
     assert_eq!(marker["change"], "managed_settings_readback");

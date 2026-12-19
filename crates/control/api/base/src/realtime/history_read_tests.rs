@@ -1485,6 +1485,23 @@ async fn socket_request_cards_share_the_row_cut_and_never_share_another_readers_
         .await?,
     )?;
     assert!(!card(data(&viewer)?).ok_or("viewer card absent")?.can_decide);
+    // The owner takes the same frame through the same cache: what the cache holds of the viewer's read is the rows,
+    // never the viewer's card.
+    let owner = frame(
+        authenticated_socket_rows(
+            &scene,
+            &inner,
+            (scene.ada.id(), &scene.ada.token),
+            thread,
+            0,
+            waiting.seq,
+            &mut cache,
+        )
+        .await?,
+    )?;
+    assert!(card(data(&owner)?).ok_or("owner card absent")?.can_decide);
+    // A reader that reads its rows itself (the cut is paused after them) is given the card of that cut.
+    let mut own_rows = Cache::default();
     let decide = async {
         let answer = scene
             .rig
@@ -1512,7 +1529,7 @@ async fn socket_request_cards_share_the_row_cut_and_never_share_another_readers_
             thread,
             0,
             waiting.seq,
-            &mut cache,
+            &mut own_rows,
         ),
         decide,
     )

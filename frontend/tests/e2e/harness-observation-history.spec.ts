@@ -26,6 +26,11 @@ for(const locale of ['en','zh-CN'] as const)for(const theme of ['light','dark'] 
   await page.goto('/org/acme');
   await page.getByRole('tab',{name:/Main thread/}).first().click();
   await expect(page).toHaveURL(new RegExp(`/thread/${ACME.mainThread}$`));
+  // A report of the program that needs nothing of the reader is one of its status lines, read under Diagnostics.
+  // The reading control stays in the head at full width only (it folds into the head's menu where the head is narrower).
+  await page.setViewportSize({width:1440,height:900});
+  await page.locator('[data-thread-header] [data-thread-detail]').getByRole('combobox').click();
+  await page.getByRole('option',{name:locale==='en'?'Diagnostics':'诊断',exact:true}).click();
   for(const width of [1440,400]){
     await page.setViewportSize({width,height:900});
     await expect(page.getByText(words[locale].approval,{exact:true})).toBeVisible();

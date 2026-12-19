@@ -12,7 +12,7 @@ import { applyChanges } from '@/api/acts';
 import { AddModelDialog, ModelEditorDialog } from '@/features/resources/providers/ModelEditor';
 import { ProviderModels } from '@/features/resources/providers/Models';
 import { ProviderSetupNotice } from '@/features/resources/providers/SetupNotice';
-import type { ProviderModelPage,ModelParameters,ModelSuggestion,Provider,ProviderModel,ProviderModelSuggestionAcceptReply } from '@/generated/api-types';
+import type { ProviderModelPage,ModelParameters,ModelSuggestion,Provider,ProviderModel,ProviderModelSuggestionAcceptReply,ProviderModelAdded } from '@/generated/api-types';
 import { i18n,setLocale } from '@/i18n';
 import { formatNumber } from '@/lib/format';
 import { listUpstreamModels,planProvider,SOURCE_DESCRIPTOR } from '../unit/provider-plan-fixtures';
@@ -91,9 +91,9 @@ for(const locale of ['en','zh-CN'] as const)for(const theme of ['light','dark'])
   const added:ProviderModel[]=LISTED.map((proposal)=>({...MODEL_ESTIMATE,id:proposal.model_name,model_name:proposal.model_name,
     display_name:proposal.display_name,parameters:proposal.parameters,groups:[],enabled:true,source:'suggested'}));
   const ready={...initial,status:'ready' as const,status_detail:null,models:added};
-  const reply:ProviderModelSuggestionAcceptReply={added,provider:ready};
+  const reply:ProviderModelSuggestionAcceptReply={added:added.map((model)=>({id:model.id,model_name:model.model_name,display_name:model.display_name,enabled:model.enabled})),provider:ready};
   let finish:(()=>Promise<void>)|undefined;
-  vi.mocked(acceptSuggestions).mockImplementation((id,names)=>new Promise<ProviderModel[]>((resolve)=>{
+  vi.mocked(acceptSuggestions).mockImplementation((id,names)=>new Promise<ProviderModelAdded[]>((resolve)=>{
     finish=async()=>{
       await applyChanges(answerChanges({method:'POST',path:'/providers/{id}/models/suggestions/accept',input:{model_names:names},answer:reply},
         (part)=>part==='id'?id:'',[{key:['provider'],id}]),client);
@@ -107,6 +107,10 @@ for(const locale of ['en','zh-CN'] as const)for(const theme of ['light','dark'])
   await user.click(screen.getByRole('button',{name:i18n.t('providers.models.addAll')}));
   expect(acceptSuggestions).toHaveBeenCalledExactlyOnceWith(initial.id,['gpu-small','gpu-large']);
   expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  // While the request is out the button that was pressed shows the wait; the other one only stands still.
+  expect(screen.getByRole('button',{name:i18n.t('providers.models.addAll')})).toHaveAttribute('aria-busy','true');
+  const selected=screen.getByRole('button',{name:i18n.t('providers.models.addSelected')});
+  expect(selected).not.toHaveAttribute('aria-busy');expect(selected).toBeDisabled();
   const acknowledge=finish;if(acknowledge===undefined)throw new Error('model acceptance was not issued');
   await act(async()=>{await acknowledge();});
   await waitFor(()=>expect(screen.queryByRole('button',{name:i18n.t('providers.models.addAll')})).not.toBeInTheDocument());

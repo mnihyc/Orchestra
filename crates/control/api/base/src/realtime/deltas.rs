@@ -97,6 +97,58 @@ pub struct Tag {
     pub generation: u64,
 }
 
+/// Why a subscription was told to read again. Each is counted (`orch_ws_resyncs_total`, by `cause` and `reason`), so
+/// that a reader that fell behind is told apart from one whose authority moved: the first is the load of a slow
+/// socket or a busy feed, the second is what was decided about who may read what.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ResyncCause {
+    /// More rows changed than one frame holds.
+    TooManyRows,
+    /// The rows of one frame are larger than the connection's whole queue.
+    FrameTooLarge,
+    /// The connection's queue passed its limit and what waited in it was dropped.
+    QueueShed,
+    /// The authority of the subscription moved after what it holds was sent.
+    AuthorityMoved,
+    /// The projection of the thread that the subscription follows changed.
+    ProjectionChanged,
+    /// A transient feed has only a signal to give.
+    Transient,
+}
+
+impl ResyncCause {
+    /// The class of the cause: `fell_behind`, `authority_moved`, `projection_changed` or `transient`.
+    pub(crate) fn cause(self) -> &'static str {
+        match self {
+            Self::TooManyRows | Self::FrameTooLarge | Self::QueueShed => "fell_behind",
+            Self::AuthorityMoved => "authority_moved",
+            Self::ProjectionChanged => "projection_changed",
+            Self::Transient => "transient",
+        }
+    }
+
+    /// What exactly happened.
+    pub(crate) fn reason(self) -> &'static str {
+        match self {
+            Self::TooManyRows => "too_many_rows",
+            Self::FrameTooLarge => "frame_too_large",
+            Self::QueueShed => "queue_shed",
+            Self::AuthorityMoved => "authority_moved",
+            Self::ProjectionChanged => "projection_changed",
+            Self::Transient => "transient",
+        }
+    }
+
+    pub(crate) fn count(self) {
+        metrics::counter!(
+            "orch_ws_resyncs_total",
+            "cause" => self.cause(),
+            "reason" => self.reason()
+        )
+        .increment(1);
+    }
+}
+
 /// What a row that is queued holds of one growing field of one item.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Held {
@@ -375,11 +427,13 @@ impl Outbox {
         self.after_push(&mut queue);
     }
 
-    pub(crate) fn push_resync(&self, tag: Tag, text: String) {
+    /// Queues the word that a subscription is to read again, and counts why.
+    pub(crate) fn push_resync(&self, tag: Tag, text: String, cause: ResyncCause) {
         let mut queue = lock(&self.queue);
         if queue.closing.is_some() {
             return;
         }
+        cause.count();
         let size = bytes_of(&text);
         queue.push(tag, size, What::Resync(text));
         self.after_push(&mut queue);
@@ -649,6 +703,7 @@ impl Outbox {
             })
             .encode()
             {
+                ResyncCause::QueueShed.count();
                 let size = bytes_of(&text);
                 queue.push(Tag { id, generation }, size, What::Resync(text));
             }
@@ -948,23 +1003,26 @@ impl Inner {
                 }
                 // Growing text has the same per-reader identity/authority boundary as a
                 // stored sync frame; its shared text is never a shared access decision.
-                let Some(_identity) = crate::realtime::watches::delivery_guard(
-                    &self,
-                    sub.connection(),
-                )
-                .await
-                .unwrap_or_else(|error| {
-                    tracing::warn!(%error, "growing text could not pin its reader's identity");
-                    None
-                }) else {
+                // The guard and the epoch are asked of the database in turn: on one connection.
+                let Some(current_epoch) = self
+                    .lending(async {
+                        crate::realtime::watches::delivery_guard(&self, sub.connection())
+                            .await
+                            .unwrap_or_else(|error| {
+                                tracing::warn!(%error, "growing text could not pin its reader's identity");
+                                None
+                            })?;
+                        match crate::realtime::sync::read_epoch(&self).await {
+                            Ok(epoch) => Some(epoch),
+                            Err(error) => {
+                                tracing::warn!(%error, "growing text could not read current authority");
+                                None
+                            }
+                        }
+                    })
+                    .await
+                else {
                     continue;
-                };
-                let current_epoch = match crate::realtime::sync::read_epoch(&self).await {
-                    Ok(epoch) => epoch,
-                    Err(error) => {
-                        tracing::warn!(%error, "growing text could not read current authority");
-                        continue;
-                    }
                 };
                 if sub.decided() != current_epoch {
                     // The epoch moved since this subscriber's access was decided:
@@ -1425,6 +1483,38 @@ pub mod tests {
     pub fn __api_run_what_an_ended_subscription_left_in_the_queue_is_taken_out_and_the_others_are_not()
      {
         self::what_an_ended_subscription_left_in_the_queue_is_taken_out_and_the_others_are_not()
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    fn a_resync_is_counted_as_a_reader_that_fell_behind_or_one_whose_authority_moved() {
+        for behind in [
+            ResyncCause::TooManyRows,
+            ResyncCause::FrameTooLarge,
+            ResyncCause::QueueShed,
+        ] {
+            assert_eq!(behind.cause(), "fell_behind", "{behind:?}");
+        }
+        assert_eq!(ResyncCause::AuthorityMoved.cause(), "authority_moved");
+        assert_eq!(ResyncCause::ProjectionChanged.cause(), "projection_changed");
+        assert_eq!(ResyncCause::Transient.cause(), "transient");
+        let reasons: std::collections::HashSet<_> = [
+            ResyncCause::TooManyRows,
+            ResyncCause::FrameTooLarge,
+            ResyncCause::QueueShed,
+            ResyncCause::AuthorityMoved,
+            ResyncCause::ProjectionChanged,
+            ResyncCause::Transient,
+        ]
+        .into_iter()
+        .map(ResyncCause::reason)
+        .collect();
+        assert_eq!(reasons.len(), 6, "each reason is its own count");
+    }
+    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
+    pub fn __api_run_a_resync_is_counted_as_a_reader_that_fell_behind_or_one_whose_authority_moved()
+    {
+        self::a_resync_is_counted_as_a_reader_that_fell_behind_or_one_whose_authority_moved()
     }
 
     #[cfg(any(test, feature = "test-support"))]

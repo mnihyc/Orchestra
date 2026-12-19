@@ -1280,7 +1280,7 @@ where
 {
     Box::pin(async move {
         let ctx = ctx.for_read_preparation();
-        let mut tx = if matches!(ctx.route.name, "ThreadOpeningGet" | "OrgTreeGet") {
+        let mut tx = if ctx.page_part() {
             ctx.page_read_snapshot().await?
         } else {
             ctx.app.db.begin_snapshot().await?

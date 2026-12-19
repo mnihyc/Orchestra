@@ -84,7 +84,7 @@ async fn reading_of(
 
 /// Whether `user` may follow the environment's feed.
 pub(crate) async fn decide(inner: &Inner, user: Id, environment: Id) -> Result<Access, Fail> {
-    let mut conn = inner.db.acquire().await?;
+    let mut conn = inner.conn().await?;
     if feeds::environment_seqs(&mut conn, &[environment])
         .await?
         .is_empty()
@@ -146,7 +146,7 @@ pub(crate) async fn read(
     let Some(app) = inner.app() else {
         return Ok(Rows::Nothing);
     };
-    let mut conn = feeds::begin_reading(&inner.db).await?;
+    let mut conn = inner.begin_reading().await?;
     let Some((principal, authed)) =
         super::subscriptions::reader_of(inner, &mut conn, person).await?
     else {

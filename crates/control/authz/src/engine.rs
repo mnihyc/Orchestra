@@ -585,6 +585,10 @@ impl Store {
         pages: &[PageRef],
         permissions: &[Permission],
     ) -> Result<Self, Error> {
+        // No page has no rows or entries, whatever is asked of it.
+        if pages.is_empty() {
+            return Ok(Self::default());
+        }
         if let Some(store) = crate::read_facts::stored(conn, pages, permissions) {
             return Ok(store);
         }

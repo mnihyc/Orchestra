@@ -639,6 +639,8 @@ mod incoming;
 #[path = "key_reads.rs"]
 pub mod key_reads;
 
+mod lending;
+
 #[cfg(any(test, feature = "test-support"))]
 #[path = "epoch_handoff_tests.rs"]
 pub mod epoch_handoff_tests;

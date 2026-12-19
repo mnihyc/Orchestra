@@ -1900,6 +1900,7 @@ async fn a_runtime_is_not_stopped_by_hand_while_a_turn_runs_on_it_unless_the_req
                 agent_id: s.on.agent,
                 provider_id: provider,
                 arrangement: None,
+                pool_id: None,
             }),
             model: Some(MODEL.to_owned()),
             environment: Some(EnvironmentChoice::Use(s.on.environment)),

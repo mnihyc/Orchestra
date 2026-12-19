@@ -2,8 +2,10 @@
 //!
 //! A thread's feed carries its segments, turns, inputs and items as the
 //! thread's own request for them (`GET /threads/{id}/sync`) returns them: the
-//! rows and caller-specific thread view are read on one snapshot for each credential.
+//! rows and caller-specific thread view are read on a snapshot for each credential.
 //! The announcement wakes that reader; its actual snapshot head is the delivered cut.
+//! The rows of one frame are read once for the readers that take it (`SharedRows`); each reader's own parts
+//! (the thread itself, prompt summaries, decisions) are read on a snapshot of that reader's.
 //! The thread itself is added when its own row moved in that range.
 //!
 //! Who may follow it is `thread.view`; for a side thread, on the thread it was
@@ -83,8 +85,9 @@ pub struct ReadScope {
     pub(crate) revision: Option<i64>,
 }
 
-/// One reader's row cut; it is never reused across credentials or snapshots.
-#[derive(Debug)]
+/// One cut of a thread's rows. Nothing in it is of anybody's own view: every reader of the same cut is given its
+/// own copy, and adds what only they see (their prompt summaries, the thread as they read it, their decisions).
+#[derive(Debug, Clone)]
 struct Snapshot {
     retained_inputs: Vec<orch_api_contract::threads::RetainedInput>,
     retained_inputs_next: Vec<orch_api_contract::threads::RetainedInputContinuation>,
@@ -185,7 +188,7 @@ pub(crate) async fn live_items(
     expected: &ThreadContinuationProjection,
     items: &[Id],
 ) -> Result<Option<Vec<Id>>, Fail> {
-    let mut tx = feeds::begin_reading(&inner.db).await?;
+    let mut tx = inner.begin_reading().await?;
     let Some(projection) =
         continuation_rows::projection(&mut tx, thread, scope.continuation).await?
     else {
@@ -210,7 +213,7 @@ pub(crate) async fn live_items(
 
 /// Whether `user` may follow the thread.
 pub(crate) async fn decide(inner: &Inner, user: Id, thread: Id) -> Result<Access, Fail> {
-    let mut conn = inner.db.acquire().await?;
+    let mut conn = inner.conn().await?;
     let Some(row) = threads::thread(&mut conn, thread).await? else {
         return Ok(Access::NotFound);
     };
@@ -373,23 +376,37 @@ pub(crate) async fn read(
     .await
 }
 
-pub(crate) async fn read_scoped(
+/// The rows of a thread's frame, before anybody's own view of them: what every subscriber that takes the same
+/// frame (the same thread, the same cursor and the same selected continuation) is given.
+#[derive(Debug)]
+pub(crate) struct SharedRows {
+    snapshot: Snapshot,
+    /// The items whose prompt changed in the range.
+    changed: Vec<Id>,
+}
+
+/// What reading a frame's shared rows found.
+enum Cut {
+    Gone,
+    ProjectionChanged,
+    TooMany,
+    Rows(Arc<SharedRows>),
+}
+
+/// Reads a frame's rows once, on `tx`: the thread's rows after `after` and the items whose prompt changed.
+async fn read_shared(
     inner: &Arc<Inner>,
-    person: Id,
+    tx: &mut Conn,
     thread: Id,
     after: Seq,
     upto: Seq,
-    _cache: &mut Cache,
     scope: ReadScope,
-) -> Result<Rows, Fail> {
-    // Personalized rows and authority share one cut. Do not reuse another credential's
-    // snapshot, even when its user and numeric cursor happen to match.
-    let mut tx = feeds::begin_reading(&inner.db).await?;
-    let mut snapshot = load(inner, &mut tx, thread, after, scope).await?;
+) -> Result<Cut, Fail> {
+    let snapshot = load(inner, tx, thread, after, scope).await?;
     #[cfg(any(test, feature = "test-support"))]
     super::history_read_tests::pause(super::history_read_tests::Cut::SocketRows).await;
     if snapshot.gone {
-        return Ok(Rows::Gone);
+        return Ok(Cut::Gone);
     }
     if snapshot.projection.as_ref().is_some_and(|projection| {
         scope
@@ -399,17 +416,17 @@ pub(crate) async fn read_scoped(
                 && projection.follows_active
                 && projection.execution_revision > 1
     }) {
-        return Ok(Rows::ProjectionChanged);
+        return Ok(Cut::ProjectionChanged);
     }
     if !snapshot.complete || snapshot.seq < upto {
-        return Ok(Rows::TooMany);
+        return Ok(Cut::TooMany);
     }
     let projection = snapshot
         .projection
         .as_ref()
         .ok_or_else(|| Fail::other("The thread read has no projection identity."))?;
     let changed = orch_engine::continuations::projection::changed_ids(
-        &mut tx,
+        tx,
         thread,
         projection.viewed_continuation_id,
         Some(after),
@@ -418,8 +435,58 @@ pub(crate) async fn read_scoped(
     .await
     .map_err(Fail::other)?;
     if i64::try_from(changed.len()).unwrap_or(i64::MAX) > THREAD_SYNC_MAX_CHANGES {
-        return Ok(Rows::TooMany);
+        return Ok(Cut::TooMany);
     }
+    Ok(Cut::Rows(Arc::new(SharedRows { snapshot, changed })))
+}
+
+pub(crate) async fn read_scoped(
+    inner: &Arc<Inner>,
+    person: Id,
+    thread: Id,
+    after: Seq,
+    upto: Seq,
+    cache: &mut Cache,
+    scope: ReadScope,
+) -> Result<Rows, Fail> {
+    // The rows of the frame are of nobody's own: they are read once for the subscribers that take the same frame,
+    // and each subscriber's own parts (its prompt summaries, the thread as it reads it, its decisions) are read in
+    // a snapshot of its own, after the authority of that subscriber was decided. A reader that is the first of
+    // them reads the rows in that same snapshot.
+    let mut tx = inner.begin_reading().await?;
+    let key = (thread, after, scope.continuation, scope.revision);
+    // Rows read for an earlier subscriber are used only while they are still the head at this subscriber's own cut:
+    // nothing was stamped on the thread since, so what is added to them below is of the same commit and a frame
+    // never holds two (the first statement of the snapshot is this question).
+    let earlier = match cache
+        .threads
+        .get(&key)
+        .filter(|shared| shared.snapshot.seq >= upto)
+    {
+        Some(shared) => {
+            let head = sequences::current(&mut tx, thread).await?;
+            (head == Some(shared.snapshot.seq)).then(|| Arc::clone(shared))
+        }
+        None => None,
+    };
+    let shared = match earlier {
+        Some(shared) => shared,
+        None => match read_shared(inner, &mut tx, thread, after, upto, scope).await? {
+            Cut::Rows(shared) => {
+                cache.threads.insert(key, Arc::clone(&shared));
+                shared
+            }
+            Cut::Gone => return Ok(Rows::Gone),
+            Cut::ProjectionChanged => return Ok(Rows::ProjectionChanged),
+            Cut::TooMany => return Ok(Rows::TooMany),
+        },
+    };
+    let mut snapshot = shared.snapshot.clone();
+    let projection = snapshot
+        .projection
+        .as_ref()
+        .ok_or_else(|| Fail::other("The thread read has no projection identity."))?;
+    let changed = shared.changed.clone();
     let mut ids = orch_engine::continuations::projection::item_inputs(&snapshot.items);
     ids.extend(changed);
     let state_changed = snapshot.state_stamp > after;

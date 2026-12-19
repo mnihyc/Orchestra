@@ -369,17 +369,20 @@ orch_api_base::__api_bind_446c263a3e!();
 /// Every key valid at or below the node, as it holds there.
 pub(crate) async fn setting_list(ctx: Ctx, (): (), (): ()) -> ApiResult<Vec<api::ResolvedSetting>> {
     let id = ctx.id("id")?;
-    let mut conn = ctx.app.db.acquire().await?;
-    let principal = authorization::principal(&ctx, &mut conn).await?;
-    let prepared = readers::prepare_settings(&mut conn, &principal, id).await?;
-    readers::show_settings(
-        &ctx,
-        &mut conn,
-        &principal,
-        &prepared,
-        &NameBounds::default(),
-    )
-    .await
+    // The list is only read: the places above the node and the settings they hold are read once on this snapshot, however
+    // many settings and names ask for them.
+    let mut tx = ctx.page_read_snapshot().await?;
+    let ctx = &ctx;
+    let shown = orch_authz::read_facts::scope(&mut tx, |conn| {
+        Box::pin(async move {
+            let principal = authorization::principal(ctx, conn).await?;
+            let prepared = readers::prepare_settings(conn, &principal, id).await?;
+            readers::show_settings(ctx, conn, &principal, &prepared, &NameBounds::default()).await
+        })
+    })
+    .await?;
+    tx.commit().await.map_err(orch_db::DbError::from)?;
+    Ok(shown)
 }
 
 /// A bound thread uses its own profile. Unbound scopes use profiles the ordinary resource
@@ -451,15 +454,6 @@ pub(crate) async fn add_mode_choices(
             .await
             .map_err(ApiError::internal)?
             .unwrap_or_default();
-    let environment = match &thread {
-        Some(thread) => thread.environment_id,
-        None => match node {
-            Some(node) => orch_settings::get::<Id>(conn, Place::Node(node), keys::ENV_DEFAULT_ID)
-                .await
-                .map_err(ApiError::internal)?,
-            None => None,
-        },
-    };
     let mut models = Vec::new();
     let mut review_binding: Option<(orch_agent_contract::credentials::CredentialPath, String)> =
         None;
@@ -518,8 +512,6 @@ pub(crate) async fn add_mode_choices(
             .app
             .engine
             .approval_choices_with_binding(
-                conn,
-                environment,
                 &descriptor,
                 &allowed,
                 &models,
@@ -532,7 +524,6 @@ pub(crate) async fn add_mode_choices(
                     })
                     .map(|(path, model)| (*path, model.as_str())),
             )
-            .await
             .map_err(ApiError::internal)?
         {
             if choice.available {
@@ -1253,7 +1244,13 @@ async fn setting_set(
     (): (),
     body: api::NodeSettingSetBody,
 ) -> ApiResult<api::NodeSettingWriteResponse> {
-    editing::run::<orch_engine::setting_operations::Set>(ctx, (), body).await
+    // What the authority and the stored settings are read from is read once per attempt, until the write of it.
+    crate::request_memo::attempts_remembered(editing::run::<orch_engine::setting_operations::Set>(
+        ctx,
+        (),
+        body,
+    ))
+    .await
 }
 
 /// After `auth.second_step` changed at a place: work held for its authors' second step is looked at
@@ -1270,7 +1267,10 @@ async fn setting_delete(
     query: api::NodeSettingDeleteQuery,
     (): (),
 ) -> ApiResult<api::NodeSettingWriteResponse> {
-    editing::run::<orch_engine::setting_operations::Clear>(ctx, query, ()).await
+    crate::request_memo::attempts_remembered(
+        editing::run::<orch_engine::setting_operations::Clear>(ctx, query, ()),
+    )
+    .await
 }
 
 // ---- secrets ----

@@ -1393,7 +1393,11 @@ async fn deliver_to(
         })
         .encode()
         .map_err(Fail::other)?;
-        sub.connection().outbox.push_resync(sub.tag(), frame);
+        sub.connection().outbox.push_resync(
+            sub.tag(),
+            frame,
+            super::deltas::ResyncCause::Transient,
+        );
         return Ok(());
     };
     let data = data.as_ref();

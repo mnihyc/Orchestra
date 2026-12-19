@@ -26,6 +26,19 @@ export function useStatusValues(threadId: string, place: StatusPlace, activeLabe
   const needsText = (needsSpeed || needsUsage) && (turn?.usage?.output_tokens ?? 0) <= 0;
   const outputCounts = useThreadPart(threadId, (view) => needsText && view.outputCounts.turnId === turn?.id ? view.outputCounts.counts : null);
   const environmentNeeded = selected.some((entry) => entry.id === 'environment_cpu' || entry.id === 'environment_memory' || entry.id === 'host_load');
+  const windowNeeded = selected.some((entry) => entry.id === 'provider_window');
+  // The program's last word on usage within the thread's latest items: a thread of a program that says none scans only these.
+  const usageReport = useThreadPart(threadId, (view): 'warning' | 'rejected' | null => {
+    if (!windowNeeded) return null;
+    for (let at = view.order.length - 1; at >= Math.max(0, view.order.length - 300); at--) {
+      const item = view.items.get(view.order[at] ?? '');
+      if (item?.kind !== 'marker' || item.payload.marker !== 'harness_changed' || item.payload.data.change !== 'rate_limit') continue;
+      const value = item.payload.data.value;
+      const status = typeof value === 'object' && value !== null && 'status' in value ? value.status : null;
+      return status === 'rejected' ? 'rejected' : status === 'allowed_warning' ? 'warning' : null;
+    }
+    return null;
+  });
   const hostNeeded = selected.some((entry) => entry.id === 'host_load');
   // Opening/Composer owns parameters. Its permitted provider projection is also the status source.
   const parameters = useQuery({ ...parametersQuery(threadId), enabled: false });
@@ -42,9 +55,9 @@ export function useStatusValues(threadId: string, place: StatusPlace, activeLabe
   const sample = useResourceSample(environmentId, mayWatch);
   const hostId = environment.data?.host?.id ?? '';
   const host = useQuery({ ...hostQuery(hostId), enabled: hostNeeded && hostId !== '' });
-  const now = useRunningClock(turn !== null && thread?.state === 'running' && selected.some((entry) => entry.id === 'speed' || entry.id === 'elapsed'));
+  const now = useRunningClock(turn !== null && (thread?.state === 'running' || thread?.state === 'waiting_approval') && selected.some((entry) => entry.id === 'speed' || entry.id === 'elapsed'));
   if (thread === null) return [];
-  const context: StatusContext = { ...format, t, now, thread, turn, outputCounts, tokenEstimate, provider: provider.data ?? supplied, environment: environment.data, sample, host: host.data, activeLabel, stopping };
+  const context: StatusContext = { ...format, t, now, thread, turn, outputCounts, tokenEstimate, provider: provider.data ?? supplied, environment: environment.data, sample, host: host.data, activeLabel, stopping, usageReport };
   return selected.flatMap((entry) => {
     const definition = STATUS_ITEMS.find((item) => item.id === entry.id);
     if (!definition?.places.includes(place)) return [];

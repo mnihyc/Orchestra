@@ -38,7 +38,7 @@ const NO_LIMIT: i64 = i64::MAX;
 
 /// Whether `user` may follow the topic.
 pub(crate) async fn decide(inner: &Inner, user: Id, topic: Id) -> Result<Access, Fail> {
-    let mut conn = inner.db.acquire().await?;
+    let mut conn = inner.conn().await?;
     if feeds::topic_seqs(&mut conn, &[topic]).await?.is_empty() {
         return Ok(Access::NotFound);
     }
@@ -83,7 +83,7 @@ pub(crate) async fn read(
     after: Seq,
     _upto: Seq,
 ) -> Result<Rows, Fail> {
-    let mut conn = feeds::begin_reading(&inner.db).await?;
+    let mut conn = inner.begin_reading().await?;
     let Some(principal) = principal_of(inner, &mut conn, person).await? else {
         return Ok(Rows::Nothing);
     };

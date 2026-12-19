@@ -339,6 +339,9 @@ pub trait EventApplier: Send + Sync {
     /// Starts follow-up work only after the delivery and its effects have committed.
     fn committed(&self, _machine: Id, _delivery: &Delivery) {}
 
+    /// A machine's own report registered a sign-in as this provider, and its events have committed.
+    fn sign_in_registered(&self, _provider: Id) {}
+
     /// A committed physical update fence ended, successfully or with a refusal/failure.
     fn component_update_finished(&self, _machine: Id) {}
 
@@ -753,6 +756,8 @@ pub struct LinkInner {
     pub(crate) tickets: Tickets,
     pub(crate) secrets: Mutex<Arc<dyn SecretSource>>,
     applier: Mutex<Arc<dyn EventApplier>>,
+    /// Sign-ins registered by machines' own reports, whose models are switched on once their events have committed.
+    registered_sign_ins: Mutex<Vec<Id>>,
     machines: Mutex<HashMap<Id, Arc<OnceCell<Arc<MachineEntry>>>>>,
     gateways: Mutex<HashMap<String, Arc<GatewayConn>>>,
     generations: AtomicU64,
@@ -864,6 +869,7 @@ impl Link {
                 certificates,
                 secrets: Mutex::new(secrets),
                 applier: Mutex::new(Arc::new(RecordsCursorsOnly)),
+                registered_sign_ins: Mutex::new(Vec::new()),
                 machines: Mutex::new(HashMap::new()),
                 gateways: Mutex::new(HashMap::new()),
                 generations: AtomicU64::new(1),
@@ -2328,7 +2334,7 @@ impl Link {
                             .saturating_add(1);
                         let owned = async {
                             let mut conn = self.inner.db.acquire().await?;
-                            report_sources::owns(&mut conn, machine, &stream).await
+                            report_sources::owns_at_intake(&mut conn, machine, &stream).await
                         }
                         .await;
                         if first <= next && matches!(owned, Ok(true)) {
@@ -2469,16 +2475,18 @@ impl Link {
                     // Deliveries of different streams are applied side by side, a few at a time: the link
                     // hands a stream's next delivery only once its last one committed or was given up, so
                     // every stream keeps its order (C-turns: every thread's events waited on this task for
-                    // every other thread's transaction).
-                    let Ok(permit) = Arc::clone(&entry.deliveries).acquire_owned().await else {
-                        return;
-                    };
+                    // every other thread's transaction). A delivery waits for its place in a task of its own:
+                    // this loop goes on with the notices after it (a machine's transient reports, a
+                    // reconnection, a reset) while the places are taken by reports that wait for their threads.
+                    let permits = Arc::clone(&entry.deliveries);
                     let link = self.clone();
                     let for_delivery = Arc::clone(&entry);
                     #[cfg(feature = "test-observers")]
                     let delivery_flight = flight.take();
                     tokio::spawn(async move {
-                        let _permit = permit;
+                        let Ok(_permit) = permits.acquire_owned().await else {
+                            return;
+                        };
                         link.apply_delivery(for_delivery.id, &for_delivery.controller, delivery)
                             .await;
                         #[cfg(feature = "test-observers")]
@@ -2494,7 +2502,7 @@ impl Link {
                             return Ok(false);
                         };
                         let mut conn = self.inner.db.acquire().await?;
-                        let allowed = orch_db::queries::machine_reports::accepts(
+                        let allowed = orch_db::queries::machine_reports::accepts_unadmitted(
                             &mut conn,
                             entry.id,
                             &stream,
@@ -2701,7 +2709,7 @@ impl Link {
                         .map_err(DbError::from)?;
                 }
                 Err(ApplyError::Db(ref error)) if error.data_code().is_some() => {
-                    sqlx::query("ROLLBACK TO SAVEPOINT event_batch")
+                    orch_db::pool::rollback_query("ROLLBACK TO SAVEPOINT event_batch")
                         .execute(&mut *tx)
                         .await
                         .map_err(DbError::from)?;
@@ -2726,10 +2734,12 @@ impl Link {
                                     .map_err(DbError::from)?;
                             }
                             Err(ApplyError::Db(error)) if error.data_code().is_some() => {
-                                sqlx::query("ROLLBACK TO SAVEPOINT isolated_event")
-                                    .execute(&mut *tx)
-                                    .await
-                                    .map_err(DbError::from)?;
+                                orch_db::pool::rollback_query(
+                                    "ROLLBACK TO SAVEPOINT isolated_event",
+                                )
+                                .execute(&mut *tx)
+                                .await
+                                .map_err(DbError::from)?;
                                 sqlx::query("RELEASE SAVEPOINT isolated_event")
                                     .execute(&mut *tx)
                                     .await
@@ -2775,6 +2785,9 @@ impl Link {
             }
             tx.commit().await.map_err(DbError::from)?;
             applier.committed(machine, applied);
+            for provider in std::mem::take(&mut *lock(&self.inner.registered_sign_ins)) {
+                applier.sign_in_registered(provider);
+            }
             if delivery.stream == Stream::Machine
                 && delivery
                     .events
@@ -3020,9 +3033,7 @@ impl Link {
         if delivery.stream != Stream::Machine {
             return Ok(());
         }
-        use orch_db::queries::{
-            binding_start, resources::binding as registrations, resources::routes as rows,
-        };
+        use orch_db::queries::binding_start;
         for event in &delivery.events {
             let Ok(Event::ProviderFound(found)) = Event::decode(&event.kind, event.body.clone())
             else {
@@ -3053,88 +3064,31 @@ impl Link {
                 }
                 continue;
             }
+            // A sign-in that was registered once and then deleted is not registered again by itself:
+            // the machine's page offers it.
+            if binding_start::sign_in_registered_before(conn, machine, &found.harness_kind).await? {
+                continue;
+            }
             // Discovery defaults to the machine's registered home. With no usable home,
             // the owner chooses one through the existing registration action.
             let Some(home) = home else {
                 continue;
             };
-            let agent = match registrations::machine_agent(conn, machine, home, &found.harness_kind)
-                .await?
-            {
-                Some(agent) => agent,
-                None => {
-                    let agent = orch_types::new_id();
-                    rows::insert_agent(
-                        conn,
-                        &rows::NewAgent {
-                            id: agent,
-                            name: &found.harness_kind,
-                            owner_id: owner,
-                            home_id: home,
-                            harness_kind: &found.harness_kind,
-                            machine_id: Some(machine),
-                            profile: &serde_json::json!({}),
-                        },
-                        now,
-                    )
-                    .await?;
-                    orch_authz::ownership::start_resource(
-                        conn,
-                        orch_access_contract::decisions::ObjectRef {
-                            kind: orch_access_contract::permissions::ObjectKind::Agent,
-                            id: agent,
-                        },
-                        owner,
-                        orch_authz::ownership::NewAccess::Defaults,
-                        orch_types::Time::new(now),
-                    )
-                    .await
-                    .map_err(|error| ApplyError::Other(error.to_string()))?;
-                    agent
-                }
-            };
-            let provider = orch_types::new_id();
-            // Discovery grants no credential copies; the owner can allow further arrangements on its page.
-            let arrangements = vec!["separated".to_owned()];
-            let facts = serde_json::to_value(orch_agent_contract::facts::ProviderFacts {
-                identity: found.identity.clone(),
-                ..Default::default()
-            })
-            .map_err(|error| ApplyError::Other(error.to_string()))?;
-            registrations::insert_machine_subscription(
+            if let Some(provider) = crate::sign_in_provider::make(
                 conn,
-                &registrations::NewMachineSubscription {
-                    id: provider,
-                    name: &found.harness_kind,
-                    owner_id: owner,
-                    home_id: home,
-                    harness_kind: &found.harness_kind,
-                    agent_id: agent,
-                    machine_id: machine,
-                    arrangements: &arrangements,
-                    facts: &facts,
+                &crate::sign_in_provider::Found {
+                    machine,
+                    owner,
+                    home,
+                    kind: &found.harness_kind,
+                    identity: found.identity.as_deref(),
                 },
                 now,
             )
-            .await?;
-            orch_authz::ownership::start_resource(
-                conn,
-                orch_access_contract::decisions::ObjectRef {
-                    kind: orch_access_contract::permissions::ObjectKind::Provider,
-                    id: provider,
-                },
-                owner,
-                orch_authz::ownership::NewAccess::Defaults,
-                orch_types::Time::new(now),
-            )
-            .await
-            .map_err(|error| ApplyError::Other(error.to_string()))?;
-            orch_db::sequences::notify_user_event(
-                conn,
-                &[owner],
-                &serde_json::json!({"what": "resources"}),
-            )
-            .await?;
+            .await?
+            {
+                lock(&self.inner.registered_sign_ins).push(provider);
+            }
         }
         Ok(())
     }

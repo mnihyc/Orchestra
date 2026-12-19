@@ -45,6 +45,8 @@ export interface UserState {
   nextCursor: string | null;
   /** Whether the pages reached the oldest row there is. */
   reachedEnd: boolean;
+  /** How many full resyncs the feed has had: what the server may show this person was repaired as a whole, whatever number it is at. */
+  repairs: number;
 }
 
 const INITIAL: UserState = {
@@ -56,6 +58,7 @@ const INITIAL: UserState = {
   edge: null,
   nextCursor: null,
   reachedEnd: false,
+  repairs: 0,
 };
 
 export const useUserStore = create<UserState>(() => INITIAL);
@@ -204,8 +207,7 @@ export const userWriter = {
    * so do the rows an open Inbox shows; rows nobody shows are let go, so the next Inbox opening reads its first page.
    */
   retire(keepRows: boolean): void {
-    if (keepRows) return;
-    set((state) => ({ ...INITIAL, counters: state.counters }));
+    set((state) => keepRows ? { ...state, repairs: state.repairs + 1 } : { ...INITIAL, counters: state.counters, repairs: state.repairs + 1 });
   },
 
   /** Forgets everything: whoever was signed in has left. */

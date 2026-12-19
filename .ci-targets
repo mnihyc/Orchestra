@@ -1,0 +1,4 @@
+test -p orch-db --lib -- pool::
+test -p orch-engine --test provider_rejection
+test -p orch-api-core --lib -- realtime::
+test -p orch-api-core --test realtime_feeds --test opening_connections

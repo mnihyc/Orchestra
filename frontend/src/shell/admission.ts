@@ -5,6 +5,7 @@ import { pageHtmlReads } from '@/api/htmlReads';
 import { queryClient } from '@/api/query';
 import type { Meta } from '@/generated/api-types';
 import { client } from '@/api/client';
+import { ensureShellBootstrap, shellBootstrapKey } from '@/shell/bootstrap';
 
 /** Claim the public receipt before anonymous cookie discovery retires the document's private reads. */
 export function primeLoginDocument(): Promise<void> | undefined {
@@ -29,9 +30,9 @@ export const admissionMetaQuery = queryOptions({
     const userId = client.session.getState().userId;
     if (signedIn && userId !== null) {
       const reader = client.session.getState().readerVersion;
-      // Anonymous screens keep the workbench chunk lazy. A cold signed-in
-      // admission reuses the Meta already offered by the admitted bootstrap.
-      const { ensureShellBootstrap, shellBootstrapKey } = await import('@/shell/bootstrap');
+      // A cold signed-in admission reuses the Meta already offered by the admitted bootstrap. The module is part of the
+      // application's own script (the start asks the shell's read from it): importing it here made a script of its own that
+      // the browser found only once the session had answered, a round trip before the page could be admitted.
       // The shell can publish Meta while admission awaits the session or this import. Use the
       // answer delivered to this flight. A later explicit refresh still goes to the native supplier.
       const meta = cache.getQueryState<Meta>(metaKey);

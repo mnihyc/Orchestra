@@ -25,6 +25,8 @@
 
 use crate::realtime::deltas::Held;
 
+use crate::realtime::deltas::ResyncCause;
+
 use crate::realtime::subscriptions::SubState;
 
 use crate::realtime::subscriptions::Subscription;
@@ -112,12 +114,19 @@ pub struct Head {
     pub(crate) rows_after: i64,
 }
 
-/// Reusable source rows for feeds whose personalized projection does not change their cut.
-/// Thread frames deliberately do not enter this cache.
+/// Source rows that a pass reads once for the subscribers that take the same frame: a document's, and a thread's
+/// (its rows are nobody's own; what each reader sees of them is added for that reader, after its own checks).
+/// The frames of the other feeds are each person's view and are read for each.
 #[derive(Debug, Default)]
 pub struct Cache {
     pub(crate) documents: HashMap<(Seq, Seq), Arc<documents::Shared>>,
+    /// The rows of a thread's frame, by the thread, the cursor, the continuation and the revision they are read for.
+    pub(crate) threads: HashMap<ThreadRowsKey, Arc<threads::SharedRows>>,
 }
+
+/// Which thread frame some rows are of: the thread, the number they are read after, and the continuation and
+/// projection revision the subscriber selected.
+pub(crate) type ThreadRowsKey = (Id, Seq, Option<Id>, Option<i64>);
 
 /// What a read found for one subscriber.
 #[derive(Debug)]
@@ -168,7 +177,7 @@ pub(crate) async fn head(
 
 /// The authorization epoch now; connections are woken when it moved.
 pub(crate) async fn read_epoch(inner: &Inner) -> Result<i64, Fail> {
-    let mut conn = inner.db.acquire().await?;
+    let mut conn = inner.conn().await?;
     let epoch = orch_db::queries::access::epoch(&mut conn).await?;
     let moved = inner.epoch.send_if_modified(|held| {
         let moved = *held != epoch;
@@ -274,7 +283,7 @@ impl Inner {
                 // over HTTP, which answers whether it can be read from where
                 // the client stands or has to be loaded again.
                 let _ = st.cursor.read(upto, Some(upto));
-                self.ask_resync(sub, false);
+                self.ask_resync(sub, false, ResyncCause::TooManyRows);
             }
             Rows::Nothing => {
                 let _ = st.cursor.read(upto, None);
@@ -289,7 +298,7 @@ impl Inner {
                     // read over HTTP instead of defeating the socket's memory bound by itself.
                     if i64::try_from(text.len()).unwrap_or(i64::MAX) > self.tuning.buffer_max_bytes
                     {
-                        self.ask_resync(sub, false);
+                        self.ask_resync(sub, false, ResyncCause::FrameTooLarge);
                     } else {
                         if let SyncData::Thread(data) = &frame.data {
                             st.thread_projection = data.projection.clone();
@@ -304,14 +313,14 @@ impl Inner {
         Ok(())
     }
 
-    fn ask_resync(&self, sub: &Subscription, reload: bool) {
+    fn ask_resync(&self, sub: &Subscription, reload: bool, cause: ResyncCause) {
         let frame = ServerFrame::Resync(ResyncFrame {
             id: sub.tag().id,
             feed: sub.feed().clone(),
             reload: reload.then_some(true),
         });
         if let Ok(text) = frame.encode() {
-            sub.connection().outbox.push_resync(sub.tag(), text);
+            sub.connection().outbox.push_resync(sub.tag(), text, cause);
         }
     }
 
@@ -323,7 +332,7 @@ impl Inner {
         state.thread_reset = true;
         sub.set_live(false);
         sub.connection().outbox.purge(sub.tag().generation);
-        self.ask_resync(sub, true);
+        self.ask_resync(sub, true, ResyncCause::ProjectionChanged);
     }
 
     /// One pass for the subscribers of `source`: the access of each is asked
@@ -383,17 +392,22 @@ impl Inner {
         target: Seq,
         cache: &mut Cache,
     ) {
-        match self.recheck(sub, state, epoch).await {
-            Ok(true) => {}
-            Ok(false) => return,
-            Err(error) => {
-                tracing::warn!(%error,?source,"the access of a subscription could not be asked again");
-                return;
+        // The checks, the rows, the epoch and the check again are asked of the database in turn: on one
+        // connection, which this delivery asks the pool for once.
+        self.lending(async {
+            match self.recheck(sub, state, epoch).await {
+                Ok(true) => {}
+                Ok(false) => return,
+                Err(error) => {
+                    tracing::warn!(%error,?source,"the access of a subscription could not be asked again");
+                    return;
+                }
             }
-        }
-        if let Err(error) = self.deliver(sub, state, target, cache).await {
-            tracing::warn!(%error,?source,"rows could not be read for a subscription; the next pass reads them");
-        }
+            if let Err(error) = self.deliver(sub, state, target, cache).await {
+                tracing::warn!(%error,?source,"rows could not be read for a subscription; the next pass reads them");
+            }
+        })
+        .await;
     }
 
     /// The work of one source: passes, one after another and with no wait
