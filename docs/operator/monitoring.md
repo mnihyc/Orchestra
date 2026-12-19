@@ -23,6 +23,7 @@ It prints one line per check, saying what it tried and what came back, and exits
   FAIL  worker           last heard 58 s ago, and a live one reports every few seconds: it reports through the database
   ```
 
+- With a loopback public address, such as a trial's `http://127.0.0.1:5180`, `edge-page` and `edge-api` say `skip`: inside the container that address is the container itself. `./update.sh doctor` tries them from the host.
 - The same program checks the HTTPS front from wherever you run it: [Check the front](edge.md#6-check-the-front).
 
 ## 2. Scrape the services
@@ -98,6 +99,7 @@ Counters accumulate until their exporting process restarts, so use `rate` or `in
 | `orch_ws_subscriptions` | Gauge, `feed_kind`: active feed subscriptions |
 | `orch_ws_merged_deltas_total` | Counter: deltas merged for a reader that was behind |
 | `orch_ws_slow_closes_total` | Counter: browser sockets closed with 4408 for not taking data |
+| `orch_ws_resyncs_total` | Counter, `cause` and `reason`: feeds told to read again. `cause` is `fell_behind` (`too_many_rows`: more changed than one frame holds; `frame_too_large`; `queue_shed`: the socket's queue passed its limit), `authority_moved` (who may read what changed since the feed was sent), `projection_changed` (the followed thread's conversation view changed) or `transient` |
 | `orch_threads` | Gauge, `state`: live thread counts by state |
 | `orch_turns_total` | Counter, `status,harness`: completed turns by outcome and agent program |
 | `orch_turn_seconds` | Distribution, `status,harness`: turn duration |

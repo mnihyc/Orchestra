@@ -1,7 +1,7 @@
 /** What the end-to-end tests of starting a thread share: steering the fake API's defaults, profiles and environments, reading what a page asked of the API, and the few places on the screen that every test looks at. */
 import { expect, type Page } from '@playwright/test';
 
-const DOUBLE = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '41871'}`;
+const DOUBLE = `http://127.0.0.1:${process.env.ORCH_DOUBLE_PORT ?? '31871'}`;
 
 /** A request only the fake API has, which steers what the screens that start a thread meet. */
 async function steer(part: 'start' | 'resources', path: string, body: unknown = {}): Promise<void> {
@@ -17,6 +17,16 @@ export async function setDefaults(node: string, values: Record<string, unknown>,
 /** Whether the fake API answers the request for what a thread could be bound to, or answers as a server that does not have it. */
 export async function serveOptions(served: boolean): Promise<void> {
   await steer('start', '/serve', { options: served });
+}
+
+/** The model pools the places offer a thread's Model choice, as the server lists them (only the members that fit are named). */
+export async function offerPools(pools: unknown[]): Promise<void> {
+  await steer('start', '/pools', { pools });
+}
+
+/** A thread that is bound to one of the offered pools already. */
+export async function boundToPool(thread: string, pool: string): Promise<void> {
+  await steer('start', '/pool-thread', { thread, pool });
 }
 
 /** The harness of an agent profile says what it is, or is made to have said nothing: what a machine does once it has started the harness. */

@@ -1,5 +1,6 @@
 //! Requested holder audiences: reverse candidates confirmed by the current ordinary frame.
 
+use super::AccountFacts;
 use crate::engine::Frame;
 use crate::{Caller, Error, Principal};
 use orch_access_contract::pages::Holder;
@@ -121,7 +122,38 @@ pub async fn audience_people(
             found.push((index, user));
         }
     }
-    for (user, indices) in by_person {
+    // What the people have in common is read once for all of them: who each is and what each holds, as an administrator in
+    // the browser and as themselves, the pages and places their audiences stand on, and the groups they are in.
+    let people: Vec<(Id, Vec<i64>)> = by_person.into_iter().collect();
+    let users: Vec<Id> = people.iter().map(|(user, _)| *user).collect();
+    // The shared reads are made at one heap boundary, so that the many futures that ask for an audience do not each carry
+    // the whole of this one in their own type.
+    let shared: std::pin::Pin<
+        Box<dyn std::future::Future<Output = Result<(), Error>> + Send + '_>,
+    > = Box::pin(crate::read_facts::with_people(users.clone(), async {
+        let asked: Vec<(Id, bool)> = users
+            .iter()
+            .flat_map(|user| [(*user, true), (*user, false)])
+            .collect();
+        AccountFacts::for_callers(conn, &asked, now).await?;
+        confirmed(conn, people, &holders, sources, now, &mut found).await
+    }));
+    shared.await?;
+    found.sort_unstable();
+    found.dedup();
+    Ok(found)
+}
+
+/// Decides each candidate person of the holders they were found for, by the same frame as an ordinary reader of them.
+async fn confirmed(
+    conn: &mut Conn,
+    people: Vec<(Id, Vec<i64>)>,
+    holders: &[Option<Holder>],
+    sources: &[access::HolderPeopleQuery],
+    now: Time,
+    found: &mut Vec<(i64, Id)>,
+) -> Result<(), Error> {
+    for (user, indices) in people {
         let requested: Vec<_> = indices
             .iter()
             .filter_map(|index| {
@@ -165,9 +197,7 @@ pub async fn audience_people(
             }
         }
     }
-    found.sort_unstable();
-    found.dedup();
-    Ok(found)
+    Ok(())
 }
 
 /// Complete current membership of the requested groups, with ordinary explicit Viewer sources

@@ -214,7 +214,7 @@ check "the profiles of the two harnesses are there" test -n "$CODEX_AGENT" -a "$
 
 step "POST /environments from the Default template on the bundled host"
 MADE="$(call POST /environments "$(jq -cn --arg home "$PROJECT_ID" --arg template "$TEMPLATE_ID" --arg host "$HOST_ID" \
-  '{name:"Main",home_node_id:$home,template_id:$template,host_id:$host}')")"
+  '{name:"Main",home_node_id:$home,template_id:$template,host_id:{type:"single",resource:{kind:"host",id:$host}}}')")"
 ENV_ID="$(printf '%s' "$MADE" | jq -r .id)"
 JOB_ID="$(printf '%s' "$MADE" | jq -r '.job.id // empty')"
 check "the environment was made and a job runs" test -n "$ENV_ID" -a "$ENV_ID" != null -a -n "$JOB_ID"
@@ -460,4 +460,7 @@ check "the purge is accepted when it names the environment and the revision of i
   api DELETE "/environments/$ENV_ID/purge?confirm=Main&expected_revision=$(kept_removal | jq -r .revision)"
 volumes_gone() { [ -z "$(docker volume ls -q | grep -F -e "$ENV_ID" -e "$UNIT" || true)" ]; }
 wait_for 120 "its volumes are gone" volumes_gone
-expect "the errors the API logged in all this" "0" "$(compose logs --no-color api 2> /dev/null | sed 's/\x1b\[[0-9;]*m//g' | grep -c ' ERROR ' || true)"
+errors=$(compose logs --no-color api 2> /dev/null | sed 's/\x1b\[[0-9;]*m//g' | grep ' ERROR ' || true)
+# The errors themselves are shown, so that a red check says which.
+[ -z "$errors" ] || { printf '%s\n' "$errors" | head -20 || true; }
+expect "the errors the API logged in all this" "0" "$(printf '%s' "$errors" | grep -c ' ERROR ' || true)"

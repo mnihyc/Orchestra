@@ -176,6 +176,7 @@ async fn send_problem(
             complete: true,
             next_cursor: None,
             nodes: Vec::new(),
+            open: Vec::new(),
         }),
     })
     .map_err(Fail::other)?;
@@ -239,7 +240,7 @@ pub(crate) async fn decide(
     user: Id,
     view: &DocumentTreeView,
 ) -> Result<Access, Fail> {
-    let mut conn = inner.db.acquire().await?;
+    let mut conn = inner.conn().await?;
     let Some((principal, authed)) = super::subscriptions::reader_of(inner, &mut conn, user).await?
     else {
         return Ok(Access::Forbidden);
@@ -382,6 +383,7 @@ async fn read(
                                 complete: true,
                                 next_cursor: None,
                                 nodes: Vec::new(),
+                                open: Vec::new(),
                             },
                             Some(error.code()),
                         )

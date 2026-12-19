@@ -91,6 +91,7 @@ async fn try_thread(s: &Scene, by: &Who) -> orch_api_core::testing::Reply<Thread
                 agent_id: s.on.agent,
                 provider_id: s.on.provider,
                 arrangement: None,
+                pool_id: None,
             }),
             model: Some(MODEL.to_owned()),
             environment: Some(EnvironmentChoice::Use(s.on.environment)),
@@ -241,6 +242,7 @@ async fn signing_out_during_harness_discovery_preserves_the_existing_binding() {
                 arrangement: None,
                 model: None,
                 effort: None,
+                pool_id: None,
             })
             .send()
             .await
@@ -304,6 +306,26 @@ async fn unreported_profile(s: &Scene) -> Id {
     s.rig
         .lets_use("agent", fresh, "agent.use", &s.ada, json!({}))
         .await;
+    // A profile other than the one that keeps the login works on a copy of it, so the provider allows one.
+    sqlx::query(
+        "UPDATE providers SET arrangements = ARRAY['separated','credential_shared'] WHERE id = $1",
+    )
+    .bind(s.on.provider)
+    .execute(s.rig.db.pool())
+    .await
+    .unwrap();
+    s.rig.agents_that_take_a_shared_login();
+    sqlx::query(
+        "UPDATE agents SET descriptor = jsonb_set(descriptor, '{credentials}', $2) WHERE id = $1",
+    )
+    .bind(s.on.agent)
+    .bind(json!({
+        "issues": [{ "form": "access_token", "custody": "shared", "lifetime_secs": 3600 }],
+        "accepts": ["access_token"]
+    }))
+    .execute(s.rig.db.pool())
+    .await
+    .unwrap();
     fresh
 }
 
@@ -325,6 +347,7 @@ async fn a_thread_without_history_put_on_a_profile_that_never_ran_has_its_harnes
             arrangement: None,
             model: None,
             effort: None,
+            pool_id: None,
         })
         .send()
         .await;

@@ -4,7 +4,7 @@ import english from '../../src/i18n/en.json' with { type: 'json' };
 import chinese from '../../src/i18n/zh-CN.json' with { type: 'json' };
 import type { DocumentLinks, DocumentSync } from '../../src/generated/api-types';
 import { DOCS } from './documents-support';
-import { scenario, signIn } from './support';
+import { readsOneByOne, scenario, signIn } from './support';
 import { showWorkbenchView } from './workbench-support';
 
 for (const locale of ['en', 'zh-CN'] as const) for (const theme of ['light', 'dark'] as const) {
@@ -26,6 +26,9 @@ for (const locale of ['en', 'zh-CN'] as const) for (const theme of ['light', 'da
     };
     let locked = false;
     const linkSettings = (): DocumentLinks => ({ shown: [], own: [], inherited: ['referenced_by'], locked, writable: !locked });
+    // A document's address opens with its session and the reads this device saw it ask first in one request (fed6bdafc0):
+    // the page asks each read by itself here, so that the routes below see the reads they change (4223c4ff75).
+    await readsOneByOne(page);
     // The joined document opening seeds Links before its separate reader is needed.
     await page.route(`**/api/v1/documents/${DOCS.plan}/sync*`, async (route) => {
       const response = await route.fetch();

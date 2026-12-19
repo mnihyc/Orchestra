@@ -379,6 +379,7 @@ async fn a_provider_only_machine_offers_the_environment_harness_and_refuses_the_
             agent_id: s.on.agent,
             provider_id: s.on.provider,
             arrangement: Some(ArrangementType::Separated),
+            pool_id: None,
         }),
         model: Some(rig::MODEL.to_owned()),
         environment: Some(EnvironmentChoice::Use(environment)),

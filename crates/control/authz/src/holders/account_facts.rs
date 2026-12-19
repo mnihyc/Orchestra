@@ -48,14 +48,83 @@ impl AccountFacts {
         let facts = access::account_memberships(conn, user)
             .await?
             .ok_or(Error::NoSuchUser(user))?;
-        let memberships = Memberships::from_rows(facts.memberships.0);
         let sets =
             kept::holder_sets(conn, user, now, facts.is_system_admin && native_reach).await?;
+        let facts = Self::of(user, now, &facts, &sets);
+        crate::read_facts::remember_account(conn, user, native_reach, &facts);
+        Ok(facts)
+    }
+
+    /// [`AccountFacts::for_caller`] for several people at once (each a person and whether the native reach of an
+    /// administrator counts for them), in two statements however many they are: what the request has read already is
+    /// used, the accounts of the others are read together, and so are their holder sets. The facts are in the order of
+    /// `asked`.
+    pub(super) async fn for_callers(
+        conn: &mut Conn,
+        asked: &[(Id, bool)],
+        now: Time,
+    ) -> Result<Vec<Self>, Error> {
+        let mut facts: Vec<Option<Self>> = asked
+            .iter()
+            .map(|(user, native_reach)| crate::read_facts::account(conn, *user, *native_reach, now))
+            .collect();
+        let missing: Vec<Id> = {
+            let mut missing: Vec<Id> = asked
+                .iter()
+                .zip(&facts)
+                .filter(|(_, known)| known.is_none())
+                .map(|((user, _), _)| *user)
+                .collect();
+            missing.sort_unstable();
+            missing.dedup();
+            missing
+        };
+        if missing.is_empty() {
+            return Ok(facts.into_iter().flatten().collect());
+        }
+        let accounts: std::collections::HashMap<Id, _> =
+            access::account_memberships_many(conn, &missing)
+                .await?
+                .into_iter()
+                .collect();
+        let mut wanted: Vec<(Id, bool)> = Vec::new();
+        for ((user, native_reach), known) in asked.iter().zip(&facts) {
+            if known.is_some() {
+                continue;
+            }
+            let account = accounts.get(user).ok_or(Error::NoSuchUser(*user))?;
+            let key = (*user, account.is_system_admin && *native_reach);
+            if !wanted.contains(&key) {
+                wanted.push(key);
+            }
+        }
+        let sets = kept::holder_sets_many(conn, &wanted, now).await?;
+        let sets: std::collections::HashMap<(Id, bool), _> = wanted.into_iter().zip(sets).collect();
+        for ((user, native_reach), slot) in asked.iter().zip(&mut facts) {
+            if slot.is_some() {
+                continue;
+            }
+            let account = accounts.get(user).ok_or(Error::NoSuchUser(*user))?;
+            let held = &sets[&(*user, account.is_system_admin && *native_reach)];
+            let made = Self::of(*user, now, account, held);
+            crate::read_facts::remember_account(conn, *user, *native_reach, &made);
+            *slot = Some(made);
+        }
+        Ok(facts.into_iter().flatten().collect())
+    }
+
+    fn of(
+        user: Id,
+        now: Time,
+        facts: &access::AccountMembershipsRow,
+        sets: &access::kept::HolderSets,
+    ) -> Self {
+        let memberships = Memberships::from_rows(facts.memberships.0.clone());
         let member_of = memberships.member_of();
-        let facts = Self {
+        Self {
             user,
             now,
-            suspension: Suspension::new(facts.status == "suspended", facts.suspended_in),
+            suspension: Suspension::new(facts.status == "suspended", facts.suspended_in.clone()),
             flag: facts.is_system_admin,
             groups: sets.groups.clone(),
             viewers: sets.viewers.clone(),
@@ -63,9 +132,7 @@ impl AccountFacts {
             member_of,
             holder_deadline: sets.stamp.until().map(Time::new),
             holder_stamp: sets.stamp.clone(),
-        };
-        crate::read_facts::remember_account(conn, user, native_reach, &facts);
-        Ok(facts)
+        }
     }
 }
 

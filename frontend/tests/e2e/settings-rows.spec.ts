@@ -51,6 +51,8 @@ async function readonlyGeometry(rows: Locator) {
       const valueText = value?.firstElementChild?.firstElementChild;
       if (!(name instanceof HTMLElement) || !(value instanceof HTMLElement) || !(title instanceof HTMLElement)
         || !(valueText instanceof HTMLElement) || description === null) throw new Error('A readonly row lost its name/description/value structure');
+      // A description longer than three lines is cut there, and a link under it reads the rest.
+      const expander = name.querySelector<HTMLElement>(`button[aria-controls="${description.id}"]`);
       const frame = box(element), nameBox = box(name), valueBox = box(value), titleBox = box(title), descriptionBox = box(description);
       const style = getComputedStyle(element), descriptionStyle = getComputedStyle(description);
       const topInset = Number.parseFloat(style.paddingTop) + Number.parseFloat(style.borderTopWidth);
@@ -63,7 +65,7 @@ async function readonlyGeometry(rows: Locator) {
       const next = sibling?.matches('[data-setting-row]') ? box(sibling) : null;
       return { key: element.dataset.setting, height: frame.height,
         intrinsicHeight: Math.max(nameBox.bottom, valueBox.bottom) - Math.min(nameBox.top, valueBox.top) + topInset + bottomInset,
-        nameHeight: nameBox.height, nameContentHeight: titleBox.height + descriptionBox.height,
+        nameHeight: nameBox.height, nameContentHeight: titleBox.height + descriptionBox.height + (expander === null ? 0 : box(expander).height),
         valueHeight: valueBox.height, valueContentHeight: Math.max(...slots.map((rect) => rect.bottom)) - Math.min(...slots.map((rect) => rect.top)),
         descriptionHeight: descriptionBox.height, descriptionLine: Number.parseFloat(descriptionStyle.lineHeight),
         titleLine: Number.parseFloat(getComputedStyle(title).lineHeight), valueLine: Number.parseFloat(getComputedStyle(valueText).lineHeight),
@@ -73,7 +75,7 @@ async function readonlyGeometry(rows: Locator) {
           && descriptionStyle.visibility === 'visible' && Number.parseFloat(descriptionStyle.opacity) > 0
           && element.closest('[hidden],[inert],[aria-hidden="true"]') === null,
         descriptionBelowName: descriptionBox.top >= titleBox.bottom - rounding,
-        descriptionNotClippedVertically: description.scrollHeight <= description.clientHeight + rounding,
+        descriptionNotClippedVertically: expander !== null || description.scrollHeight <= description.clientHeight + rounding,
         contained: inside(nameBox, content) && inside(valueBox, content) && inside(descriptionBox, nameBox) && slots.every((rect) => inside(rect, valueBox))
           && targets.every((rect) => inside(rect, valueBox)),
         noOverlap: separate(nameBox, valueBox) && targets.every((rect, index) => targets.slice(index + 1).every((other) => separate(rect, other)))
@@ -172,6 +174,9 @@ for (const locale of ['en', 'zh-CN'] as const) for (const theme of ['light', 'da
       } else throw new Error('The setting write has no numeric value');
       await route.fulfill({ json: current });
     });
+    // A full settings page draws the controls of the rows near the screen; a screen tall enough for the whole list has every row near it.
+    const WHOLE_LIST = 30000;
+    await page.setViewportSize({ width: 1440, height: WHOLE_LIST });
     await page.goto('/org/acme.research/settings/defaults');
     const rows = page.locator('[data-setting-row]');
     await expect(rows).toHaveCount(146);
@@ -204,9 +209,10 @@ for (const locale of ['en', 'zh-CN'] as const) for (const theme of ['light', 'da
     expect(reachReads).toBe(0);
 
     for (const width of [1440, 400]) {
-      await page.setViewportSize({ width, height: 900 });
+      await page.setViewportSize({ width, height: WHOLE_LIST });
       await expect(page.locator('html')).toHaveAttribute('lang', locale);
       await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+      await expect(readonly).toHaveCount(readOnly.length);
       await settled(page);
       const description = approval.locator('[data-setting-description]');
       // Scrolling a newly focused row dismisses its tooltip; settle the row first.
@@ -225,7 +231,10 @@ for (const locale of ['en', 'zh-CN'] as const) for (const theme of ['light', 'da
         expect(measured.descriptionNotClippedVertically, label).toBe(true);
         expect(measured.contained, label).toBe(true); expect(measured.noOverlap, label).toBe(true);
         for (const line of [measured.descriptionLine, measured.titleLine, measured.valueLine]) expect(Math.abs(line - measured.tokenLine), label).toBeLessThanOrEqual(1);
-        expect(Math.abs(measured.descriptionHeight - measured.descriptionLine), label).toBeLessThanOrEqual(1);
+        // The description wraps: a whole number of lines, at most three.
+        const lines = Math.round(measured.descriptionHeight / measured.descriptionLine);
+        expect(lines, label).toBeGreaterThanOrEqual(1); expect(lines, label).toBeLessThanOrEqual(3);
+        expect(Math.abs(measured.descriptionHeight - lines * measured.descriptionLine), label).toBeLessThanOrEqual(1);
         expect(Math.abs(measured.nameHeight - measured.nameContentHeight), label).toBeLessThanOrEqual(1);
         expect(Math.abs(measured.valueHeight - measured.valueContentHeight), label).toBeLessThanOrEqual(1);
         expect(Math.abs(measured.height - measured.intrinsicHeight), label).toBeLessThanOrEqual(1);
@@ -236,7 +245,8 @@ for (const locale of ['en', 'zh-CN'] as const) for (const theme of ['light', 'da
       await expect(contents).toBeVisible();
       await expect(page.getByRole('combobox', { name: words.settings.editor.groupsNav, exact: true })).toHaveCount(0);
       const presentation = await contentsMode(contents);
-      expect(presentation.position).toBe('sticky');
+      // A list beside the sections stays in view as they scroll; where the page's own column is narrow the same names are one strip above them.
+      expect(presentation.position).toBe(presentation.wide ? 'sticky' : 'static');
       const destination = contents.locator('a[href]').last();
       const href = await destination.getAttribute('href');
       if (href?.startsWith('#') !== true) throw new Error('The contents link must name its settings section');
@@ -245,12 +255,14 @@ for (const locale of ['en', 'zh-CN'] as const) for (const theme of ['light', 'da
       await expect(page.locator('[id]:focus')).toHaveAttribute('id', href.slice(1));
       await expect(destination).toHaveAttribute('aria-current', 'location');
       expect(writes).toEqual([]); expect(listReads).toBe(1); expect(reachReads).toBe(0);
+      await page.setViewportSize({ width, height: 900 });
       await page.mouse.move(0, 0); await settled(page);
       const screenshot = info.outputPath(`settings-rows-${locale}-${theme}-${width}.png`);
       await page.screenshot({ path: screenshot, fullPage: false, caret: 'hide' });
       await info.attach(`settings-rows-${locale}-${theme}-${width}`, { path: screenshot, contentType: 'image/png' });
       await info.attach(`settings-rows-geometry-${width}`, { body: JSON.stringify({ viewport: width, presentation, rows: geometry }, null, 2), contentType: 'application/json' });
     }
+    await row.scrollIntoViewIfNeeded();
     await row.getByRole('spinbutton').fill('90');
     await row.getByRole('spinbutton').press('Enter');
     await expect(row.getByText(chinese ? '已保存' : 'Saved', { exact: true })).toBeVisible();

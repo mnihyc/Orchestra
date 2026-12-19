@@ -1044,37 +1044,47 @@ async fn write(
                                 Half::Writer,
                                 "the authorization epoch to be read, the subscription locked",
                             );
-                            let epoch = inner
-                                .traced_frame_sql(
-                                    delivery_feed.as_ref(),
-                                    connection.user,
-                                    "publication.epoch",
-                                    super::sync::read_epoch(&inner),
-                                )
-                                .await?;
-                            connection.waiting(
-                                Half::Writer,
-                                "the subscription to be asked again, its lock held",
-                            );
-                            let check = async {
-                                if pending.event
-                                    && matches!(
-                                        sub.feed(),
-                                        orch_realtime_contract::feeds::Feed::User
-                                    )
-                                {
-                                    Box::pin(inner.recheck_personal(&sub, &mut state, epoch)).await
-                                } else {
-                                    Box::pin(inner.recheck(&sub, &mut state, epoch)).await
-                                }
-                            };
-                            let allowed = inner
-                                .traced_frame_sql(
-                                    delivery_feed.as_ref(),
-                                    connection.user,
-                                    "publication.access",
-                                    check,
-                                )
+                            // The epoch and the check made under it are asked of the database in turn:
+                            // on one connection, with the subscription's lock already held.
+                            let (epoch, allowed) = inner
+                                .lending(async {
+                                    let epoch = inner
+                                        .traced_frame_sql(
+                                            delivery_feed.as_ref(),
+                                            connection.user,
+                                            "publication.epoch",
+                                            super::sync::read_epoch(&inner),
+                                        )
+                                        .await?;
+                                    connection.waiting(
+                                        Half::Writer,
+                                        "the subscription to be asked again, its lock held",
+                                    );
+                                    let check = async {
+                                        if pending.event
+                                            && matches!(
+                                                sub.feed(),
+                                                orch_realtime_contract::feeds::Feed::User
+                                            )
+                                        {
+                                            Box::pin(
+                                                inner.recheck_personal(&sub, &mut state, epoch),
+                                            )
+                                            .await
+                                        } else {
+                                            Box::pin(inner.recheck(&sub, &mut state, epoch)).await
+                                        }
+                                    };
+                                    let allowed = inner
+                                        .traced_frame_sql(
+                                            delivery_feed.as_ref(),
+                                            connection.user,
+                                            "publication.access",
+                                            check,
+                                        )
+                                        .await?;
+                                    Ok::<_, Fail>((epoch, allowed))
+                                })
                                 .await?;
                             Ok::<_, Fail>((state, epoch, allowed))
                         };

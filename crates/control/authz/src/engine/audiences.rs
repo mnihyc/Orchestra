@@ -171,8 +171,8 @@ impl Prepared {
                 })
                 .collect();
             if !groups.is_empty() {
-                let mut members = access::group_holders_many(conn, &groups, Some(person)).await?;
-                for group in access::groups(conn, &groups).await? {
+                let mut members = crate::read_facts::group_holders(conn, &groups, person).await?;
+                for group in crate::read_facts::group_rows(conn, &groups).await? {
                     prepared.groups.insert(
                         group.id,
                         Group {

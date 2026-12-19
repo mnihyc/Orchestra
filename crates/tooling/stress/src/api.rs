@@ -33,9 +33,12 @@ impl Reply {
             .map(str::to_owned)
     }
 
-    /// The id of what was made: `id`, or `topic.id` where a reply wraps it.
+    /// The id of what was made: `id`, `topic.id` where a reply wraps it, or `document_id` where a creation answers
+    /// with a receipt (what it made had changed again before the reply was read, as it does while many write at once).
     pub fn id(&self) -> Option<String> {
-        self.text("/id").or_else(|| self.text("/topic/id"))
+        self.text("/id")
+            .or_else(|| self.text("/topic/id"))
+            .or_else(|| self.text("/document_id"))
     }
 
     /// The status and the API's error code, for a message.
@@ -45,6 +48,13 @@ impl Reply {
             .text("/detail")
             .or_else(|| self.text("/title"))
             .unwrap_or_default();
+        // A reply that is no error object (a success without the member asked for, a body that is not JSON) says what
+        // it was instead of an empty detail.
+        let detail = if code.is_empty() && detail.is_empty() {
+            self.body.to_string().chars().take(160).collect::<String>()
+        } else {
+            detail
+        };
         format!(
             "{} {} {}",
             self.status,
@@ -355,6 +365,43 @@ impl Api {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn reply(status: u16, body: Value) -> Reply {
+        Reply { status, body }
+    }
+
+    #[test]
+    fn what_was_made_is_named_by_whichever_member_the_reply_has() {
+        assert_eq!(reply(201, json!({ "id": "a" })).id().as_deref(), Some("a"));
+        assert_eq!(
+            reply(201, json!({ "topic": { "id": "t" } }))
+                .id()
+                .as_deref(),
+            Some("t")
+        );
+        // A creation answered while many write at once may carry a receipt instead of the made thing.
+        let receipt = json!({ "projection": "receipt", "document_id": "d" });
+        assert_eq!(reply(201, receipt).id().as_deref(), Some("d"));
+        assert_eq!(reply(201, Value::Null).id(), None);
+    }
+
+    #[test]
+    fn a_reply_that_is_no_error_object_says_what_it_was() {
+        assert!(
+            reply(201, json!({ "unexpected": true }))
+                .why()
+                .contains("unexpected")
+        );
+        assert!(
+            reply(400, json!({ "code": "request.invalid", "detail": "no" }))
+                .why()
+                .contains("request.invalid")
+        );
+        assert_eq!(
+            reply(0, json!({ "code": "timeout", "detail": "slow" })).why(),
+            "0 timeout slow"
+        );
+    }
 
     #[test]
     fn templates_are_filled_in_order() {

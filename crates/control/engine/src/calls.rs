@@ -2635,9 +2635,6 @@ impl Engine {
         // This method crosses the earlier admission transaction. Carry only immutable
         // origin boundaries across it, then restore and bind them again under this lock.
         drop(authority);
-        let request: orch_api_contract::forks::ForkRequest = serde_json::from_value(
-            json!({"result":"replace","to":{"provider_id":candidate.provider_id,"agent_id":candidate.agent_id,"model":candidate.model,"effort":candidate.params.get("effort")},"history":{"mode":"all"}}),
-        )?;
         let mut tx = self.db().begin().await?;
         orch_db::queries::transaction_guard::lock_action(&mut tx).await?;
         let Some(thread) = threads::lock(&mut tx, node).await? else {
@@ -2651,110 +2648,56 @@ impl Engine {
         }) {
             return Ok(());
         }
-        let result = async {
-            let input_id = id(&row.context, "input_id")
-                .ok_or_else(|| EngineError::unreadable("the recovery origin is unavailable"))?;
-            let input = threads::input(&mut tx, input_id)
-                .await?
-                .filter(|input| input.thread_id == node && input.author_id == Some(actor))
-                .ok_or_else(|| EngineError::unreadable("the recovery origin is unavailable"))?;
-            let current_authority = crate::inputs::saved_authority(
-                input.submission_authority.as_ref(),
-            )?
-            .ok_or_else(|| {
-                EngineError::unreadable("the recovery input's current authority is unavailable")
-            })?;
-            let captured = captured.retaining_current(actor, &current_authority)?;
-            let authority = {
-                let mut unit = Unit::new(&mut tx, self.inner.clock.now());
-                crate::inputs::input_authority_callers(
-                    &mut unit,
-                    &thread,
-                    &input,
-                    actor,
-                    &captured,
-                    self.inner.clock.as_ref(),
-                )
-                .await?
-                .ok_or_else(|| {
-                    EngineError::unreadable("the recovery origin's authority is unavailable")
-                })?
-            };
-            let mut agreed: Option<crate::fork_plan::Draft> = None;
-            for caller in authority.callers() {
+        let request: orch_api_contract::forks::ForkRequest = serde_json::from_value(
+            json!({"result":"replace","to":{"provider_id":candidate.provider_id,"agent_id":candidate.agent_id,"model":candidate.model,"effort":candidate.params.get("effort")},"history":{"mode":"all"}}),
+        )?;
+        let result = match id(&row.context, "input_id") {
+            None => Err(EngineError::unreadable(
+                "the recovery origin is unavailable",
+            )),
+            Some(input_id) => {
                 let pool = if matches!(candidate.intent.target, Target::Pool { .. }) {
                     let choice = candidate.choice_id.ok_or_else(|| {
                         EngineError::unreadable("the recovery has no accepted pool choice")
-                    })?;
-                    Some(
-                        crate::resource_choice::ProviderSelection::load(
-                            &mut tx,
+                    });
+                    choice.map(|choice| {
+                        Some(InputPool {
                             choice,
-                            node,
-                            candidate.provider_id,
-                            Some(&candidate.model),
-                            provider_purpose(Purpose::Agent),
-                            caller,
-                        )
-                        .await?,
-                    )
+                            provider: candidate.provider_id,
+                            model: candidate.model.clone(),
+                        })
+                    })
                 } else {
-                    None
+                    Ok(None)
                 };
-                let mut draft = if let Some(pool) = pool.as_ref() {
-                    self.draft_pooled_in(
-                        &mut tx,
-                        caller,
-                        node,
-                        &request,
-                        crate::fork_plan::Reach::Seen,
-                        pool,
-                    )
-                    .await
-                } else {
-                    self.draft_in(
-                        &mut tx,
-                        caller,
-                        node,
-                        &request,
-                        crate::fork_plan::Reach::Seen,
-                        None,
-                        None,
-                    )
-                    .await
-                }
-                .map_err(EngineError::unreadable)?;
-                if !draft.is_clear() {
-                    return Err(EngineError::unreadable(
-                        "The configured switch has blockers",
-                    ));
-                }
-                if let Some(previous) = &agreed {
-                    // Preview expiry is a clock observation, not a materialized business effect.
-                    draft.plan.expires_at = previous.plan.expires_at;
-                    if &draft != previous {
-                        return Err(EngineError::unreadable(
-                            "The accepted origins disagree on the configured switch",
-                        ));
+                match pool {
+                    Err(error) => Err(error),
+                    Ok(pool) => {
+                        let mut unit = Unit::new(&mut tx, self.inner.clock.now());
+                        let started = self
+                            .start_input_switch(
+                                &mut unit,
+                                &thread,
+                                InputSwitch {
+                                    input_id,
+                                    actor,
+                                    captured: &captured,
+                                    request: &request,
+                                    pool,
+                                    preflight: crate::ids::derived(
+                                        "call.switch",
+                                        &[row.reference.as_bytes()],
+                                    ),
+                                },
+                            )
+                            .await;
+                        // The recovery's own bookkeeping follows in the same transaction.
+                        drop(unit);
+                        started
                     }
-                } else {
-                    agreed = Some(draft);
                 }
             }
-            let draft = agreed
-                .ok_or_else(|| EngineError::unreadable("the recovery has no accepted origin"))?;
-            self.start_recovery_fork_job(
-                &mut tx,
-                &authority,
-                input_id,
-                &thread,
-                draft,
-                crate::ids::derived("call.switch", &[row.reference.as_bytes()]),
-            )
-            .await
-            .map_err(EngineError::unreadable)
-        }
-        .await;
+        };
         let mut unit = Unit::new(&mut tx, self.inner.clock.now());
         match result {
             Ok(job) => {
@@ -2773,5 +2716,137 @@ impl Engine {
         self.commit(tx, finished).await?;
         self.kick();
         Ok(())
+    }
+}
+
+/// The accepted member of a model pool that an input's switch goes to, with the choice that named it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct InputPool {
+    /// The choice the pool's policy made.
+    pub choice: Id,
+    /// The provider of the member.
+    pub provider: Id,
+    /// The model of the member.
+    pub model: String,
+}
+
+/// A switch of a thread, in place, that serves one input of it: the input, who sent it, and where it goes.
+pub(crate) struct InputSwitch<'a> {
+    /// The input that waits for the switch.
+    pub input_id: Id,
+    /// Its author.
+    pub actor: Id,
+    /// The authority the input was accepted with.
+    pub captured: &'a crate::inputs::InputAuthority,
+    /// What the switch asks.
+    pub request: &'a orch_api_contract::forks::ForkRequest,
+    /// The member of a pool it goes to, when it goes to one.
+    pub pool: Option<InputPool>,
+    /// Names this switch of this input.
+    pub preflight: Id,
+}
+
+impl Engine {
+    /// Starts the ordinary switch for one input of a thread, under every authority that accepted it: the one
+    /// mechanism that a recovery to another provider and a model pool's member on another provider both use. The
+    /// switch owns its history, access checks, blockers and rollback; the input stays queued behind it.
+    pub(crate) async fn start_input_switch(
+        &self,
+        unit: &mut Unit<'_>,
+        thread: &ThreadRow,
+        switch: InputSwitch<'_>,
+    ) -> Result<orch_db::queries::jobs::JobRow, EngineError> {
+        let node = thread.node_id;
+        let input = threads::input(unit.conn, switch.input_id)
+            .await?
+            .filter(|input| input.thread_id == node && input.author_id == Some(switch.actor))
+            .ok_or_else(|| EngineError::unreadable("the recovery origin is unavailable"))?;
+        let current_authority =
+            crate::inputs::saved_authority(input.submission_authority.as_ref())?.ok_or_else(
+                || EngineError::unreadable("the recovery input's current authority is unavailable"),
+            )?;
+        let captured = switch
+            .captured
+            .retaining_current(switch.actor, &current_authority)?;
+        let authority = crate::inputs::input_authority_callers(
+            unit,
+            thread,
+            &input,
+            switch.actor,
+            &captured,
+            self.inner.clock.as_ref(),
+        )
+        .await?
+        .ok_or_else(|| EngineError::unreadable("the recovery origin's authority is unavailable"))?;
+        let mut agreed: Option<crate::fork_plan::Draft> = None;
+        for caller in authority.callers() {
+            let pool = match &switch.pool {
+                Some(accepted) => Some(
+                    crate::resource_choice::ProviderSelection::load(
+                        unit.conn,
+                        accepted.choice,
+                        node,
+                        accepted.provider,
+                        Some(&accepted.model),
+                        provider_purpose(Purpose::Agent),
+                        caller,
+                    )
+                    .await?,
+                ),
+                None => None,
+            };
+            let mut draft = if let Some(pool) = pool.as_ref() {
+                self.draft_pooled_in(
+                    unit.conn,
+                    caller,
+                    node,
+                    switch.request,
+                    crate::fork_plan::Reach::Seen,
+                    pool,
+                )
+                .await
+            } else {
+                self.draft_in(
+                    unit.conn,
+                    caller,
+                    node,
+                    switch.request,
+                    crate::fork_plan::Reach::Seen,
+                    None,
+                    None,
+                )
+                .await
+            }
+            .map_err(EngineError::unreadable)?;
+            if !draft.is_clear() {
+                return Err(EngineError::unreadable(
+                    "The configured switch has blockers",
+                ));
+            }
+            if let Some(previous) = &agreed {
+                // Preview expiry is a clock observation, not a materialized business effect.
+                draft.plan.expires_at = previous.plan.expires_at;
+                if &draft != previous {
+                    return Err(EngineError::unreadable(
+                        "The accepted origins disagree on the configured switch",
+                    ));
+                }
+            } else {
+                agreed = Some(draft);
+            }
+        }
+        let draft =
+            agreed.ok_or_else(|| EngineError::unreadable("the recovery has no accepted origin"))?;
+        self.start_recovery_fork_job(
+            unit.conn,
+            &authority,
+            switch.input_id,
+            thread,
+            draft,
+            switch.preflight,
+            switch.pool.as_ref(),
+        )
+        .await
+        .map_err(EngineError::unreadable)
     }
 }

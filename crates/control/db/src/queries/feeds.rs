@@ -57,7 +57,16 @@ pub async fn topic_seqs(conn: &mut Conn, ids: &[Id]) -> Result<Vec<(Id, Seq)>, D
 /// what the state behind a feed is read in, so that the number it ends with and the rows it holds
 /// are of one moment.
 pub async fn begin_reading(db: &crate::Db) -> Result<crate::Tx, DbError> {
-    db.begin_isolated("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+    begin_reading_in(db, None).await
+}
+
+/// [`begin_reading`] on the connection a lease keeps (`Db::acquire_in`): a delivery that asks the pool several times in
+/// turn waits for one place in its line.
+pub async fn begin_reading_in(
+    db: &crate::Db,
+    lease: Option<&crate::pool::Lease>,
+) -> Result<crate::Tx, DbError> {
+    db.begin_isolated_in("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ", lease)
         .await
 }
 

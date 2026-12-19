@@ -1345,6 +1345,10 @@ name = "offline_checksums"
 path = "base/tests/offline_checksums.rs"
 
 [[test]]
+name = "opening_connections"
+path = "base/tests/opening_connections.rs"
+
+[[test]]
 name = "operation_resolvers"
 path = "base/tests/operation_resolvers.rs"
 
@@ -1571,6 +1575,10 @@ path = "base/tests/provider_model_operation_scopes.rs"
 [[test]]
 name = "provider_models"
 path = "base/tests/provider_models.rs"
+
+[[test]]
+name = "provider_model_scale"
+path = "base/tests/provider_model_scale.rs"
 
 [[test]]
 name = "provider_name_operation_scopes"
@@ -2077,6 +2085,10 @@ name = "thread_instructions"
 path = "base/tests/thread_instructions.rs"
 
 [[test]]
+name = "thread_model_pools"
+path = "base/tests/thread_model_pools.rs"
+
+[[test]]
 name = "thread_move"
 path = "base/tests/thread_move.rs"
 
@@ -2123,6 +2135,10 @@ path = "base/tests/threads_raw.rs"
 [[test]]
 name = "threads_read"
 path = "base/tests/threads_read.rs"
+
+[[test]]
+name = "request_cost"
+path = "base/tests/request_cost.rs"
 
 [[test]]
 name = "threads_settings"

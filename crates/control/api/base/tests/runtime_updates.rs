@@ -1094,7 +1094,32 @@ async fn recycle_previews_and_stops_the_same_idle_units_and_returns_a_permission
         .await
         .unwrap();
     drop(conn);
-    let answer = resources::answer(&world, machine, json!({}));
+    // A unit that runs is one the host started, and the host's report of that start is what records its
+    // incarnation; the host's answer to the stop names that same incarnation.
+    let incarnation = new_id();
+    let mut tx = world.db.pool.begin().await.unwrap();
+    orch_db::queries::environments::hosting::lock_environment(&mut tx, team.environment)
+        .await
+        .unwrap();
+    assert!(
+        orch_db::queries::runtime_incarnations::observe(
+            &mut tx,
+            team.host,
+            team.runtime,
+            orch_link_contract::native_target::RuntimeSource {
+                incarnation: Some(incarnation),
+            },
+            false,
+        )
+        .await
+        .unwrap()
+    );
+    tx.commit().await.unwrap();
+    let answer = resources::answer(
+        &world,
+        machine,
+        json!({"outcome": "stopped", "source": {"incarnation": incarnation}}),
+    );
     let stopped = world
         .app
         .call(provider_api::HostRecycle, &[&team.host])

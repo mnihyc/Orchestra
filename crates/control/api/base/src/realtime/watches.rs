@@ -60,7 +60,7 @@ pub(crate) async fn earliest_end(
     inner: &Inner,
     connection: &crate::realtime::server::Connection,
 ) -> Result<Option<Time>, Fail> {
-    let mut conn = inner.db.acquire().await?;
+    let mut conn = inner.conn().await?;
     let Some(principal) =
         super::subscriptions::principal_for_connection(inner, &mut conn, connection).await?
     else {
@@ -76,7 +76,7 @@ pub(crate) async fn decide(
     environment: Id,
     permission: Permission,
 ) -> Result<Access, Fail> {
-    let mut conn = inner.db.acquire().await?;
+    let mut conn = inner.conn().await?;
     let Some(principal) = principal_of(inner, &mut conn, user).await? else {
         return Ok(Access::Forbidden);
     };
@@ -125,7 +125,7 @@ pub(crate) async fn delivery_guard(
         .app()
         .ok_or_else(|| Fail::other("the realtime application is unavailable"))?;
     let identity = match crate::key_operations::snapshot_read::retry_conflict(|| async {
-        let mut tx = inner.db.begin().await?;
+        let mut tx = inner.begin().await?;
         let identity = super::server::delivery_identity(&app, &mut tx, &before).await?;
         tx.commit().await.map_err(orch_db::DbError::from)?;
         Ok(identity)
@@ -177,16 +177,23 @@ pub(crate) async fn reader_guard(
     inner: &std::sync::Arc<Inner>,
     sub: &std::sync::Arc<crate::realtime::subscriptions::Subscription>,
 ) -> Result<Option<()>, Fail> {
-    let Some(identity) = delivery_guard(inner, sub.connection()).await? else {
+    // The guard and the epoch are asked of the database in turn: on one connection.
+    let Some((identity, epoch)) = inner
+        .lending(async {
+            let Some(identity) = delivery_guard(inner, sub.connection()).await? else {
+                return Ok(None);
+            };
+            // Presence/typing has no equivalent HTTP read yet. Until its shared logical catalogue
+            // binding is installed, a content-read key is not implicitly granted these extra events.
+            if sub.connection().credential().current.grant().is_some() {
+                return Ok(None);
+            }
+            Ok::<_, Fail>(Some((identity, super::sync::read_epoch(inner).await?)))
+        })
+        .await?
+    else {
         return Ok(None);
     };
-    // Presence/typing has no equivalent HTTP read yet. Until its shared logical catalogue
-    // binding is installed, a content-read key is not implicitly granted these extra events.
-    if sub.connection().credential().current.grant().is_some() {
-        return Ok(None);
-    }
-
-    let epoch = super::sync::read_epoch(inner).await?;
     let mut st = sub.state.lock().await;
     if !inner.recheck(sub, &mut st, epoch).await? || !sub.is_live() {
         return Ok(None);

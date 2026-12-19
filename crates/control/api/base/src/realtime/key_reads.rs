@@ -34,7 +34,7 @@ pub(crate) async fn admit(
     if caller.grant().is_none() {
         return Ok(Some(caller));
     }
-    let mut conn = inner.db.acquire().await?;
+    let mut conn = inner.conn().await?;
     if let Feed::Doc(document) = feed {
         let plan =
             match crate::routes::documents::read_operation::root_plan(&mut conn, *document).await {

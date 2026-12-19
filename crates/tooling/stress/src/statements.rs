@@ -23,6 +23,22 @@ struct Counters {
 /// The view at one moment, by statement.
 pub struct Snapshot {
     rows: HashMap<i64, Counters>,
+    /// How many entries the view has put out to make room for others since it started (`pg_stat_statements_info`),
+    /// where the database says.
+    evicted: Option<i64>,
+}
+
+impl Snapshot {
+    /// How many entries the view put out between this reading and `later`. A statement that was put out and made again
+    /// in between is counted from its making, whole, as if all of it had run in the window: where this is more than
+    /// nothing, the counts of a statement the earlier reading did not hold are the statement's, not the window's.
+    #[must_use]
+    pub fn evictions_until(&self, later: &Self) -> i64 {
+        match (self.evicted, later.evicted) {
+            (Some(before), Some(after)) => (after - before).max(0),
+            _ => 0,
+        }
+    }
 }
 
 /// A statement that ran over the threshold in the window.
@@ -52,6 +68,11 @@ pub async fn snapshot(url: &str) -> Result<Snapshot> {
     .fetch_all(&pool)
     .await
     .context("reading pg_stat_statements (is the extension installed in this database?)")?;
+    // Where the view does not say (an older server), nothing is claimed of what it put out.
+    let evicted: Option<i64> = sqlx::query_scalar("SELECT dealloc FROM pg_stat_statements_info")
+        .fetch_one(&pool)
+        .await
+        .ok();
     pool.close().await;
     let mut out = HashMap::new();
     for row in rows {
@@ -71,7 +92,7 @@ pub async fn snapshot(url: &str) -> Result<Snapshot> {
             })
             .or_insert(c);
     }
-    Ok(Snapshot { rows: out })
+    Ok(Snapshot { rows: out, evicted })
 }
 
 /// The statements whose mean in the window, or whose slowest run in the window, is over `threshold_ms`, slowest first.
@@ -227,4 +248,25 @@ pub async fn sample_activity(
     out.idle_in_transaction = idle;
     out.lock_waits = waits;
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn at(evicted: Option<i64>) -> Snapshot {
+        Snapshot {
+            rows: HashMap::new(),
+            evicted,
+        }
+    }
+
+    #[test]
+    fn the_entries_the_view_put_out_during_a_window_are_counted() {
+        assert_eq!(at(Some(455)).evictions_until(&at(Some(455))), 0);
+        assert_eq!(at(Some(455)).evictions_until(&at(Some(1_200))), 745);
+        // A server that does not say, or a reading that went back, claims nothing.
+        assert_eq!(at(None).evictions_until(&at(Some(1_200))), 0);
+        assert_eq!(at(Some(10)).evictions_until(&at(Some(3))), 0);
+    }
 }

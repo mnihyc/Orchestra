@@ -225,6 +225,147 @@ pub async fn holder_sets(
     }))
 }
 
+/// One person asked of [`holder_sets_many`].
+#[derive(Debug, Clone)]
+pub struct Asked {
+    /// The person.
+    pub user: Id,
+    /// Whether their flag of system admin counts.
+    pub system: bool,
+    /// What the sets kept for them were worked out under, if any are kept.
+    pub kept: Option<Stamp>,
+}
+
+#[derive(sqlx::FromRow)]
+struct ManyRow {
+    holds: bool,
+    kinds: Option<Vec<String>>,
+    ids: Option<Vec<Id>>,
+    roles: Option<Vec<String>>,
+    database: Option<i64>,
+    snapshot: Option<String>,
+    keepable: Option<bool>,
+    valid_from: Option<DateTime<Utc>>,
+    valid_until: Option<DateTime<Utc>>,
+}
+
+/// [`holder_sets`] of several people at `at` in one statement, whatever their number, each answered as it would be alone:
+/// none for a person whose kept sets still hold, else the sets worked out now under the snapshot of this statement,
+/// which is their new stamp. What is kept is checked for every person at once, and only the people whose sets do not
+/// hold are worked out. The answers are in the order of `asked`.
+pub async fn holder_sets_many(
+    conn: &mut Conn,
+    at: DateTime<Utc>,
+    asked: Vec<Asked>,
+) -> Result<Vec<Option<HolderSets>>, DbError> {
+    if asked.is_empty() {
+        return Ok(Vec::new());
+    }
+    let people: Vec<Id> = asked.iter().map(|one| one.user).collect();
+    let systems: Vec<bool> = asked.iter().map(|one| one.system).collect();
+    let snapshots: Vec<Option<String>> = asked
+        .iter()
+        .map(|one| one.kept.as_ref().map(|stamp| stamp.snapshot.clone()))
+        .collect();
+    let databases: Vec<Option<i64>> = asked
+        .iter()
+        .map(|one| one.kept.as_ref().map(|stamp| stamp.database))
+        .collect();
+    let rows: Vec<ManyRow> = sqlx::query_as(
+        "/* Effective holder identities of several people and their validity interval. */
+         WITH asked AS MATERIALIZED (
+             SELECT t.person, t.as_system, t.stamp_snapshot, t.stamp_database, t.ord
+               FROM unnest($1::uuid[], $3::bool[], $4::text[], $5::int8[])
+                    WITH ORDINALITY AS t(person, as_system, stamp_snapshot, stamp_database, ord)
+         ), kept AS MATERIALIZED (
+             SELECT a.*,
+                    COALESCE(a.stamp_snapshot IS NOT NULL
+                       AND COALESCE((SELECT oid::int8 FROM pg_database WHERE datname = current_database()) = a.stamp_database, false)
+                       AND pg_snapshot_xmin(a.stamp_snapshot::pg_snapshot) > COALESCE((SELECT floor FROM access_changes_floor WHERE id), '0'::xid8)
+                       AND pg_snapshot_xmax(a.stamp_snapshot::pg_snapshot) <= pg_snapshot_xmax(pg_current_snapshot())
+                       AND NOT EXISTS (SELECT 1 FROM pg_snapshot_xip(pg_current_snapshot()) AS running(xid)
+                                        WHERE pg_visible_in_snapshot(running.xid, a.stamp_snapshot::pg_snapshot))
+                       AND NOT EXISTS (SELECT 1 FROM access_changes c WHERE c.xid >= pg_snapshot_xmax(a.stamp_snapshot::pg_snapshot))
+                       AND NOT EXISTS (SELECT 1 FROM access_changes c
+                                        WHERE c.xid = ANY (ARRAY(SELECT pg_snapshot_xip(a.stamp_snapshot::pg_snapshot)))), false) AS holds
+               FROM asked a
+         ), fresh AS MATERIALIZED (
+             SELECT k.ord,
+                    COALESCE(array_agg(h.kind ORDER BY h.kind, h.id), '{}') AS kinds,
+                    COALESCE(array_agg(h.id ORDER BY h.kind, h.id), '{}') AS ids,
+                    COALESCE(array_agg(h.role ORDER BY h.kind, h.id), '{}') AS roles
+               FROM (SELECT * FROM kept WHERE NOT holds) k
+              CROSS JOIN LATERAL access_holders(k.person, $2, k.as_system) h
+              GROUP BY k.ord
+         ), stamp AS MATERIALIZED (
+             SELECT (SELECT oid::int8 FROM pg_database WHERE datname = current_database()) AS database,
+                    pg_current_snapshot()::text AS snapshot,
+                    (pg_current_xact_id_if_assigned() IS NULL
+                     OR (pg_current_xact_id_if_assigned() >= pg_snapshot_xmax(pg_current_snapshot())
+                         AND NOT EXISTS (SELECT 1 FROM access_changes c
+                                          WHERE c.xid = pg_current_xact_id_if_assigned()))) AS keepable,
+                    greatest(
+                      (SELECT max(expires_at) FROM node_roles
+                        WHERE removed_at IS NULL AND expires_at IS NOT NULL AND expires_at <= $2),
+                      (SELECT max(expires_at) FROM permission_entries
+                        WHERE removed_at IS NULL AND expires_at IS NOT NULL AND object_kind IN ('system','node')
+                          AND expires_at <= $2)) AS valid_from,
+                    least(
+                      (SELECT min(expires_at) FROM node_roles
+                        WHERE removed_at IS NULL AND expires_at IS NOT NULL AND expires_at > $2),
+                      (SELECT min(expires_at) FROM permission_entries
+                        WHERE removed_at IS NULL AND expires_at IS NOT NULL AND object_kind IN ('system','node')
+                          AND expires_at > $2)) AS valid_until
+              WHERE EXISTS (SELECT 1 FROM kept WHERE NOT holds)
+         )
+         SELECT k.holds, f.kinds, f.ids, f.roles, s.database, s.snapshot, s.keepable, s.valid_from, s.valid_until
+           FROM kept k LEFT JOIN fresh f USING (ord) LEFT JOIN stamp s ON true
+          ORDER BY k.ord",
+    )
+    .bind(&people)
+    .bind(at)
+    .bind(&systems)
+    .bind(&snapshots)
+    .bind(&databases)
+    .fetch_all(conn)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|row| {
+            if row.holds {
+                return None;
+            }
+            let kinds = row.kinds.unwrap_or_default();
+            let ids = row.ids.unwrap_or_default();
+            let mut groups = Vec::new();
+            let mut viewers = Vec::new();
+            for (kind, &id) in kinds.iter().zip(&ids) {
+                match kind.as_str() {
+                    "group" => groups.push(id),
+                    "visible" => viewers.push(id),
+                    _ => {}
+                }
+            }
+            Some(HolderSets {
+                groups,
+                viewers,
+                held: Held {
+                    kinds,
+                    ids,
+                    roles: row.roles.unwrap_or_default(),
+                },
+                stamp: Stamp {
+                    database: row.database.unwrap_or_default(),
+                    snapshot: row.snapshot.unwrap_or_default(),
+                    from: row.valid_from,
+                    until: row.valid_until,
+                    keepable: row.keepable.unwrap_or_default(),
+                },
+            })
+        })
+        .collect())
+}
+
 /// How long a record of a change is kept at least, by the database's clock that wrote it.
 pub const RECORDS_KEPT_SECS: i64 = 86_400;
 

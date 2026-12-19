@@ -65,3 +65,35 @@ it('a replacement reader gets a new metadata source before old selector effects 
   listeners[0]?.onFrame({op:'event',id:1,feed:hierarchyFeed(),data:{window:1,hierarchy:{seq:1,nodes:[]}}});
   expect(first).not.toHaveBeenCalled();expect(next).not.toHaveBeenCalled();
 });
+
+it('a frame for a window goes to the reader that asked for it, under the number that reader gave it, and to no other', async () => {
+  const {followHierarchy}=await import('@/realtime/hierarchySource');
+  const listeners:FeedListener[]=[],first=vi.fn(),next=vi.fn();
+  const socket={subscribe:vi.fn<RealtimeSocket['subscribe']>((_feed,listener)=>{listeners.push(listener);return {unsubscribe:()=>undefined,updateViews:()=>undefined};})};
+  let firstWants=[7,8];
+  const one=followHierarchy(socket,'one',{since:()=>null,hierarchy:()=>firstWants.map((window)=>({window,root:'one',query:{}})),onFrame:first});cleanups.push(one.unsubscribe);
+  const two=followHierarchy(socket,'two',{since:()=>null,hierarchy:()=>[{window:7,root:'two',query:{}}],onFrame:next});cleanups.push(two.unsubscribe);
+  // What the feed is asked for: every window of every reader, each under a number of the feed's own.
+  const asked=listeners[0]?.hierarchy?.()??[];
+  expect(asked.map((page)=>page.root)).toEqual(['one','one','two']);
+  const [, , ofTwo] = asked;
+  const frame=(window:number)=>({op:'event' as const,id:1,feed:hierarchyFeed(),data:{window,hierarchy:{seq:1,nodes:[]}}});
+  listeners[0]?.onFrame(frame(ofTwo?.window ?? 0));
+  expect(next).toHaveBeenCalledTimes(1);expect(first).not.toHaveBeenCalled();
+  expect(next.mock.calls[0]?.[0]).toMatchObject({data:{window:7}});
+  listeners[0]?.onFrame(frame(asked[1]?.window ?? 0));
+  expect(first).toHaveBeenCalledTimes(1);
+  expect(first.mock.calls[0]?.[0]).toMatchObject({data:{window:8}});
+  // A window nobody asked for reaches no one.
+  listeners[0]?.onFrame(frame(99));
+  expect(first).toHaveBeenCalledTimes(1);expect(next).toHaveBeenCalledTimes(1);
+  // A window the reader no longer wants is let go when the feed is asked again.
+  firstWants=[7];
+  listeners[0]?.hierarchy?.();
+  listeners[0]?.onFrame(frame(asked[1]?.window ?? 0));
+  expect(first).toHaveBeenCalledTimes(1);
+  // A reader that left is not told.
+  two.unsubscribe();
+  listeners[0]?.onFrame(frame(ofTwo?.window ?? 0));
+  expect(next).toHaveBeenCalledTimes(1);
+});

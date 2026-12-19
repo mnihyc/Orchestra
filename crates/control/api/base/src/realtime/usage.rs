@@ -64,7 +64,7 @@ pub(crate) async fn decide(inner: &Inner, user: Id, text: &str) -> Result<Access
     if health && org.is_some() {
         return Ok(Access::NotFound);
     }
-    let mut conn = inner.db.acquire().await?;
+    let mut conn = inner.conn().await?;
     let Some(principal) = principal_of(inner, &mut conn, user).await? else {
         return Ok(Access::Forbidden);
     };

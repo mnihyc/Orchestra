@@ -463,7 +463,7 @@ pub async fn notification_context(
 
 /// The rows of the person's Inbox numbered in `(after, upto]`.
 pub(crate) async fn read(inner: &Inner, person: Id, after: Seq, upto: Seq) -> Result<Rows, Fail> {
-    let mut conn = inner.db.acquire().await?;
+    let mut conn = inner.conn().await?;
     let mut rows = feeds::inbox_between(&mut conn, person, after, upto, MOST_ROWS + 1).await?;
     if i64::try_from(rows.len()).unwrap_or(i64::MAX) > MOST_ROWS {
         return Ok(Rows::TooMany);

@@ -267,6 +267,21 @@ impl Ctx {
             && self.ordinary_browser()
     }
 
+    /// Whether this read is one of those a page's first screen is made of, which only read and are answered together
+    /// in one opening (`POST /auth/session/open`): each reads on the page's read-only snapshot, so that what it asks of one
+    /// place or one person more than once is read once.
+    pub fn page_part(&self) -> bool {
+        matches!(
+            self.route.name,
+            "ThreadOpeningGet"
+                | "OrgTreeGet"
+                | "MeBootstrapGet"
+                | "ProviderGet"
+                | "EnvironmentSyncGet"
+                | "NameSearchList"
+        )
+    }
+
     /// Opens a snapshot for a first-screen projection that only reads its sources.
     /// Inspection, keys and operation ceilings retain their ordinary transaction.
     pub async fn page_read_snapshot(&self) -> ApiResult<orch_db::Tx> {
@@ -1041,6 +1056,9 @@ pub struct Registry {
     key_router: axum::Router<App>,
     landing_reads: axum::Router<App>,
     page_reads: axum::Router,
+    /// The routes a page's first reads go through, once every browser route is bound: a sign-in that names reads goes
+    /// on with them.
+    opening_reads: Arc<std::sync::OnceLock<axum::Router>>,
     bound: Vec<Route>,
     creations: Arc<idempotency::Creations>,
     creation_claims: Arc<idempotency::Claims>,
@@ -1059,7 +1077,7 @@ fn filter(method: Method) -> MethodFilter {
     }
 }
 
-fn remote(app: &App, parts: &http::request::Parts) -> Option<IpAddr> {
+pub(crate) fn remote(app: &App, parts: &http::request::Parts) -> Option<IpAddr> {
     let peer = parts
         .extensions
         .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()?;
@@ -2898,7 +2916,15 @@ impl Registry {
                 self.landing_reads = reads.route(route.path, method_router.clone());
             }
             let router = std::mem::take(&mut self.router);
-            self.router = router.route(route.path, method_router.clone());
+            let entry = if route.name == orch_api_contract::auth::AuthLogin::ROUTE.name {
+                crate::routes::page_opening::following(
+                    method_router.clone(),
+                    self.opening_reads.clone(),
+                )
+            } else {
+                method_router.clone()
+            };
+            self.router = router.route(route.path, entry);
         }
         if HttpSurface::Key.serves(&route) {
             let router = std::mem::take(&mut self.key_router);
@@ -2926,6 +2952,12 @@ impl Registry {
             std::mem::take(&mut self.landing_reads),
             HttpSurface::Browser,
         )
+    }
+
+    /// Hands the routes a page's first reads go through to the sign-in, which may answer with them.
+    pub(crate) fn share_page_reads(&self, reads: axum::Router) {
+        // Bound once, with every browser route; a second binding keeps the first.
+        let _ = self.opening_reads.set(reads);
     }
 
     /// Every browser route bound so far, for answering a page's first reads inside one request exactly as each of them

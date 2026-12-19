@@ -58,7 +58,7 @@ pub(crate) async fn decide(inner: &Inner, user: Id, feed: &Feed) -> Result<Acces
     let Some(object) = object(feed) else {
         return Ok(Access::NotFound);
     };
-    let mut conn = inner.db.acquire().await?;
+    let mut conn = inner.conn().await?;
     if object.kind == ObjectKind::Machine {
         // The machine page of a node is its Host facade. Use the same permission supplier as
         // GET /machines/{id}, so a node's version/progress feed is neither lost nor widened.
@@ -142,7 +142,7 @@ pub(crate) async fn may_manage(inner: &Inner, user: Id, feed: &Feed) -> Result<b
 
 /// Whether the caller may manage the thread whose diagnostics are followed.
 pub(crate) async fn raw_access(inner: &Inner, user: Id, thread: Id) -> Result<Access, Fail> {
-    let mut conn = inner.db.acquire().await?;
+    let mut conn = inner.conn().await?;
     if !orch_db::queries::feeds::gone_nodes(&mut conn, &[thread])
         .await?
         .is_empty()

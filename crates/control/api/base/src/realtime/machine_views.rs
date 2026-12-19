@@ -74,7 +74,7 @@ pub(crate) async fn git_target(conn: &mut Conn, feed: &Feed) -> Result<Option<(I
 
 /// A thread contributes context only: its viewer must also hold the matching Git GET's Files View.
 pub(crate) async fn decide_git(inner: &Inner, user: Id, feed: &Feed) -> Result<Access, Fail> {
-    let mut conn = inner.db.acquire().await?;
+    let mut conn = inner.conn().await?;
     let Some(principal) = subscriptions::principal_of(inner, &mut conn, user).await? else {
         return Ok(Access::Forbidden);
     };
@@ -92,7 +92,7 @@ pub(crate) async fn decide_git(inner: &Inner, user: Id, feed: &Feed) -> Result<A
 
 /// Progress follows the same job/batch read, including maker-only exports and redacted progress.
 pub(crate) async fn decide_progress(inner: &Inner, user: Id, feed: &Feed) -> Result<Access, Fail> {
-    let mut conn = inner.db.acquire().await?;
+    let mut conn = inner.conn().await?;
     let Some(principal) = subscriptions::principal_of(inner, &mut conn, user).await? else {
         return Ok(Access::Forbidden);
     };

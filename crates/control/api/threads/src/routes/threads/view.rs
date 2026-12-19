@@ -600,7 +600,20 @@ async fn thread_with_parts(
             } else {
                 orch_tools_of(conn, id, environment, binding).await?
             };
+            let model_pool = if inspecting {
+                None
+            } else {
+                orch_db::queries::model_pools::of_thread(conn, id)
+                    .await?
+                    .map(|pool| orch_api_contract::threads::ThreadModelPool {
+                        id: pool.pool_id,
+                        name: pool.name,
+                        policy: pool.policy,
+                    })
+            };
             Some(ThreadBinding {
+                model_pool,
+                program_commands: binding.program_commands.clone(),
                 session_skills: binding.session_skills.clone(),
                 call_route: if inspecting {
                     None

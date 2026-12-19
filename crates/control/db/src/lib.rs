@@ -10,6 +10,7 @@
 #![forbid(unsafe_code)]
 
 pub mod audit;
+pub mod first_screens;
 pub mod heartbeat;
 pub mod idempotency;
 pub mod migrations;
@@ -23,4 +24,4 @@ pub mod sequences;
 pub mod storage;
 pub mod usage;
 
-pub use pool::{Conn, Db, DbError, Tx};
+pub use pool::{Conn, Db, DbError, Lease, Leased, Tx};
